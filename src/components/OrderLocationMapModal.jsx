@@ -17,22 +17,19 @@ import {
   extractOrderCoordinates,
   fetchOsrmDrivingRoute,
   formatCoordsLabel,
-  formatDistanceLabel
+  formatDistanceLabel,
+  geocodeAddressNominatim
 } from '../utils/stationMapConfig.js';
 import { formatMoney, formatOrderTitle, orderSummary } from '../data/managerDemo.js';
 import { formatPaymentMethodLabel } from './PaymentMethodIcons.jsx';
 
 export default function OrderLocationMapModal({ order, onClose }) {
   const mapContainerRef = useRef(null);
+  const [lookupResult, setLookupResult] = useState(null);
   const [routeResult, setRouteResult] = useState(null);
   const [copied, setCopied] = useState(false);
 
-  const customerCoords = useMemo(() => extractOrderCoordinates(order), [order]);
-  const routeKey = order && customerCoords
-    ? `${order.id || ''}:${customerCoords.latitude},${customerCoords.longitude}`
-    : '';
-  const activeRoute = routeKey && routeResult?.key === routeKey ? routeResult.route : null;
-  const routeLoading = Boolean(routeKey && routeResult?.key !== routeKey);
+  const savedCoords = useMemo(() => extractOrderCoordinates(order), [order]);
   const resolvedAddress = useMemo(() => {
     if (!order) return '';
     if (order.address && typeof order.address === 'string') return order.address.trim();
@@ -43,14 +40,28 @@ export default function OrderLocationMapModal({ order, onClose }) {
     return '';
   }, [order]);
 
+  const lookupKey = order && !savedCoords && resolvedAddress ? `${order.id || ''}:${resolvedAddress}` : '';
+  const geocodedMatch = lookupKey && lookupResult?.key === lookupKey ? lookupResult : null;
+  const geocoding = Boolean(lookupKey && !geocodedMatch);
+
+  const activeCoords = savedCoords || geocodedMatch?.coords || null;
+  const isAutoLocated = Boolean(!savedCoords && geocodedMatch?.coords);
+  const lookupFailed = Boolean(lookupKey && geocodedMatch && !geocodedMatch.coords);
+
+  const routeKey = order && activeCoords
+    ? `${order.id || ''}:${activeCoords.latitude},${activeCoords.longitude}`
+    : '';
+  const activeRoute = routeKey && routeResult?.key === routeKey ? routeResult.route : null;
+  const routeLoading = Boolean(routeKey && routeResult?.key !== routeKey);
+
   const googleMapsUrl = useMemo(
     () =>
       buildGoogleMapsDirectionsUrl({
-        destination: customerCoords,
+        destination: activeCoords,
         origin: AQUABEST_STATION,
         address: resolvedAddress
       }),
-    [customerCoords, resolvedAddress]
+    [activeCoords, resolvedAddress]
   );
 
   // Close on Escape key
@@ -63,14 +74,30 @@ export default function OrderLocationMapModal({ order, onClose }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [order, onClose]);
 
-  // Mount Leaflet map + fetch OSRM driving route when modal opens
+  // Automatic Nominatim lookup when order has a text address but no saved GPS coordinates
+  useEffect(() => {
+    if (!lookupKey) return undefined;
+    const controller = new AbortController();
+    geocodeAddressNominatim(resolvedAddress, { signal: controller.signal }).then((hit) => {
+      if (controller.signal.aborted) return;
+      setLookupResult({
+        key: lookupKey,
+        coords: hit ? { latitude: hit.latitude, longitude: hit.longitude } : null,
+        displayName: hit?.displayName || '',
+        source: hit?.source || 'none'
+      });
+    });
+    return () => controller.abort();
+  }, [lookupKey, resolvedAddress]);
+
+  // Mount Leaflet map + Milan Residenze station pin + customer pin + OSRM driving route
   useEffect(() => {
     if (!order || !mapContainerRef.current) return undefined;
 
     const controller = new AbortController();
     const map = L.map(mapContainerRef.current, {
-      center: customerCoords
-        ? [customerCoords.latitude, customerCoords.longitude]
+      center: activeCoords
+        ? [activeCoords.latitude, activeCoords.longitude]
         : [AQUABEST_STATION.latitude, AQUABEST_STATION.longitude],
       zoom: 15,
       zoomControl: true
@@ -81,7 +108,7 @@ export default function OrderLocationMapModal({ order, onClose }) {
       maxZoom: 19
     }).addTo(map);
 
-    // AquaBest Station pin
+    // AquaBest Station pin (Milan Residenze Fairview, QC 1118)
     L.marker([AQUABEST_STATION.latitude, AQUABEST_STATION.longitude], {
       icon: createStationDivIcon(),
       title: AQUABEST_STATION.name
@@ -91,23 +118,25 @@ export default function OrderLocationMapModal({ order, onClose }) {
 
     let routeLayer = null;
 
-    if (customerCoords) {
-      const custMarker = L.marker([customerCoords.latitude, customerCoords.longitude], {
+    if (activeCoords) {
+      const custMarker = L.marker([activeCoords.latitude, activeCoords.longitude], {
         icon: createCustomerDivIcon(false),
         title: order.customer || 'Customer Delivery Pin'
       }).addTo(map);
 
-      custMarker.bindPopup(
-        `<strong>${order.customer || 'Customer'}</strong><br/><span>${resolvedAddress || formatCoordsLabel(customerCoords)}</span>`
-      );
+      const pinNote = isAutoLocated
+        ? `${resolvedAddress || formatCoordsLabel(activeCoords)}<br/><small>Auto-located via OpenStreetMap</small>`
+        : resolvedAddress || formatCoordsLabel(activeCoords);
+
+      custMarker.bindPopup(`<strong>${order.customer || 'Customer'}</strong><br/><span>${pinNote}</span>`);
 
       const initialBounds = L.latLngBounds([
         [AQUABEST_STATION.latitude, AQUABEST_STATION.longitude],
-        [customerCoords.latitude, customerCoords.longitude]
+        [activeCoords.latitude, activeCoords.longitude]
       ]);
       map.fitBounds(initialBounds, { padding: [44, 44], maxZoom: 16 });
 
-      fetchOsrmDrivingRoute(AQUABEST_STATION, customerCoords, { signal: controller.signal }).then((route) => {
+      fetchOsrmDrivingRoute(AQUABEST_STATION, activeCoords, { signal: controller.signal }).then((route) => {
         if (controller.signal.aborted || !route) return;
         setRouteResult({ key: routeKey, route });
         if (routeLayer) map.removeLayer(routeLayer);
@@ -133,16 +162,17 @@ export default function OrderLocationMapModal({ order, onClose }) {
       controller.abort();
       map.remove();
     };
-  }, [order, customerCoords, resolvedAddress, routeKey]);
+  }, [order, activeCoords, resolvedAddress, routeKey, isAutoLocated]);
 
   if (!order) return null;
 
-  const itemsText = Array.isArray(order.items) && order.items.length
-    ? orderSummary(order.items)
-    : `${Number(order.quantity) || 1} container(s)`;
+  const itemsText =
+    Array.isArray(order.items) && order.items.length
+      ? orderSummary(order.items)
+      : `${Number(order.quantity) || 1} container(s)`;
 
   const handleCopyAddress = async () => {
-    const text = [resolvedAddress, customerCoords ? formatCoordsLabel(customerCoords) : ''].filter(Boolean).join(' · ');
+    const text = [resolvedAddress, activeCoords ? formatCoordsLabel(activeCoords) : ''].filter(Boolean).join(' · ');
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
@@ -164,7 +194,9 @@ export default function OrderLocationMapModal({ order, onClose }) {
       >
         <header className="ab-map-modal-head">
           <div className="ab-map-modal-title">
-            <span className="ab-map-modal-kicker"><FiNavigation size={12} aria-hidden="true" /> DELIVERY ROUTE &amp; ORDER INFO</span>
+            <span className="ab-map-modal-kicker">
+              <FiNavigation size={12} aria-hidden="true" /> DELIVERY ROUTE &amp; ORDER INFO
+            </span>
             <h2>{formatOrderTitle(order.customer, order.id)}</h2>
           </div>
           <button type="button" className="ab-map-modal-close" aria-label="Close map modal" onClick={() => onClose?.()}>
@@ -175,17 +207,22 @@ export default function OrderLocationMapModal({ order, onClose }) {
         <div className="ab-map-modal-body">
           <div className="ab-map-stage">
             <div className="ab-map-stage-badges">
-              <span className="ab-map-badge is-station">AquaBest Station</span>
-              {customerCoords ? (
-                routeLoading ? (
-                  <span className="ab-map-badge is-route">Calculating OSRM route…</span>
-                ) : activeRoute ? (
-                  <span className="ab-map-badge is-route tnum">
-                    <FiTruck size={12} aria-hidden="true" />
-                    {activeRoute.source === 'osrm' ? 'OSRM Route' : 'Direct Estimate'} ·{' '}
-                    {formatDistanceLabel(activeRoute.distanceKm)} · ~{activeRoute.durationMin} min
-                  </span>
-                ) : null
+              <span className="ab-map-badge is-station">Milan Residenze Station</span>
+              {geocoding ? (
+                <span className="ab-map-badge is-route">Locating street address…</span>
+              ) : activeCoords ? (
+                <>
+                  {isAutoLocated && <span className="ab-map-badge is-station">Auto-located via OSM</span>}
+                  {routeLoading ? (
+                    <span className="ab-map-badge is-route">Calculating driving route…</span>
+                  ) : activeRoute ? (
+                    <span className="ab-map-badge is-route tnum">
+                      <FiTruck size={12} aria-hidden="true" />
+                      {activeRoute.source === 'osrm' ? 'OSRM Route' : 'Direct Estimate'} ·{' '}
+                      {formatDistanceLabel(activeRoute.distanceKm)} · ~{activeRoute.durationMin} min
+                    </span>
+                  ) : null}
+                </>
               ) : (
                 <span className="ab-map-badge is-warn">No GPS pin saved</span>
               )}
@@ -195,15 +232,16 @@ export default function OrderLocationMapModal({ order, onClose }) {
               ref={mapContainerRef}
               className="ab-leaflet-canvas ab-leaflet-modal"
               role="application"
-              aria-label="Interactive delivery map with AquaBest station and customer location"
+              aria-label="Interactive delivery map showing Milan Residenze Fairview station and delivery stop"
             />
 
-            {!customerCoords && (
+            {!geocoding && !activeCoords && (
               <div className="ab-map-fallback-note">
                 <FiMapPin size={14} aria-hidden="true" />
                 <span>
-                  This order does not have saved GPS coordinates yet. Showing AquaBest Station — use{' '}
-                  <strong>Open in Google Maps</strong> to navigate by street address.
+                  {lookupFailed
+                    ? 'Exact coordinates could not be auto-located from this text address yet. Showing the Milan Residenze Fairview station pin — full address, contact details, and Google Maps directions are ready on the right.'
+                    : 'No GPS pin or street address is saved for this order. Showing the Milan Residenze Fairview station area.'}
                 </span>
               </div>
             )}
@@ -216,10 +254,12 @@ export default function OrderLocationMapModal({ order, onClose }) {
                 <FiMapPin size={14} aria-hidden="true" />
                 <span>{resolvedAddress || 'Station pickup / No street address provided'}</span>
               </p>
-              {customerCoords && (
-                <small className="ab-map-coords-chip tnum">GPS: {formatCoordsLabel(customerCoords)}</small>
+              {activeCoords && (
+                <small className="ab-map-coords-chip tnum">
+                  {isAutoLocated ? 'Auto-located GPS' : 'Saved GPS'}: {formatCoordsLabel(activeCoords)}
+                </small>
               )}
-              {(resolvedAddress || customerCoords) && (
+              {(resolvedAddress || activeCoords) && (
                 <button type="button" className="ab-map-inline-btn" onClick={handleCopyAddress}>
                   {copied ? <><FiCheck size={13} /> Copied</> : <><FiCopy size={13} /> Copy address</>}
                 </button>

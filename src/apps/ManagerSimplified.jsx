@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FiAlertCircle, FiArrowRight, FiCamera, FiCheckCircle, FiClipboard, FiDroplet, FiMapPin, FiPackage, FiSearch, FiTruck, FiUsers, FiChevronDown, FiCheck, FiFilter, FiX } from 'react-icons/fi';
+import { FiAlertCircle, FiArrowRight, FiCamera, FiCheckCircle, FiClipboard, FiDroplet, FiMapPin, FiPackage, FiSave, FiSearch, FiTruck, FiUsers, FiChevronDown, FiCheck, FiFilter, FiX } from 'react-icons/fi';
 import PesoIcon from '../components/PesoIcon.jsx';
 import { formatMoney, formatOrderTitle, formatShortTimestamp, orderSummary } from '../data/managerDemo.js';
 import { STAFF_DEMO_KEYS } from '../services/staffDemoAdapter.js';
@@ -55,6 +55,20 @@ const STATUS = {
   walkin_completed: 'Completed (Walk-in)',
   failed: 'Needs Attention'
 };
+const EDITABLE_TASK_STAGES = [
+  ['collection', 'Pending Collection'],
+  ['collectionClaimed', 'Collecting'],
+  ['collectionTransit', 'Returning to Station'],
+  ['pending', 'Pending Refill'],
+  ['refilling', 'Refilling'],
+  ['ready', 'Ready for Delivery'],
+  ['pickup', 'Ready for Pickup'],
+  ['delivery', 'Delivery Assigned'],
+  ['out', 'Out for Delivery'],
+  ['delivered', 'Delivered'],
+  ['picked', 'Picked Up'],
+  ['failed', 'Needs Attention']
+];
 const group = (stage) =>
   stage === 'waiting'
     ? 'Waiting'
@@ -121,11 +135,12 @@ export default function ManagerSimplified({
   onOpenOrder,
   onChangeOrder,
   onFinishManagerRefill,
-  onClaimManagerRefill,
   onAcknowledgeRemittance,
   onNotice,
-  isOwner = false
+  isOwner = false,
+  readOnly = false
 }) {
+  const canEditOperations = !readOnly;
   const isApiMode = !managementDataAdapter.isDemo;
   const [staffOrders, setStaffOrders] = useState(() => (isApiMode ? [] : readList(STAFF_DEMO_KEYS.orders)));
   const [staffTrips, setStaffTrips] = useState(() => readList(STAFF_DEMO_KEYS.trips));
@@ -133,6 +148,8 @@ export default function ManagerSimplified({
   const [remitNotes, setRemitNotes] = useState({});
   const [remitCashInputs, setRemitCashInputs] = useState({});
   const [staffTask, setStaffTask] = useState('');
+  const [taskEditStage, setTaskEditStage] = useState('pending');
+  const [taskEditAssigned, setTaskEditAssigned] = useState('Unassigned');
   const [confirmRefill, setConfirmRefill] = useState('');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('All');
@@ -257,10 +274,15 @@ export default function ManagerSimplified({
     const pay = o.paymentStatus === 'Paid' ? 'Paid' : methodLabel === 'Cash' ? 'COD' : methodLabel;
     return `${pay} · ${mode}`;
   };
-  const assigned = (o) => o.claimedBy || o.deliveredBy || o.collectedBy || o.refilledBy || o.assigned || 'Not claimed';
+  const assigned = (o) => o.claimedBy || o.deliveredBy || o.collectedBy || o.refilledBy || o.assigned || 'Unassigned';
   const openOrder = (o) => {
-    if (o.sourceWorkspace === 'manager') onOpenOrder(o);
-    else setStaffTask(o.id);
+    if (o.sourceWorkspace === 'manager') {
+      onOpenOrder(o);
+      return;
+    }
+    setStaffTask(o.id);
+    setTaskEditStage(o.stage || 'pending');
+    setTaskEditAssigned(o.claimedBy || o.assigned || 'Unassigned');
   };
 
   const saveStaffOrder = (id, patch, message) => {
@@ -281,19 +303,67 @@ export default function ManagerSimplified({
     return true;
   };
 
-  const claimRefill = (o) => {
-    if (o.stage !== 'pending' || o.claimedBy) return;
-    if (o.sourceWorkspace === 'manager') {
-      onClaimManagerRefill(o.id, actor);
-      onNotice(`${actor} claimed refill ${o.id}.`);
-      return;
+  const saveTaskDetails = () => {
+    if (!canEditOperations || !selectedTask) return;
+    const nextAssigned = taskEditAssigned || 'Unassigned';
+    const nextClaimedBy = nextAssigned === 'Unassigned' ? null : nextAssigned;
+    const nowText = dateLabel();
+    const patch = {
+      stage: taskEditStage,
+      assigned: nextAssigned,
+      claimedBy: ['ready', 'pickup', 'delivered', 'picked'].includes(taskEditStage) && nextAssigned === 'Unassigned'
+        ? null
+        : nextClaimedBy
+    };
+    if (['ready', 'pickup'].includes(taskEditStage) && !selectedTask.refillCompletedAt) {
+      patch.refilledBy = nextClaimedBy || actor;
+      patch.refillCompletedAt = nowText;
+      patch.refillCompletedAtISO = new Date().toISOString();
     }
-    saveStaffOrder(o.id, { stage: 'refilling', claimedBy: actor, refillClaimedAt: dateLabel() }, `${actor} claimed refill ${o.id}.`);
+    if (taskEditStage === 'delivered' && !selectedTask.deliveredAt) {
+      patch.deliveredBy = nextClaimedBy || actor;
+      patch.deliveredAt = nowText;
+    }
+    if (taskEditStage === 'picked' && !selectedTask.releasedAt) {
+      patch.releasedBy = nextClaimedBy || actor;
+      patch.releasedAt = nowText;
+    }
+
+    const ok = saveStaffOrder(
+      selectedTask.id,
+      patch,
+      `Updated ${formatOrderTitle(selectedTask.customer, selectedTask.id)} to ${STATUS[taskEditStage] || taskEditStage} (${nextAssigned}).`
+    );
+    if (!ok) return;
+
+    const activity = {
+      id: `${Date.now()}-${selectedTask.id}`,
+      orderId: selectedTask.id,
+      employee: actor,
+      action: `Status updated to ${STATUS[taskEditStage] || taskEditStage}`,
+      quantity: quantity(selectedTask),
+      at: nowText
+    };
+    setHistory((prev) => {
+      const next = [activity, ...prev].slice(0, 120);
+      writeJson('aquabest-manager-refill-activity-v2', next);
+      return next;
+    });
+    managementDataAdapter.recordAuditEvent?.({
+      category: 'Operations',
+      action: 'task_updated',
+      entityType: 'order',
+      entityId: selectedTask.id,
+      description: `Updated ${formatOrderTitle(selectedTask.customer, selectedTask.id)} status to ${STATUS[taskEditStage] || taskEditStage} · Assigned: ${nextAssigned}`,
+      actorName: actor,
+      actorRole: isOwner ? 'owner' : 'manager'
+    });
+    setStaffTask('');
   };
 
   const finishRefill = () => {
     const o = queue.find((x) => x.id === confirmRefill);
-    if (!o || o.stage !== 'refilling' || (o.claimedBy && o.claimedBy !== actor)) return;
+    if (!o || !['pending', 'refilling'].includes(o.stage)) return;
     if (o.sourceWorkspace === 'manager') {
       onFinishManagerRefill(o.id, actor);
     } else if (
@@ -306,7 +376,7 @@ export default function ManagerSimplified({
           refillCompletedAt: dateLabel(),
           refillCompletedAtISO: new Date().toISOString()
         },
-        `${actor} completed refill ${o.id}.`
+        `${actor} marked refill complete for ${o.id}.`
       )
     ) {
       return;
@@ -321,16 +391,8 @@ export default function ManagerSimplified({
     setStaffTask('');
   };
 
-  const claimCollection = (o) => {
-    if (!isOwner || o.sourceWorkspace !== 'staff' || o.stage !== 'collection' || o.claimedBy) return;
-    saveStaffOrder(o.id, { stage: 'collectionClaimed', claimedBy: actor, collectedBy: actor, collectionClaimedAt: dateLabel() }, 'Collection task claimed by Super Admin.');
-  };
-  const claimDelivery = (o) => {
-    if (!isOwner || o.sourceWorkspace !== 'staff' || o.stage !== 'ready' || o.claimedBy) return;
-    saveStaffOrder(o.id, { stage: 'delivery', claimedBy: actor, deliveryClaimedAt: dateLabel() }, 'Delivery task claimed by Super Admin.');
-  };
   const openOwnerCollection = (o, mode) => {
-    if (!isOwner || o.sourceWorkspace !== 'staff' || o.claimedBy !== actor || (mode === 'site' ? o.stage !== 'collectionClaimed' : o.stage !== 'collectionTransit')) return;
+    if (!isOwner || o.sourceWorkspace !== 'staff' || (mode === 'site' ? o.stage !== 'collectionClaimed' : o.stage !== 'collectionTransit')) return;
     setOwnerAction({ id: o.id, type: mode === 'site' ? 'collectionSite' : 'collectionStation' });
     setOwnerCollectionQty(String(mode === 'site' ? quantity(o) : (o.collectedQty ?? quantity(o))));
     setOwnerCollectionCondition(o.containerCondition || 'Good');
@@ -339,7 +401,7 @@ export default function ManagerSimplified({
   const saveOwnerCollection = () => {
     const o = queue.find((x) => x.id === ownerAction?.id);
     const value = Number(ownerCollectionQty);
-    if (!isOwner || !o || o.sourceWorkspace !== 'staff' || o.claimedBy !== actor) return;
+    if (!isOwner || !o || o.sourceWorkspace !== 'staff') return;
     if (!Number.isInteger(value) || value !== quantity(o)) {
       setOwnerActionError('The quantity must match the expected gallons.');
       return;
@@ -359,7 +421,7 @@ export default function ManagerSimplified({
     }
   };
   const dispatchOwnerDelivery = (o) => {
-    if (!isOwner || o.sourceWorkspace !== 'staff' || o.stage !== 'delivery' || o.claimedBy !== actor) return;
+    if (!isOwner || o.sourceWorkspace !== 'staff' || o.stage !== 'delivery') return;
     const latestOrders = readList(STAFF_DEMO_KEYS.orders);
     const latestTrips = readList(STAFF_DEMO_KEYS.trips);
     const active = latestTrips.find((t) => t.status === 'active');
@@ -377,7 +439,7 @@ export default function ManagerSimplified({
     onNotice('Delivery started. Capture photo proof and cash record on handover.');
   };
   const openOwnerDelivery = (o) => {
-    if (!isOwner || o.sourceWorkspace !== 'staff' || o.stage !== 'out' || o.claimedBy !== actor) return;
+    if (!isOwner || o.sourceWorkspace !== 'staff' || o.stage !== 'out') return;
     setOwnerAction({ id: o.id, type: 'delivery' });
     setOwnerDeliveryPhoto(null);
     setOwnerDeliveryCash(o.paymentStatus === 'Paid' ? '0' : String(o.amount || ''));
@@ -386,7 +448,7 @@ export default function ManagerSimplified({
   };
   const saveOwnerDelivery = async () => {
     const o = queue.find((x) => x.id === ownerAction?.id);
-    if (!o || o.sourceWorkspace !== 'staff' || o.stage !== 'out' || o.claimedBy !== actor) return;
+    if (!o || o.sourceWorkspace !== 'staff' || o.stage !== 'out') return;
     if (!ownerDeliveryPhoto) {
       setOwnerActionError('Choose a delivery photo before completion.');
       return;
@@ -420,7 +482,7 @@ export default function ManagerSimplified({
     }
   };
   const reportOwnerDeliveryIssue = (o) => {
-    if (!isOwner || o.sourceWorkspace !== 'staff' || o.stage !== 'out' || o.claimedBy !== actor) return;
+    if (!isOwner || o.sourceWorkspace !== 'staff' || o.stage !== 'out') return;
     const reason = window.prompt('What happened with this delivery?');
     if (!reason || !reason.trim()) return;
     saveStaffOrder(o.id, { stage: 'failed', issueReason: reason.trim(), failedAt: dateLabel() }, `Delivery issue recorded for ${o.id}.`);
@@ -562,14 +624,13 @@ export default function ManagerSimplified({
               {o.stage === 'waiting' && o.sourceWorkspace === 'manager' && onChangeOrder && (
                 <button type="button" className="staffapp-primary" onClick={() => confirmOnlineOrder(o)}>Confirm Order</button>
               )}
-              {isOwner && o.sourceWorkspace === 'staff' && o.stage === 'collection' && !o.claimedBy && <button type="button" className="staffapp-primary" onClick={() => claimCollection(o)}>Claim Collect</button>}
-              {isOwner && o.sourceWorkspace === 'staff' && o.stage === 'collectionClaimed' && o.claimedBy === actor && <button type="button" className="staffapp-primary" onClick={() => openOwnerCollection(o, 'site')}>Confirm Collection</button>}
-              {isOwner && o.sourceWorkspace === 'staff' && o.stage === 'collectionTransit' && o.claimedBy === actor && <button type="button" className="staffapp-primary" onClick={() => openOwnerCollection(o, 'station')}>Received at Station</button>}
-              {o.stage === 'pending' && !o.claimedBy && <button type="button" className="staffapp-primary" onClick={() => claimRefill(o)}>Claim Refill</button>}
-              {o.stage === 'refilling' && (o.claimedBy === actor || (o.sourceWorkspace === 'manager' && !o.claimedBy)) && <button type="button" className="staffapp-primary" onClick={() => setConfirmRefill(o.id)}>Complete Refill</button>}
-              {isOwner && o.sourceWorkspace === 'staff' && o.stage === 'ready' && !o.claimedBy && <button type="button" className="staffapp-primary" onClick={() => claimDelivery(o)}>Claim Delivery</button>}
-              {isOwner && o.sourceWorkspace === 'staff' && o.stage === 'delivery' && o.claimedBy === actor && <button type="button" className="staffapp-primary" onClick={() => dispatchOwnerDelivery(o)}>Out for Delivery</button>}
-              {isOwner && o.sourceWorkspace === 'staff' && o.stage === 'out' && o.claimedBy === actor && (
+              {canEditOperations && ['pending', 'refilling'].includes(o.stage) && (
+                <button type="button" className="staffapp-primary" onClick={() => setConfirmRefill(o.id)}>Mark Refill Ready</button>
+              )}
+              {isOwner && o.sourceWorkspace === 'staff' && o.stage === 'collectionClaimed' && <button type="button" className="staffapp-primary" onClick={() => openOwnerCollection(o, 'site')}>Confirm Collection</button>}
+              {isOwner && o.sourceWorkspace === 'staff' && o.stage === 'collectionTransit' && <button type="button" className="staffapp-primary" onClick={() => openOwnerCollection(o, 'station')}>Received at Station</button>}
+              {isOwner && o.sourceWorkspace === 'staff' && o.stage === 'delivery' && <button type="button" className="staffapp-primary" onClick={() => dispatchOwnerDelivery(o)}>Out for Delivery</button>}
+              {isOwner && o.sourceWorkspace === 'staff' && o.stage === 'out' && (
                 <>
                   <button type="button" className="staffapp-primary" onClick={() => openOwnerDelivery(o)}><FiCamera /> Confirm Delivery</button>
                   <button type="button" className="staffapp-secondary" onClick={() => reportOwnerDeliveryIssue(o)}>Report Issue</button>
@@ -912,14 +973,64 @@ export default function ManagerSimplified({
               </>
             ) : (
               selectedTask && (
-                <>
+                <div className="manager-task-detail-body">
                   <p><strong>{selectedTask.id} · {selectedTask.customer}</strong></p>
-                  {selectedTask.gallonLabel && <p>Gallon Label: <strong>{selectedTask.gallonLabel}</strong></p>}
-                  <p>Status: {STATUS[selectedTask.stage] || selectedTask.stage}</p>
-                  <p>Quantity: {quantity(selectedTask)} gallons</p>
-                  <p>Assigned: {assigned(selectedTask)}</p>
-                  <p>{selectedTask.address || selectedTask.notes || 'No additional notes recorded.'}</p>
-                </>
+                  {selectedTask.gallonLabel && <p>Gallon Label: <span className="gallon-tag">{selectedTask.gallonLabel}</span></p>}
+                  <p>
+                    Items: <strong>{selectedTask.items ? orderSummary(selectedTask.items) : `${quantity(selectedTask)} gallons`}</strong>
+                    {selectedTask.amount != null ? ` · ${formatMoney(selectedTask.amount)} (${formatPaymentMethodLabel(selectedTask.paymentMethod || 'Cash')})` : ''}
+                  </p>
+                  <p>{selectedTask.address || selectedTask.notes || 'No address or additional notes recorded.'}</p>
+
+                  {canEditOperations ? (
+                    <div className="manager-task-edit-form">
+                      <label className="manager-control-field">
+                        <span>Order / Task Status</span>
+                        <select value={taskEditStage} onChange={(e) => setTaskEditStage(e.target.value)}>
+                          {EDITABLE_TASK_STAGES.map(([key, label]) => (
+                            <option key={key} value={key}>{label}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="manager-control-field">
+                        <span>Assigned Personnel</span>
+                        <select value={taskEditAssigned} onChange={(e) => setTaskEditAssigned(e.target.value)}>
+                          {[...new Set(['Unassigned', 'Station Counter', ...people, 'Manager', 'Super Admin'])].map((name) => (
+                            <option key={name} value={name}>{name}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="manager-task-edit-actions">
+                        <button type="button" className="manager-control-primary" onClick={saveTaskDetails}>
+                          <FiSave size={15} aria-hidden="true" /> Save Changes
+                        </button>
+                        {(selectedTask.service !== 'Walk-in' || selectedTask.address || selectedTask.latitude != null) && (
+                          <button
+                            type="button"
+                            className="manager-control-secondary ab-map-trigger-btn"
+                            onClick={() => setMapOrder(selectedTask)}
+                          >
+                            <FiMapPin size={14} aria-hidden="true" /> View Route &amp; Location Map
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <p>Status: {STATUS[selectedTask.stage] || selectedTask.stage}</p>
+                      <p>Assigned: {assigned(selectedTask)}</p>
+                      {(selectedTask.service !== 'Walk-in' || selectedTask.address || selectedTask.latitude != null) && (
+                        <button
+                          type="button"
+                          className="manager-control-secondary ab-map-trigger-btn"
+                          onClick={() => setMapOrder(selectedTask)}
+                        >
+                          <FiMapPin size={14} aria-hidden="true" /> View Route &amp; Location Map
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
               )
             )}
           </section>

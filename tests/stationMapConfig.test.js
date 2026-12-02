@@ -3,13 +3,24 @@ import assert from 'node:assert/strict';
 import {
   AQUABEST_STATION,
   buildGoogleMapsDirectionsUrl,
+  buildNominatimQueryCandidates,
+  clearGeocodeCache,
   extractOrderCoordinates,
   fetchOsrmDrivingRoute,
   formatCoordsLabel,
   formatDistanceLabel,
+  geocodeAddressNominatim,
   haversineDistanceKm,
   normalizeCoordinate
 } from '../src/utils/stationMapConfig.js';
+
+test('AQUABEST_STATION anchors cleanly at Milan Residenze Fairview, QC 1118', () => {
+  assert.match(AQUABEST_STATION.name, /Milan Residenze Fairview/i);
+  assert.match(AQUABEST_STATION.address, /628 Quirino Highway/i);
+  assert.match(AQUABEST_STATION.address, /1118/);
+  assert.equal(AQUABEST_STATION.latitude, 14.7327);
+  assert.equal(AQUABEST_STATION.longitude, 121.0598);
+});
 
 test('normalizeCoordinate validates bounds and rejects 0,0 placeholders', () => {
   assert.deepEqual(normalizeCoordinate(14.7269123, 121.0616123), {
@@ -38,19 +49,65 @@ test('buildGoogleMapsDirectionsUrl builds coordinate route or street-address fal
   const withCoords = buildGoogleMapsDirectionsUrl({
     destination: { latitude: 14.7284, longitude: 121.0623 }
   });
-  assert.match(withCoords, /origin=14\.7258,121\.0598/);
+  assert.match(withCoords, /origin=14\.7327,121\.0598/);
   assert.match(withCoords, /destination=14\.7284,121\.0623/);
 
   const withAddress = buildGoogleMapsDirectionsUrl({
     destination: null,
-    address: 'Tower 9 Unit 111, Trees Residences'
+    address: 'Tower 9 Unit 111, Trees Residences, Fairview'
   });
   assert.match(withAddress, /destination=Tower%209%20Unit%20111/);
+  assert.match(withAddress, /Quezon%20City/);
+});
+
+test('buildNominatimQueryCandidates adds Quezon City context and strips unit/tower prefixes for fallback', () => {
+  const queries = buildNominatimQueryCandidates('Tower 9 Unit 111, Trees Residences, Fairview');
+  assert.ok(queries.length >= 2);
+  assert.match(queries[0], /Quezon City, Metro Manila/);
+  assert.ok(queries.some((q) => q.startsWith('Trees Residences, Fairview')));
+  assert.deepEqual(buildNominatimQueryCandidates('Station Pickup'), []);
+});
+
+test('geocodeAddressNominatim resolves, caches repeated lookups, and falls back safely', async () => {
+  clearGeocodeCache();
+  const prevFetch = globalThis.fetch;
+  let calls = 0;
+
+  globalThis.fetch = async (url) => {
+    calls += 1;
+    assert.match(String(url), /nominatim\.openstreetmap\.org\/search/);
+    assert.match(String(url), /countrycodes=ph/);
+    return {
+      ok: true,
+      json: async () => [
+        {
+          lat: '14.72840',
+          lon: '121.06230',
+          display_name: 'Trees Residences, Fairview, Quezon City, Metro Manila, Philippines'
+        }
+      ]
+    };
+  };
+
+  try {
+    const first = await geocodeAddressNominatim('Tower 9 Unit 111, Trees Residences, Fairview');
+    assert.equal(first?.latitude, 14.7284);
+    assert.equal(first?.longitude, 121.0623);
+    assert.equal(first?.source, 'nominatim');
+    assert.equal(calls, 1);
+
+    const second = await geocodeAddressNominatim('Tower 9 Unit 111, Trees Residences, Fairview');
+    assert.equal(second?.source, 'cache');
+    assert.equal(calls, 1, 'Expected cached lookup without second Nominatim network request');
+  } finally {
+    globalThis.fetch = prevFetch;
+    clearGeocodeCache();
+  }
 });
 
 test('haversineDistanceKm and formatters compute realistic local delivery distances', () => {
   const km = haversineDistanceKm(AQUABEST_STATION, { latitude: 14.7343, longitude: 121.0575 });
-  assert.ok(km > 0.5 && km < 2.0, `Expected ~1 km, got ${km}`);
+  assert.ok(km > 0.1 && km < 2.0, `Expected local Fairview distance, got ${km}`);
   assert.equal(formatCoordsLabel({ latitude: 14.7284, longitude: 121.0623 }), '14.72840, 121.06230');
   assert.equal(formatDistanceLabel(0.45), '450 m');
   assert.equal(formatDistanceLabel(1.42), '1.4 km');

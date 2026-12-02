@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FiArrowRight, FiDroplet, FiShield, FiActivity, FiMapPin, FiAlertTriangle } from 'react-icons/fi';
+import { FiArrowRight, FiDroplet, FiShield, FiActivity, FiMapPin, FiAlertTriangle, FiSave, FiX } from 'react-icons/fi';
 import NavBarCustomer from './Component_Customer/navBarCustomer.jsx';
 import CustomerOnboarding from './Component_Customer/CustomerOnboarding.jsx';
 import OrderWaterStep1 from './Component_Customer/OrderWaterStep1.jsx';
@@ -7,7 +7,8 @@ import OrderDetailsStep2 from './Component_Customer/OrderDetailsStep2.jsx';
 import ReviewOrderStep3 from './Component_Customer/ReviewOrderStep3.jsx';
 import MyOrders from './Component_Customer/MyOrders.jsx';
 import { calculateOrderTotal, isDelivery } from './Component_Customer/orderData.js';
-import { canCustomerPlaceOrder, getCustomerSession, signOutCustomer } from '../services/customerAuth.js';
+import { canCustomerPlaceOrder, getCustomerSession, signOutCustomer, updateCustomerAddress } from '../services/customerAuth.js';
+import CustomerLocationPinPicker from '../components/CustomerLocationPinPicker.jsx';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
@@ -85,6 +86,17 @@ const readSavedOrders = () => {
 export default function CustomerWeb() {
   const [customer, setCustomer] = useState(() => getCustomerSession());
   const [showAuthGate, setShowAuthGate] = useState(false);
+  const [addressModalOpen, setAddressModalOpen] = useState(false);
+  const [addressDraft, setAddressDraft] = useState({
+    street: '',
+    barangay: 'Fairview',
+    landmark: '',
+    gallonLabel: '',
+    latitude: null,
+    longitude: null
+  });
+  const [addressError, setAddressError] = useState('');
+  const [savingAddress, setSavingAddress] = useState(false);
   const [page, setPage] = useState('home');
   const [step, setStep] = useState(1);
   const [draft, setDraft] = useState(() => makeDraft(getCustomerSession()));
@@ -374,6 +386,48 @@ export default function CustomerWeb() {
   const isVerified = canCustomerPlaceOrder(customer);
   const ongoingOrdersCount = orders.filter((o) => !['Completed', 'Cancelled'].includes(o.status)).length;
 
+  const openAddressModal = () => {
+    setAddressError('');
+    setAddressDraft({
+      street: customer?.address?.street || '',
+      barangay: customer?.address?.barangay || 'Fairview',
+      landmark: customer?.address?.landmark || '',
+      gallonLabel: customer?.gallonLabel || '',
+      latitude: customer?.address?.latitude ?? null,
+      longitude: customer?.address?.longitude ?? null
+    });
+    setAddressModalOpen(true);
+  };
+
+  const handleSaveAddress = async (e) => {
+    e.preventDefault();
+    if (savingAddress) return;
+    setAddressError('');
+    setSavingAddress(true);
+    try {
+      const updated = await updateCustomerAddress(customer, addressDraft);
+      setCustomer(updated);
+      setDraft((prev) => ({
+        ...prev,
+        details: {
+          ...prev.details,
+          address: updated.address?.street || prev.details.address,
+          barangay: updated.address?.barangay || prev.details.barangay,
+          landmark: updated.address?.landmark || '',
+          gallonLabel: updated.gallonLabel || prev.details.gallonLabel,
+          latitude: updated.address?.latitude ?? null,
+          longitude: updated.address?.longitude ?? null
+        }
+      }));
+      setAddressModalOpen(false);
+      setNotice('Saved delivery address and map pin updated.');
+    } catch (err) {
+      setAddressError(err?.message || 'Could not save your address.');
+    } finally {
+      setSavingAddress(false);
+    }
+  };
+
   return (
     <div id="home" className="customer-site">
       <NavBarCustomer
@@ -383,6 +437,7 @@ export default function CustomerWeb() {
         onHome={goHome}
         onOrder={() => startOrder()}
         onOrders={goOrders}
+        onOpenAddress={openAddressModal}
         onVerifyEmail={openVerificationGate}
         onSignOut={handleSignOut}
       />
@@ -525,6 +580,108 @@ export default function CustomerWeb() {
 
         {page === 'orders' && <MyOrders orders={orders} onBack={goHome} onNewOrder={() => startOrder()} onReorder={onReorder} />}
       </main>
+
+      {addressModalOpen && (
+        <div className="ab-map-modal-backdrop" onClick={() => !savingAddress && setAddressModalOpen(false)}>
+          <section
+            className="ab-map-modal ab-addr-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Saved delivery address and map pin"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <header className="ab-map-modal-head">
+              <div className="ab-map-modal-title">
+                <span className="ab-map-modal-kicker"><FiMapPin size={12} aria-hidden="true" /> ACCOUNT ADDRESS &amp; MAP PIN</span>
+                <h2>Saved Delivery Location</h2>
+              </div>
+              <button
+                type="button"
+                className="ab-map-modal-close"
+                aria-label="Close saved address dialog"
+                onClick={() => !savingAddress && setAddressModalOpen(false)}
+              >
+                <FiX size={18} />
+              </button>
+            </header>
+
+            <form className="ab-addr-modal-form" onSubmit={handleSaveAddress}>
+              <div className="ab-addr-grid">
+                <div>
+                  <label htmlFor="saved-addr-street">House / unit / tower and street</label>
+                  <input
+                    id="saved-addr-street"
+                    className="form-control"
+                    value={addressDraft.street}
+                    onChange={(e) => setAddressDraft((p) => ({ ...p, street: e.target.value }))}
+                    placeholder="e.g. Tower 9 Unit 111, Trees Residences"
+                    required
+                    maxLength={150}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="saved-addr-barangay">Barangay / subdivision</label>
+                  <input
+                    id="saved-addr-barangay"
+                    className="form-control"
+                    value={addressDraft.barangay}
+                    onChange={(e) => setAddressDraft((p) => ({ ...p, barangay: e.target.value }))}
+                    placeholder="Fairview, Quezon City"
+                    required
+                    maxLength={80}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="saved-addr-landmark">Landmark (optional)</label>
+                  <input
+                    id="saved-addr-landmark"
+                    className="form-control"
+                    value={addressDraft.landmark}
+                    onChange={(e) => setAddressDraft((p) => ({ ...p, landmark: e.target.value }))}
+                    placeholder="Lobby, gate, or nearest landmark"
+                    maxLength={120}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="saved-addr-label">Gallon label / unit tag (optional)</label>
+                  <input
+                    id="saved-addr-label"
+                    className="form-control"
+                    value={addressDraft.gallonLabel}
+                    onChange={(e) => setAddressDraft((p) => ({ ...p, gallonLabel: e.target.value }))}
+                    placeholder="e.g. T9-111"
+                    maxLength={40}
+                  />
+                </div>
+              </div>
+
+              <CustomerLocationPinPicker
+                latitude={addressDraft.latitude}
+                longitude={addressDraft.longitude}
+                compactHint="Optional: Pin your location alongside Milan Residenze Fairview for faster delivery routing."
+                onChange={(lat, lng) => setAddressDraft((p) => ({ ...p, latitude: lat, longitude: lng }))}
+              />
+
+              {addressError && <p className="onboarding-error" role="alert">{addressError}</p>}
+
+              <div className="ab-addr-modal-actions">
+                <button
+                  type="button"
+                  className="ab-map-close-btn"
+                  disabled={savingAddress}
+                  onClick={() => setAddressModalOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="ab-map-gmaps-btn" disabled={savingAddress}>
+                  <FiSave size={15} aria-hidden="true" />
+                  {savingAddress ? 'Saving…' : 'Save Address & Pin'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

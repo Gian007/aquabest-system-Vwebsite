@@ -40,3 +40,4 @@ server/data/*.sqlite-*
 
 # Isolated agent workspace (skills, local MCP/Playwright tooling)
 .agent-workspace/
+.local-skills/

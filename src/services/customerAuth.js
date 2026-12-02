@@ -472,6 +472,86 @@ export function canCustomerPlaceOrder(customer) {
   return Boolean(customer && customer.email && customer.emailVerified === true);
 }
 
+export async function updateCustomerAddress(
+  customer,
+  { street, barangay, city = 'Quezon City', landmark = '', gallonLabel = '', latitude = null, longitude = null } = {},
+  { storage, forceLocal = false } = {}
+) {
+  if (!customer || !customer.email) throw new Error('Sign in to update your saved address.');
+  const cleanStreet = String(street ?? '').trim();
+  const cleanBarangay = String(barangay ?? '').trim();
+  const cleanCity = String(city ?? 'Quezon City').trim() || 'Quezon City';
+  const cleanLandmark = String(landmark ?? '').trim();
+  const cleanLabel = String(gallonLabel ?? customer.gallonLabel ?? '').trim();
+  if (!cleanStreet || !cleanBarangay) {
+    throw new Error('Enter both your house/unit street address and barangay.');
+  }
+  const latNum = Number(latitude);
+  const lngNum = Number(longitude);
+  const hasCoords = Number.isFinite(latNum) && Number.isFinite(lngNum) && (Math.abs(latNum) > 0.0001 || Math.abs(lngNum) > 0.0001);
+  const nextAddress = {
+    street: cleanStreet,
+    barangay: cleanBarangay,
+    city: cleanCity,
+    landmark: cleanLandmark,
+    latitude: hasCoords ? Number(latNum.toFixed(6)) : null,
+    longitude: hasCoords ? Number(lngNum.toFixed(6)) : null
+  };
+
+  const nextProfile = toPublicProfile({
+    ...customer,
+    gallonLabel: cleanLabel,
+    address: nextAddress
+  });
+
+  if (supabaseConfigured && supabase && !forceLocal) {
+    try {
+      await supabase.auth.updateUser({
+        data: {
+          gallon_label: cleanLabel,
+          address: nextAddress
+        }
+      });
+      if (customer.customerRecordId) {
+        const addrPayload = {
+          street: cleanStreet,
+          barangay: cleanBarangay,
+          city: cleanCity,
+          landmark: cleanLandmark,
+          gallon_label: cleanLabel,
+          ...(hasCoords ? { latitude: nextAddress.latitude, longitude: nextAddress.longitude } : { latitude: null, longitude: null })
+        };
+        const { error: updErr } = await supabase
+          .from('customer_addresses')
+          .update(addrPayload)
+          .eq('customer_id', customer.customerRecordId)
+          .eq('is_default', true);
+        if (updErr && /latitude|longitude|column/i.test(String(updErr.message || ''))) {
+          const { latitude: _lat, longitude: _lng, ...legacyAddr } = addrPayload;
+          await supabase
+            .from('customer_addresses')
+            .update(legacyAddr)
+            .eq('customer_id', customer.customerRecordId)
+            .eq('is_default', true);
+        }
+      }
+    } catch {
+      // Retain local session update safely if offline
+    }
+  } else {
+    const accounts = readLocalAccounts(storage);
+    const nextAccounts = accounts.map((a) =>
+      normalizeEmail(a.email) === normalizeEmail(customer.email)
+        ? { ...a, gallonLabel: cleanLabel, address: nextAddress }
+        : a
+    );
+    writeLocalAccounts(nextAccounts, storage);
+  }
+
+  writeLocalSession(nextProfile, storage);
+  return nextProfile;
+}
+
 export const DEMO_VERIFIED_CUSTOMER = Object.freeze({
   email: 'liza.navarro@aquabest.demo',
   password: 'AquaBest2026',

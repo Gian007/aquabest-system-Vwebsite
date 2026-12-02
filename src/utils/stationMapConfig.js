@@ -1,23 +1,32 @@
-// AquaBest Station Map Configuration, Coordinate Helpers & OSRM Routing
-// Shared across Customer self-pinning flow and Business delivery/order map modals.
+// AquaBest Station Map Configuration, Coordinate Helpers, Nominatim Auto-Lookup & OSRM Routing
+// Default station anchor: Milan Residenze Fairview, 628 Quirino Highway cor. Maligaya Drive, Quezon City 1118.
 
 export const AQUABEST_STATION = Object.freeze({
-  name: 'AquaBest Water Refilling Station',
-  subtitle: 'Milan Residenze · Fairview, Quezon City',
-  address: 'Milan Residenze, Fairview, Quezon City, Metro Manila',
-  latitude: 14.7258,
+  name: 'AquaBest Station — Milan Residenze Fairview',
+  subtitle: '628 Quirino Hwy, cor. Maligaya Dr, Fairview, Quezon City 1118',
+  address: '628 Quirino Highway, corner Maligaya Drive, Fairview, Quezon City, 1118 Metro Manila',
+  latitude: 14.7327,
   longitude: 121.0598
 });
 
+export const GEOCODE_CACHE_KEY = 'aquabest-nominatim-geocode-cache-v1';
+const memoryGeocodeCache = new Map();
+
 export function normalizeCoordinate(latitude, longitude) {
-  if (latitude === null || latitude === undefined || latitude === '' || longitude === null || longitude === undefined || longitude === '') {
+  if (
+    latitude === null ||
+    latitude === undefined ||
+    latitude === '' ||
+    longitude === null ||
+    longitude === undefined ||
+    longitude === ''
+  ) {
     return null;
   }
   const lat = Number(latitude);
   const lng = Number(longitude);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
   if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
-  // Reject 0,0 placeholder coordinates
   if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) return null;
   return {
     latitude: Number(lat.toFixed(6)),
@@ -79,9 +88,143 @@ export function buildGoogleMapsDirectionsUrl({
   }
   const cleanAddress = String(address || '').trim();
   if (cleanAddress) {
-    return `https://www.google.com/maps/dir/?api=1&origin=${orig.latitude},${orig.longitude}&destination=${encodeURIComponent(cleanAddress)}&travelmode=driving`;
+    const contextual = /quezon city|metro manila|philippines/i.test(cleanAddress)
+      ? cleanAddress
+      : `${cleanAddress}, Quezon City, Metro Manila`;
+    return `https://www.google.com/maps/dir/?api=1&origin=${orig.latitude},${orig.longitude}&destination=${encodeURIComponent(contextual)}&travelmode=driving`;
   }
   return `https://www.google.com/maps/search/?api=1&query=${orig.latitude},${orig.longitude}`;
+}
+
+function readPersistentGeocodeCache() {
+  const storage = typeof globalThis !== 'undefined' ? globalThis.localStorage : null;
+  if (!storage || typeof storage.getItem !== 'function') return {};
+  try {
+    const raw = storage.getItem(GEOCODE_CACHE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePersistentGeocodeCache(cacheObj) {
+  const storage = typeof globalThis !== 'undefined' ? globalThis.localStorage : null;
+  if (!storage || typeof storage.setItem !== 'function') return;
+  try {
+    const entries = Object.entries(cacheObj).slice(-120);
+    storage.setItem(GEOCODE_CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearGeocodeCache() {
+  memoryGeocodeCache.clear();
+  const storage = typeof globalThis !== 'undefined' ? globalThis.localStorage : null;
+  if (storage && typeof storage.removeItem === 'function') {
+    try {
+      storage.removeItem(GEOCODE_CACHE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+}
+
+export function buildNominatimQueryCandidates(rawAddress) {
+  const cleaned = String(rawAddress || '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || /^station pickup$/i.test(cleaned)) return [];
+
+  const withContext = (text) => {
+    const base = text.replace(/,\s*qc\b/gi, ', Quezon City').replace(/\s+/g, ' ').trim();
+    if (/metro manila/i.test(base)) return base;
+    if (/quezon city/i.test(base)) return `${base}, Metro Manila`;
+    return `${base}, Quezon City, Metro Manila`;
+  };
+
+  const candidates = [withContext(cleaned)];
+
+  // Strip specific unit/tower/floor/block/lot prefixes so OSM finds condo/subdivision landmarks cleanly
+  const simplified = cleaned
+    .replace(/^(?:(?:g\/f|gf|unit|rm|room|tower|bldg|building|phase|blk|block|lot)\s*[a-z0-9-]*[\s,/-]*)+/i, '')
+    .trim();
+  if (simplified && simplified.toLowerCase() !== cleaned.toLowerCase() && simplified.length >= 4) {
+    candidates.push(withContext(simplified));
+  }
+
+  // Fallback to comma-separated tail (e.g., "Trees Residences, Fairview")
+  const parts = cleaned.split(',').map((p) => p.trim()).filter(Boolean);
+  if (parts.length >= 2) {
+    const tail = parts.slice(1).join(', ');
+    if (tail.length >= 4) candidates.push(withContext(tail));
+  }
+
+  return [...new Set(candidates)];
+}
+
+export async function geocodeAddressNominatim(address, { signal, timeoutMs = 5500 } = {}) {
+  const cleanKey = String(address || '').trim().toLowerCase();
+  if (!cleanKey || /^station pickup$/i.test(cleanKey)) return null;
+
+  if (memoryGeocodeCache.has(cleanKey)) {
+    const cached = memoryGeocodeCache.get(cleanKey);
+    return cached ? { ...cached, source: 'cache' } : null;
+  }
+
+  const persistent = readPersistentGeocodeCache();
+  if (persistent[cleanKey]) {
+    const norm = normalizeCoordinate(persistent[cleanKey].latitude, persistent[cleanKey].longitude);
+    if (norm) {
+      const hit = { ...norm, displayName: persistent[cleanKey].displayName || address, source: 'cache' };
+      memoryGeocodeCache.set(cleanKey, hit);
+      return hit;
+    }
+  }
+
+  if (typeof fetch !== 'function') return null;
+
+  const queries = buildNominatimQueryCandidates(address);
+  if (!queries.length) return null;
+
+  for (const query of queries) {
+    if (signal?.aborted) return null;
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ph&q=${encodeURIComponent(query)}`;
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' }
+      });
+      if (!res.ok) continue;
+      const rows = await res.json();
+      const first = Array.isArray(rows) ? rows[0] : null;
+      const norm = normalizeCoordinate(first?.lat, first?.lon);
+      if (norm) {
+        const result = {
+          ...norm,
+          displayName: String(first.display_name || query),
+          source: 'nominatim'
+        };
+        memoryGeocodeCache.set(cleanKey, result);
+        writePersistentGeocodeCache({ ...persistent, [cleanKey]: result });
+        return result;
+      }
+    } catch {
+      // Try next simplified candidate or fail gracefully
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  return null;
 }
 
 export async function fetchOsrmDrivingRoute(origin, destination, { signal, timeoutMs = 6000 } = {}) {

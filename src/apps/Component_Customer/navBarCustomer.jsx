@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { RxHamburgerMenu, RxCross2 } from 'react-icons/rx';
-import { FiCheckCircle, FiLogOut, FiShield, FiShoppingCart } from 'react-icons/fi';
+import { FiCheckCircle, FiLogOut, FiMapPin, FiShield, FiShoppingCart } from 'react-icons/fi';
 import logo from '../../assets/AquaBest logo.png';
 import { useSmartScrollNav } from '../../hooks/useSmartScrollNav.js';
 import ThemeToggle from '../../components/ThemeToggle.jsx';
@@ -10,6 +10,7 @@ export default function NavBarCustomer({
   onHome,
   onOrder,
   onOrders,
+  onOpenAddress,
   onVerifyEmail,
   onSignOut,
   page = 'home',
@@ -70,6 +71,11 @@ export default function NavBarCustomer({
           <button type="button" onClick={() => go(onHome)}>Home</button>
           <button type="button" onClick={() => go(onOrder)}>Order Water</button>
           <button type="button" onClick={() => go(onOrders)}>My Orders {ongoingCount > 0 ? `(${ongoingCount})` : ''}</button>
+          {customer && onOpenAddress && (
+            <button type="button" onClick={() => go(onOpenAddress)}>
+              <FiMapPin aria-hidden="true" /> Saved Address &amp; Map Pin
+            </button>
+          )}
           {customer && !customer.emailVerified && onVerifyEmail && (
             <button type="button" onClick={() => go(onVerifyEmail)}>Verify Email Address</button>
           )}

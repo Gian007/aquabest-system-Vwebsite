@@ -4032,6 +4032,87 @@ html[data-theme="dark"] .ab-map-gmaps-btn:hover {
   background: #388bfd !important;
 }
 
+/* Saved Customer Address Modal & Editable Operations Queue Task Modal */
+.ab-addr-modal {
+  width: min(640px, 100%);
+}
+
+.ab-addr-modal-form {
+  padding: 18px 20px 20px;
+  overflow-y: auto;
+  display: grid;
+  gap: 14px;
+}
+
+.ab-addr-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 600px) {
+  .ab-addr-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ab-addr-grid label {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  color: #1b2f63;
+  margin-bottom: 5px;
+}
+
+.ab-addr-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ab-addr-modal-actions .ab-map-gmaps-btn,
+.ab-addr-modal-actions .ab-map-close-btn {
+  padding: 0 18px;
+}
+
+.manager-task-detail-body {
+  display: grid;
+  gap: 10px;
+}
+
+.manager-task-edit-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid #e4ecf6;
+}
+
+.manager-task-edit-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.manager-task-edit-actions .manager-control-primary,
+.manager-task-edit-actions .manager-control-secondary {
+  width: 100%;
+  justify-content: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+html[data-theme="dark"] .ab-addr-grid label {
+  color: #c9d1d9 !important;
+}
+
+html[data-theme="dark"] .manager-task-edit-form {
+  border-top-color: #30363d !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
