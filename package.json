@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "dev:demo": "vite --mode demo",
-    "test:frontend": "node --test tests/salesReportData.test.js tests/salesChartData.test.js tests/salesChartFilter.test.js tests/ownerDashboardData.test.js tests/ownerDashboardSettings.test.js tests/dateRangePresets.test.js tests/demoDataReconciliation.test.js tests/customerOrderPricing.test.js tests/customerAuth.test.js tests/operatingScheduleAndAudit.test.js tests/stationMapConfig.test.js",
+    "test:frontend": "node --test tests/salesReportData.test.js tests/salesChartData.test.js tests/salesChartFilter.test.js tests/ownerDashboardData.test.js tests/ownerDashboardSettings.test.js tests/dateRangePresets.test.js tests/demoDataReconciliation.test.js tests/customerOrderPricing.test.js tests/customerAuth.test.js tests/operatingScheduleAndAudit.test.js tests/stationMapConfig.test.js tests/orderStatusWorkflow.test.js",
     "validate:demo": "node --test tests/demoDataReconciliation.test.js",
     "build": "vite build",
     "build:pages": "vite build --mode demo",

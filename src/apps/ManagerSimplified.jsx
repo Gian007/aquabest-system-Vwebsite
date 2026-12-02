@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FiAlertCircle, FiArrowRight, FiCamera, FiCheckCircle, FiClipboard, FiDroplet, FiMapPin, FiPackage, FiSave, FiSearch, FiTruck, FiUsers, FiChevronDown, FiCheck, FiFilter, FiX } from 'react-icons/fi';
+import { FiAlertCircle, FiArrowRight, FiCamera, FiCheckCircle, FiClipboard, FiDroplet, FiMapPin, FiPackage, FiSearch, FiTruck, FiUsers, FiChevronDown, FiCheck, FiFilter, FiX } from 'react-icons/fi';
 import PesoIcon from '../components/PesoIcon.jsx';
 import { formatMoney, formatOrderTitle, formatShortTimestamp, orderSummary } from '../data/managerDemo.js';
 import { STAFF_DEMO_KEYS } from '../services/staffDemoAdapter.js';
@@ -7,6 +7,9 @@ import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { saveLocalProof } from './staffProofStorage.js';
 import { formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
+import UnifiedOrderDetailModal from '../components/UnifiedOrderDetailModal.jsx';
+import { shareReceipt } from '../services/nativeBridge.js';
+import { isActiveQueueOrder, unifiedStatusToStaffStage } from '../utils/orderStatusWorkflow.js';
 import './managerControl.css';
 import './staffOperations.css';
 import './managerSimplified.css';
@@ -55,20 +58,6 @@ const STATUS = {
   walkin_completed: 'Completed (Walk-in)',
   failed: 'Needs Attention'
 };
-const EDITABLE_TASK_STAGES = [
-  ['collection', 'Pending Collection'],
-  ['collectionClaimed', 'Collecting'],
-  ['collectionTransit', 'Returning to Station'],
-  ['pending', 'Pending Refill'],
-  ['refilling', 'Refilling'],
-  ['ready', 'Ready for Delivery'],
-  ['pickup', 'Ready for Pickup'],
-  ['delivery', 'Delivery Assigned'],
-  ['out', 'Out for Delivery'],
-  ['delivered', 'Delivered'],
-  ['picked', 'Picked Up'],
-  ['failed', 'Needs Attention']
-];
 const group = (stage) =>
   stage === 'waiting'
     ? 'Waiting'
@@ -148,8 +137,6 @@ export default function ManagerSimplified({
   const [remitNotes, setRemitNotes] = useState({});
   const [remitCashInputs, setRemitCashInputs] = useState({});
   const [staffTask, setStaffTask] = useState('');
-  const [taskEditStage, setTaskEditStage] = useState('pending');
-  const [taskEditAssigned, setTaskEditAssigned] = useState('Unassigned');
   const [confirmRefill, setConfirmRefill] = useState('');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('All');
@@ -214,11 +201,11 @@ export default function ManagerSimplified({
         });
     }
     const staffMapped = staffOrders
-      .filter((o) => o.stage !== 'walkin_completed')
+      .filter((o) => isActiveQueueOrder(o))
       .map((o) => ({ ...o, sourceWorkspace: 'staff' }));
     const staffIds = new Set(staffMapped.map((o) => o.id));
     const managerMapped = orders
-      .filter((o) => o.source !== 'Walk-in' && !staffIds.has(o.id))
+      .filter((o) => isActiveQueueOrder(o) && !staffIds.has(o.id))
       .slice(0, 40)
       .map(fromManager);
     return [...staffMapped, ...managerMapped];
@@ -281,8 +268,6 @@ export default function ManagerSimplified({
       return;
     }
     setStaffTask(o.id);
-    setTaskEditStage(o.stage || 'pending');
-    setTaskEditAssigned(o.claimedBy || o.assigned || 'Unassigned');
   };
 
   const saveStaffOrder = (id, patch, message) => {
@@ -303,45 +288,46 @@ export default function ManagerSimplified({
     return true;
   };
 
-  const saveTaskDetails = () => {
-    if (!canEditOperations || !selectedTask) return;
-    const nextAssigned = taskEditAssigned || 'Unassigned';
+  const saveTaskDetails = ({ order, unifiedStatus, assigned: nextAssignedValue, workflowType }) => {
+    if (!canEditOperations || !order) return;
+    const nextStage = unifiedStatusToStaffStage(unifiedStatus, workflowType);
+    const nextAssigned = nextAssignedValue || 'Unassigned';
     const nextClaimedBy = nextAssigned === 'Unassigned' ? null : nextAssigned;
     const nowText = dateLabel();
     const patch = {
-      stage: taskEditStage,
+      stage: nextStage,
       assigned: nextAssigned,
-      claimedBy: ['ready', 'pickup', 'delivered', 'picked'].includes(taskEditStage) && nextAssigned === 'Unassigned'
+      claimedBy: ['ready', 'pickup', 'delivered', 'picked'].includes(nextStage) && nextAssigned === 'Unassigned'
         ? null
         : nextClaimedBy
     };
-    if (['ready', 'pickup'].includes(taskEditStage) && !selectedTask.refillCompletedAt) {
+    if (['ready', 'pickup'].includes(nextStage) && !order.refillCompletedAt) {
       patch.refilledBy = nextClaimedBy || actor;
       patch.refillCompletedAt = nowText;
       patch.refillCompletedAtISO = new Date().toISOString();
     }
-    if (taskEditStage === 'delivered' && !selectedTask.deliveredAt) {
+    if (nextStage === 'delivered' && !order.deliveredAt) {
       patch.deliveredBy = nextClaimedBy || actor;
       patch.deliveredAt = nowText;
     }
-    if (taskEditStage === 'picked' && !selectedTask.releasedAt) {
+    if (nextStage === 'picked' && !order.releasedAt) {
       patch.releasedBy = nextClaimedBy || actor;
       patch.releasedAt = nowText;
     }
 
     const ok = saveStaffOrder(
-      selectedTask.id,
+      order.id,
       patch,
-      `Updated ${formatOrderTitle(selectedTask.customer, selectedTask.id)} to ${STATUS[taskEditStage] || taskEditStage} (${nextAssigned}).`
+      `Updated ${formatOrderTitle(order.customer, order.id)} to ${unifiedStatus} (${nextAssigned}).`
     );
     if (!ok) return;
 
     const activity = {
-      id: `${Date.now()}-${selectedTask.id}`,
-      orderId: selectedTask.id,
+      id: `${Date.now()}-${order.id}`,
+      orderId: order.id,
       employee: actor,
-      action: `Status updated to ${STATUS[taskEditStage] || taskEditStage}`,
-      quantity: quantity(selectedTask),
+      action: `Status updated to ${unifiedStatus}`,
+      quantity: quantity(order),
       at: nowText
     };
     setHistory((prev) => {
@@ -353,8 +339,28 @@ export default function ManagerSimplified({
       category: 'Operations',
       action: 'task_updated',
       entityType: 'order',
-      entityId: selectedTask.id,
-      description: `Updated ${formatOrderTitle(selectedTask.customer, selectedTask.id)} status to ${STATUS[taskEditStage] || taskEditStage} · Assigned: ${nextAssigned}`,
+      entityId: order.id,
+      description: `Updated ${formatOrderTitle(order.customer, order.id)} status to ${unifiedStatus} · Assigned: ${nextAssigned}`,
+      actorName: actor,
+      actorRole: isOwner ? 'owner' : 'manager'
+    });
+    setStaffTask('');
+  };
+
+  const markStaffTaskPaid = (order) => {
+    if (!canEditOperations || !order) return;
+    const ok = saveStaffOrder(
+      order.id,
+      { paymentStatus: 'Paid' },
+      `Payment marked Paid for ${order.id}.`
+    );
+    if (!ok) return;
+    managementDataAdapter.recordAuditEvent?.({
+      category: 'Payments',
+      action: 'payment_marked_paid',
+      entityType: 'order',
+      entityId: order.id,
+      description: `Marked payment Paid for ${formatOrderTitle(order.customer, order.id)} (${formatMoney(order.amount || 0)})`,
       actorName: actor,
       actorRole: isOwner ? 'owner' : 'manager'
     });
@@ -959,83 +965,32 @@ export default function ManagerSimplified({
         </>
       )}
 
-      {(selectedTask || confirmRefill) && (
-        <div className="manager-simple-overlay" onClick={() => { setStaffTask(''); setConfirmRefill(''); }} role="presentation">
-          <section className="manager-simple-sheet" role="dialog" aria-modal="true" aria-label={confirmRefill ? 'Confirm refill completion' : 'Task details'} onClick={(e) => e.stopPropagation()}>
+      {confirmRefill && (
+        <div className="manager-simple-overlay" onClick={() => setConfirmRefill('')} role="presentation">
+          <section className="manager-simple-sheet" role="dialog" aria-modal="true" aria-label="Confirm refill completion" onClick={(e) => e.stopPropagation()}>
             <div className="manager-control-order-head">
-              <h2>{confirmRefill ? 'Complete This Refill?' : 'Task Details'}</h2>
-              <button type="button" className="manager-control-secondary" onClick={() => { setStaffTask(''); setConfirmRefill(''); }}>Close</button>
+              <h2>Complete This Refill?</h2>
+              <button type="button" className="manager-control-secondary" onClick={() => setConfirmRefill('')}>Close</button>
             </div>
-            {confirmRefill ? (
-              <>
-                <p>Confirm that all gallons for <strong>{queue.find((x) => x.id === confirmRefill)?.customer}</strong> are refilled and sealed.</p>
-                <button type="button" className="manager-control-primary" onClick={finishRefill}>Confirm Refill Completed</button>
-              </>
-            ) : (
-              selectedTask && (
-                <div className="manager-task-detail-body">
-                  <p><strong>{selectedTask.id} · {selectedTask.customer}</strong></p>
-                  {selectedTask.gallonLabel && <p>Gallon Label: <span className="gallon-tag">{selectedTask.gallonLabel}</span></p>}
-                  <p>
-                    Items: <strong>{selectedTask.items ? orderSummary(selectedTask.items) : `${quantity(selectedTask)} gallons`}</strong>
-                    {selectedTask.amount != null ? ` · ${formatMoney(selectedTask.amount)} (${formatPaymentMethodLabel(selectedTask.paymentMethod || 'Cash')})` : ''}
-                  </p>
-                  <p>{selectedTask.address || selectedTask.notes || 'No address or additional notes recorded.'}</p>
-
-                  {canEditOperations ? (
-                    <div className="manager-task-edit-form">
-                      <label className="manager-control-field">
-                        <span>Order / Task Status</span>
-                        <select value={taskEditStage} onChange={(e) => setTaskEditStage(e.target.value)}>
-                          {EDITABLE_TASK_STAGES.map(([key, label]) => (
-                            <option key={key} value={key}>{label}</option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="manager-control-field">
-                        <span>Assigned Personnel</span>
-                        <select value={taskEditAssigned} onChange={(e) => setTaskEditAssigned(e.target.value)}>
-                          {[...new Set(['Unassigned', 'Station Counter', ...people, 'Manager', 'Super Admin'])].map((name) => (
-                            <option key={name} value={name}>{name}</option>
-                          ))}
-                        </select>
-                      </label>
-                      <div className="manager-task-edit-actions">
-                        <button type="button" className="manager-control-primary" onClick={saveTaskDetails}>
-                          <FiSave size={15} aria-hidden="true" /> Save Changes
-                        </button>
-                        {(selectedTask.service !== 'Walk-in' || selectedTask.address || selectedTask.latitude != null) && (
-                          <button
-                            type="button"
-                            className="manager-control-secondary ab-map-trigger-btn"
-                            onClick={() => setMapOrder(selectedTask)}
-                          >
-                            <FiMapPin size={14} aria-hidden="true" /> View Route &amp; Location Map
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <p>Status: {STATUS[selectedTask.stage] || selectedTask.stage}</p>
-                      <p>Assigned: {assigned(selectedTask)}</p>
-                      {(selectedTask.service !== 'Walk-in' || selectedTask.address || selectedTask.latitude != null) && (
-                        <button
-                          type="button"
-                          className="manager-control-secondary ab-map-trigger-btn"
-                          onClick={() => setMapOrder(selectedTask)}
-                        >
-                          <FiMapPin size={14} aria-hidden="true" /> View Route &amp; Location Map
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
-              )
-            )}
+            <p>Confirm that all gallons for <strong>{queue.find((x) => x.id === confirmRefill)?.customer}</strong> are refilled and sealed.</p>
+            <button type="button" className="manager-control-primary" onClick={finishRefill}>Confirm Refill Completed</button>
           </section>
         </div>
       )}
+
+      <UnifiedOrderDetailModal
+        order={selectedTask}
+        personnelOptions={['Unassigned', 'Station Counter', ...people, 'Manager', 'Super Admin']}
+        readOnly={!canEditOperations}
+        onClose={() => setStaffTask('')}
+        onSave={saveTaskDetails}
+        onMarkPaid={markStaffTaskPaid}
+        onOpenMap={setMapOrder}
+        onShareReceipt={async (ord, summaryText) => {
+          const shared = await shareReceipt(ord, summaryText);
+          onNotice(shared ? `Receipt shared / copied for ${formatOrderTitle(ord.customer, ord.id)}.` : 'Receipt ready.');
+        }}
+      />
 
       {ownerAction && (
         <div className="manager-simple-overlay" role="presentation" onClick={() => { if (!ownerDeliverySaving) setOwnerAction(null); }}>

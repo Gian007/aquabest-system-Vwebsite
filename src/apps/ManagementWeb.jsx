@@ -3,7 +3,7 @@ import {
   FiHome, FiMonitor, FiClipboard, FiMenu, FiDroplet, FiTruck,
   FiPackage, FiCreditCard, FiBarChart2, FiUsers, FiPlus, FiMinus, FiArrowRight,
   FiCheckCircle, FiClock, FiX, FiAlertTriangle, FiActivity,
-  FiEdit3, FiSave, FiLogOut, FiBell, FiShare2, FiChevronDown, FiChevronRight, FiLayers, FiSliders, FiMapPin
+  FiEdit3, FiSave, FiLogOut, FiBell, FiChevronDown, FiChevronRight, FiLayers, FiSliders, FiMapPin
 } from 'react-icons/fi';
 import PesoIcon from '../components/PesoIcon.jsx';
 import logo from '../assets/AquaBest logo.png';
@@ -34,6 +34,8 @@ import CustomerDirectory from './CustomerDirectory.jsx';
 import AdminPaymentSettings from './AdminPaymentSettings.jsx';
 import OfflineStatusBanner from '../components/OfflineStatusBanner.jsx';
 import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
+import UnifiedOrderDetailModal from '../components/UnifiedOrderDetailModal.jsx';
+import { unifiedStatusToDbStatus } from '../utils/orderStatusWorkflow.js';
 import PaymentMethodSelector from '../components/PaymentMethodSelector.jsx';
 import { PaymentMethodIcon, formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
@@ -127,8 +129,6 @@ const getSidebarGroups = (isOwner) => [
   }
 ];
 
-const stages = ['Pending Confirmation', 'Confirmed', 'Preparing', 'Ready', 'Out for Delivery', 'Delivered', 'Completed'];
-
 const initialSale = () => ({
   source: 'Walk-in',
   customer: '',
@@ -211,8 +211,6 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
   const [sale, setSale] = useState(initialSale);
   const [filter, setFilter] = useState('All');
   const [selected, setSelected] = useState(null);
-  const [assigned, setAssigned] = useState('Unassigned');
-  const [nextStatus, setNextStatus] = useState('');
   const [notification, setNotification] = useState('');
   const [newStock, setNewStock] = useState({ id: 'purified_round5', type: 'IN', quantity: 1, reason: '' });
   const [stockOpen, setStockOpen] = useState(false);
@@ -437,29 +435,49 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
     }
   };
 
-  const claimManagerRefill = (id, actor = 'Manager') =>
-    changeOrder(id, { status: 'Preparing', claimedBy: actor, assigned: actor, refillClaimedAt: new Date().toLocaleString('en-PH') });
   const finishManagerRefill = (id, actor = 'Manager') =>
     changeOrder(id, { status: 'Ready', claimedBy: null, refilledBy: actor, refillCompletedAt: new Date().toLocaleString('en-PH') });
 
   const openOrder = (order) => {
     setSelected(order.id);
-    setAssigned(order.assigned || 'Unassigned');
-    setNextStatus(order.status);
   };
   const current = orders.find((o) => o.id === selected);
 
-  const applyOrder = async () => {
-    if (!current) return;
-    await changeOrder(current.id, { status: nextStatus, assigned });
+  const handleSaveOrderDetails = async ({ order, unifiedStatus, assigned: nextAssigned, workflowType }) => {
+    if (!order) return;
+    const dbStatus = unifiedStatusToDbStatus(unifiedStatus, workflowType);
+    const patch = { status: dbStatus, assigned: nextAssigned };
+    if (workflowType === 'collect_return' && unifiedStatus !== 'For Pickup' && !(Number(order.actualEmptiesCollected) > 0)) {
+      patch.actualEmptiesCollected = (order.items || []).reduce((n, it) => n + (Number(it.quantity) || 0), 0) || 1;
+    }
+    await changeOrder(order.id, patch);
+    managementDataAdapter.recordAuditEvent?.({
+      category: 'Operations',
+      action: 'order_updated',
+      entityType: 'order',
+      entityId: order.id,
+      description: `Updated ${formatOrderTitle(order.customer, order.id)} to ${unifiedStatus} · Assigned: ${nextAssigned}`,
+      actorName: isOwner ? 'Owner / Super Admin' : 'Manager',
+      actorRole: isOwner ? 'owner' : 'manager'
+    });
     setSelected(null);
-    setNotification(`Order ${current.id} updated to ${nextStatus}.`);
+    setNotification(`Order ${order.id} updated to ${unifiedStatus} (${nextAssigned}).`);
   };
-  const applyPayment = async () => {
-    if (!current) return;
-    await changeOrder(current.id, { paymentStatus: 'Paid' });
+
+  const applyPayment = async (order = current) => {
+    if (!order) return;
+    await changeOrder(order.id, { paymentStatus: 'Paid' });
+    managementDataAdapter.recordAuditEvent?.({
+      category: 'Payments',
+      action: 'payment_marked_paid',
+      entityType: 'order',
+      entityId: order.id,
+      description: `Marked payment Paid for ${formatOrderTitle(order.customer, order.id)} (${formatMoney(order.amount)})`,
+      actorName: isOwner ? 'Owner / Super Admin' : 'Manager',
+      actorRole: isOwner ? 'owner' : 'manager'
+    });
     setSelected(null);
-    setNotification(`Payment marked Paid for ${current.id}.`);
+    setNotification(`Payment marked Paid for ${order.id}.`);
   };
 
   const adjustStock = async () => {
@@ -730,7 +748,6 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
               onOpenOrder={openOrder}
               onChangeOrder={changeOrder}
               onFinishManagerRefill={finishManagerRefill}
-              onClaimManagerRefill={claimManagerRefill}
               onAcknowledgeRemittance={handleAcknowledgeRemittance}
               onNotice={setNotification}
             />
@@ -1167,12 +1184,12 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
         ))}
       </nav>
 
-      {(current || stockOpen || assetOpen) && (
-        <div className="mgmt-drawer" role="presentation" onClick={() => { setSelected(null); setStockOpen(false); setAssetOpen(false); }}>
-          <div className="mgmt-sheet" role="dialog" aria-modal="true" aria-label={stockOpen ? 'Stock movement' : assetOpen ? 'Assign lent asset' : 'Order details'} onClick={(e) => e.stopPropagation()}>
+      {(stockOpen || assetOpen) && (
+        <div className="mgmt-drawer" role="presentation" onClick={() => { setStockOpen(false); setAssetOpen(false); }}>
+          <div className="mgmt-sheet" role="dialog" aria-modal="true" aria-label={stockOpen ? 'Stock movement' : 'Assign lent asset'} onClick={(e) => e.stopPropagation()}>
             <div className="mgmt-sheet-head">
-              <h2>{stockOpen ? 'Record Stock Movement' : assetOpen ? 'Assign Lent Gallon / Dispenser' : formatOrderTitle(current?.customer, current?.id)}</h2>
-              <button type="button" className="mgmt-icobtn" aria-label="Close" onClick={() => { setSelected(null); setStockOpen(false); setAssetOpen(false); }}><FiX /></button>
+              <h2>{stockOpen ? 'Record Stock Movement' : 'Assign Lent Gallon / Dispenser'}</h2>
+              <button type="button" className="mgmt-icobtn" aria-label="Close" onClick={() => { setStockOpen(false); setAssetOpen(false); }}><FiX /></button>
             </div>
             {stockOpen ? (
               <>
@@ -1196,7 +1213,7 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
                 {stockError && <div className="mgmt-notice" role="alert">{stockError}</div>}
                 <button type="button" className="mgmt-btn full" style={{ marginTop: 12 }} onClick={adjustStock}>Save Stock Movement</button>
               </>
-            ) : assetOpen ? (
+            ) : (
               <>
                 <Field label="Asset Type">
                   <select value={assetDraft.assetType} onChange={(e) => setAssetDraft((p) => ({ ...p, assetType: e.target.value }))}>
@@ -1227,69 +1244,23 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
                 {assetError && <div className="mgmt-notice" role="alert">{assetError}</div>}
                 <button type="button" className="mgmt-btn full" style={{ marginTop: 12 }} onClick={saveLentAsset}>Save Lent Asset Record</button>
               </>
-            ) : (
-              current && (
-                <>
-                  <p className="mgmt-sub">
-                    {current.source} · {current.service} · {current.date}
-                    {current.gallonLabel ? ` · Label: ${current.gallonLabel}` : ''}
-                  </p>
-                  <div className="mgmt-card" style={{ margin: '12px 0' }}>
-                    <strong>Items</strong>
-                    <p className="mgmt-sub">{orderSummary(current.items)}</p>
-                    <div className="mgmt-row"><span>Total</span><strong className="tnum">{formatMoney(current.amount)}</strong></div>
-                    <div className="mgmt-row"><span>Payment ({formatPaymentMethodLabel(current.paymentMethod || 'Cash')})</span><Pill>{current.paymentStatus}</Pill></div>
-                  </div>
-                  <Field label="Order / Task Status">
-                    <select value={nextStatus} onChange={(e) => setNextStatus(e.target.value)}>
-                      {stages.map((s) => <option key={s} value={s}>{s}</option>)}
-                    </select>
-                  </Field>
-                  <Field label="Assigned Personnel">
-                    <select value={assigned} onChange={(e) => setAssigned(e.target.value)}>
-                      {['Unassigned', 'Station Counter', 'Manager', 'Staff A', 'Staff B'].map((a) => <option key={a} value={a}>{a}</option>)}
-                    </select>
-                  </Field>
-                  <div className="mgmt-progress" style={{ margin: '14px 0' }}>
-                    {stages.slice(0, 5).map((s, i) => (
-                      <div key={s} className={stages.indexOf(current.status) >= i ? 'done' : ''}>
-                        {stages.indexOf(current.status) >= i ? <FiCheckCircle /> : <FiClock />}{s}
-                      </div>
-                    ))}
-                  </div>
-                  <button type="button" className="mgmt-btn full" onClick={applyOrder}><FiSave /> Save Order Status</button>
-                  {current.paymentStatus !== 'Paid' && (
-                    <button type="button" className="mgmt-btn full secondary" style={{ marginTop: 9 }} onClick={applyPayment}>
-                      <FiCreditCard /> Mark Payment Paid
-                    </button>
-                  )}
-                  {(current.service !== 'Walk-in' || current.address || current.latitude != null) && (
-                    <button
-                      type="button"
-                      className="mgmt-btn full secondary ab-map-trigger-btn"
-                      style={{ marginTop: 9 }}
-                      onClick={() => setMapOrder(current)}
-                    >
-                      <FiMapPin /> View Route &amp; Location Map
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="mgmt-btn full secondary"
-                    style={{ marginTop: 9 }}
-                    onClick={async () => {
-                      const shared = await shareReceipt(current, orderSummary(current.items));
-                      setNotification(shared ? `Receipt shared / copied for ${formatOrderTitle(current.customer, current.id)}.` : 'Receipt ready.');
-                    }}
-                  >
-                    <FiShare2 /> Share Receipt
-                  </button>
-                </>
-              )
             )}
           </div>
         </div>
       )}
+
+      <UnifiedOrderDetailModal
+        order={current}
+        personnelOptions={['Unassigned', 'Station Counter', 'Staff A', 'Staff B', 'Manager', 'Super Admin', ...employees.map((e) => e.name).filter(Boolean)]}
+        onClose={() => setSelected(null)}
+        onSave={handleSaveOrderDetails}
+        onMarkPaid={applyPayment}
+        onOpenMap={setMapOrder}
+        onShareReceipt={async (ord, summaryText) => {
+          const shared = await shareReceipt(ord, summaryText);
+          setNotification(shared ? `Receipt shared / copied for ${formatOrderTitle(ord.customer, ord.id)}.` : 'Receipt ready.');
+        }}
+      />
       <OrderLocationMapModal order={mapOrder} onClose={() => setMapOrder(null)} />
     </div>
   );
