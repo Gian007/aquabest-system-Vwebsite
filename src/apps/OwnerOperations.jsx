@@ -1,10 +1,18 @@
 import {useEffect,useMemo,useState} from 'react';
-import {FiBarChart2,FiUsers,FiCreditCard,FiSettings,FiShield,FiSave,FiClock,FiCheckCircle,FiActivity,FiPackage,FiTruck,FiClipboard,FiAlertTriangle,FiDroplet,FiChevronRight,FiChevronDown,FiChevronUp,FiTrendingUp,FiInfo,FiSliders,FiArrowUp,FiArrowDown,FiRotateCcw,FiLayout,FiCheckSquare,FiGrid} from 'react-icons/fi';
+import {FiBarChart2,FiUsers,FiCreditCard,FiSettings,FiShield,FiSave,FiClock,FiCheckCircle,FiActivity,FiPackage,FiTruck,FiClipboard,FiAlertTriangle,FiDroplet,FiChevronRight,FiChevronDown,FiChevronUp,FiTrendingUp,FiInfo,FiSliders,FiArrowUp,FiArrowDown,FiRotateCcw,FiLayout,FiCheckSquare,FiGrid,FiCalendar,FiSearch} from 'react-icons/fi';
 import PesoIcon from '../components/PesoIcon.jsx';
 import { PaymentMethodIcon, formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import {formatMoney,formatOrderTitle,formatShortTimestamp} from '../data/managerDemo.js';
 import {getTodayLocalDate} from '../utils/reportDateUtils.js';
 import {buildOwnerDashboardData} from '../utils/buildOwnerDashboardData.js';
+import {managementDataAdapter} from '../services/managementDataAdapter.js';
+import {
+ WEEKDAY_OPTIONS,
+ formatOperatingScheduleSummary,
+ loadLocalOperatingSchedule,
+ normalizeOperatingSchedule
+} from '../services/operatingScheduleService.js';
+import {AUDIT_FILTER_CATEGORIES} from '../services/auditLogService.js';
 import {
  DATE_RANGE_PRESETS,
  formatDateRangeDisplay,
@@ -29,7 +37,6 @@ import SalesReports from './SalesReports.jsx';
 // Only Owner-specific pages. POS, Orders, Delivery, Inventory and Payments reuse Manager pages.
 function Title({eyebrow,title,description}){return <div className="mgmt-heading"><div className="overline">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>}
 function Stat({title,value,Icon}){return <div className="mgmt-stat"><div className="mgmt-stat-top"><span>{title}</span><Icon size={17}/></div><strong>{value}</strong></div>}
-const today=()=>new Date().toLocaleString('en-PH');
 const STAFF_ORDERS_KEY='aquabest-staff-operations-demo-v1';
 const STAFF_TRIPS_KEY='aquabest-staff-trips-demo-v1';
 const DEFAULT_PRESET_CHOICES=DATE_RANGE_PRESETS.filter(p=>p.id!=='custom');
@@ -53,9 +60,11 @@ export default function OwnerOperations({
  isDemoMode=true,
  onResetDemoData
 }){
- const [settings,setSettings]=useState({deliveryFee:'0',lowStock:'15',hours:'7:00 AM – 7:00 PM (Mon–Sun)'});
- const [draft,setDraft]=useState(settings);
- const [audit,setAudit]=useState([]);
+ const [schedule,setSchedule]=useState(()=>loadLocalOperatingSchedule());
+ const [draftSchedule,setDraftSchedule]=useState(()=>loadLocalOperatingSchedule());
+ const [savingSchedule,setSavingSchedule]=useState(false);
+ const [auditLogs,setAuditLogs]=useState([]);
+ const [auditSearch,setAuditSearch]=useState('');
  const [verification,setVerification]=useState([]);
  const [approvals,setApprovals]=useState([]);
  const [auditFilter,setAuditFilter]=useState('All');
@@ -83,7 +92,60 @@ export default function OwnerOperations({
   return()=>{window.removeEventListener('focus',refresh);window.removeEventListener('storage',refresh);};
  },[]);
 
- const record=description=>{setAudit(old=>[{id:Date.now()+'-'+old.length,description,time:today()},...old]);onMessage(description)};
+ useEffect(()=>{
+  let active=true;
+  managementDataAdapter.loadOperatingSchedule().then(loaded=>{
+   if(!active)return;
+   setSchedule(loaded);
+   setDraftSchedule(loaded);
+  }).catch(()=>{});
+  return()=>{active=false;};
+ },[]);
+
+ useEffect(()=>{
+  let active=true;
+  managementDataAdapter.loadAuditLogs({orders,expenses,stockLog,employees}).then(list=>{
+   if(active)setAuditLogs(list);
+  }).catch(()=>{});
+  return()=>{active=false;};
+ },[page,orders,expenses,stockLog,employees]);
+
+ const record=async(description,meta={})=>{
+  const entry=await managementDataAdapter.recordAuditEvent({
+   description,
+   actorName:'Owner / Super Admin',
+   actorRole:'owner',
+   ...meta
+  });
+  setAuditLogs(old=>[entry,...old.filter(item=>item.id!==entry.id)]);
+  onMessage(description);
+ };
+
+ const toggleScheduleDay=day=>{
+  setDraftSchedule(prev=>{
+   const exists=prev.openDays.includes(day);
+   if(exists&&prev.openDays.length<=1)return prev;
+   const nextOpen=exists?prev.openDays.filter(d=>d!==day):[...prev.openDays,day];
+   return normalizeOperatingSchedule({...prev,openDays:nextOpen});
+  });
+ };
+
+ const handleSaveSchedule=async()=>{
+  if(savingSchedule)return;
+  setSavingSchedule(true);
+  try{
+   const saved=await managementDataAdapter.saveOperatingSchedule(draftSchedule,'Owner / Super Admin');
+   setSchedule(saved);
+   setDraftSchedule(saved);
+   const refreshed=await managementDataAdapter.loadAuditLogs({orders,expenses,stockLog,employees});
+   setAuditLogs(refreshed);
+   onMessage('Operating schedule and business rules saved');
+  }finally{
+   setSavingSchedule(false);
+  }
+ };
+
+ const scheduleSummary=useMemo(()=>formatOperatingScheduleSummary(schedule),[schedule]);
 
  const openCustomizeDashboard=()=>{
   setDraftDashSettings(dashSettings);
@@ -135,7 +197,7 @@ export default function OwnerOperations({
   setShowInventoryDetail(saved.showContainerStock);
   setActiveChartIdx(null);
   setConfirmResetDash(false);
-  onMessage('Dashboard customization saved');
+  record('Updated Super Admin dashboard customization',{category:'Settings',action:'dashboard_customized',entityType:'dashboard_settings',entityId:'owner'});
   go('dashboard');
  };
 
@@ -169,8 +231,9 @@ export default function OwnerOperations({
   anchorDate:dateSelection.anchorDate,
   customStart:dateSelection.startDate,
   customEnd:dateSelection.endDate,
-  todayStr
- }),[orders,expenses,trips,stock,stockLog,containerMovements,dateSelection,todayStr]);
+  todayStr,
+  closedDays:schedule.closedDays
+ }),[orders,expenses,trips,stock,stockLog,containerMovements,dateSelection,todayStr,schedule.closedDays]);
 
  const latestOrderDate=useMemo(()=>{
   const dates=orders.map(o=>o.date).filter(Boolean).sort();
@@ -353,6 +416,13 @@ export default function OwnerOperations({
      </div>
     </div>
     <div className="owner-chart-box">
+     <div className="owner-schedule-bar">
+      <span className="owner-schedule-chip">
+       <FiCalendar size={13} aria-hidden="true"/>
+       <strong>{scheduleSummary.openLabel}</strong> · {scheduleSummary.hoursLabel} · <span className="owner-closed-tag">{scheduleSummary.closedLabel}</span>
+      </span>
+      <button type="button" className="mgmt-link" onClick={()=>go('settings')}>Edit Schedule</button>
+     </div>
      {dateSelection.period==='Daily'&&!dashboardData.chart.hasHourlyTimestamps?(
       <div className="owner-chart-empty">
        <FiClock size={20} color="#244ea3" aria-hidden="true"/>
@@ -364,40 +434,46 @@ export default function OwnerOperations({
       </div>
      ):chartHasData?(
       <div className="owner-chart-scroll">
-       <svg viewBox="0 0 560 175" className="owner-svg-chart" role="img" aria-label={`Sales performance ${chartMetric} chart`}>
+       <svg viewBox="0 0 560 190" className="owner-svg-chart" role="img" aria-label={`Sales performance ${chartMetric} chart`}>
         {[0,0.5,1].map((pct,i)=>{
          const y=145-pct*115;
-         return <g key={i}><line x1="46" y1={y} x2="544" y2={y} stroke="#e6edf5" strokeDasharray="3 3"/><text x="40" y={y+3} textAnchor="end" fontSize="9" fill="#64748d">{chartMetric==='revenue'?formatMoney(Math.round(chartMax*pct)):Math.round(chartMax*pct)}</text></g>;
+         return <g key={i}><line x1="48" y1={y} x2="536" y2={y} stroke="#e6edf5" strokeDasharray="3 3"/><text x="42" y={y+3} textAnchor="end" fontSize="9" fill="#64748d">{chartMetric==='revenue'?formatMoney(Math.round(chartMax*pct)):Math.round(chartMax*pct)}</text></g>;
         })}
         {(()=>{
-         const stepX=(544-56)/Math.max(1,chartPts.length-1);
+         const stepX=(524-62)/Math.max(1,chartPts.length-1);
          const showLabel=i=>chartPts.length<=12||i===0||i===chartPts.length-1||i%4===0;
          if(chartMetric==='orders'){
-          const barW=Math.max(8,Math.min(28,Math.floor(420/Math.max(1,chartPts.length))));
+          const barW=Math.max(8,Math.min(28,Math.floor(400/Math.max(1,chartPts.length))));
           return chartPts.map((pt,i)=>{
-           const cx=chartPts.length===1?300:56+i*stepX;
+           const cx=chartPts.length===1?296:62+i*stepX;
            const barH=(pt.orders/chartMax)*115;
            const y=145-barH;
            return (
             <g key={i} style={{cursor:'pointer'}} onClick={()=>setActiveChartIdx(i)} onMouseEnter={()=>setActiveChartIdx(i)}>
-             {showLabel(i)&&<text x={cx} y="164" textAnchor="middle" fontSize="9" fill="#64748d">{pt.label}</text>}
-             <rect x={cx-barW/2} y={Math.min(143,y)} width={barW} height={Math.max(2,barH)} rx="3" fill={activeChartIdx===i?'#2aa9c5':'#244ea3'}/>
+             {pt.isClosed&&<rect x={cx-barW/2-4} y="28" width={barW+8} height="118" rx="4" fill="rgba(148,163,184,0.14)"/>}
+             {showLabel(i)&&<text x={cx} y="164" textAnchor="middle" fontSize="9" fill={pt.isClosed?'#94a3b8':'#64748d'}>{pt.label}</text>}
+             {showLabel(i)&&pt.isClosed&&<text x={cx} y="177" textAnchor="middle" fontSize="7.5" fontWeight="700" fill="#b45309">Closed</text>}
+             <rect x={cx-barW/2} y={Math.min(143,y)} width={barW} height={Math.max(2,barH)} rx="3" fill={pt.isClosed&&pt.orders===0?'#cbd5e1':activeChartIdx===i?'#2aa9c5':'#244ea3'}/>
             </g>
            );
           });
          }
          const pts=chartPts.map((pt,i)=>({
-          x:chartPts.length===1?300:56+i*stepX,
+          x:chartPts.length===1?296:62+i*stepX,
           y:145-(pt.revenue/chartMax)*115,
           pt
          }));
          const d=pts.map((p,i)=>`${i===0?'M':'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
          return <>
+          {pts.map((p,i)=>p.pt.isClosed?(
+           <rect key={'closed-'+i} x={p.x-16} y="28" width="32" height="118" rx="4" fill="rgba(148,163,184,0.14)"/>
+          ):null)}
           {pts.length>1&&<path d={d} fill="none" stroke="#244ea3" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>}
           {pts.map((p,i)=>(
            <g key={i}>
-            {showLabel(i)&&<text x={p.x} y="164" textAnchor="middle" fontSize="9" fill="#64748d">{p.pt.label}</text>}
-            <circle cx={p.x} cy={p.y} r={activeChartIdx===i?5.5:3.5} fill={activeChartIdx===i?'#2aa9c5':'#244ea3'} stroke="#fff" strokeWidth="1.5"/>
+            {showLabel(i)&&<text x={p.x} y="164" textAnchor="middle" fontSize="9" fill={p.pt.isClosed?'#94a3b8':'#64748d'}>{p.pt.label}</text>}
+            {showLabel(i)&&p.pt.isClosed&&<text x={p.x} y="177" textAnchor="middle" fontSize="7.5" fontWeight="700" fill="#b45309">Closed</text>}
+            <circle cx={p.x} cy={p.y} r={activeChartIdx===i?5.5:p.pt.isClosed?4:3.5} fill={p.pt.isClosed&&p.pt.revenue===0?'#ffffff':activeChartIdx===i?'#2aa9c5':'#244ea3'} stroke={p.pt.isClosed&&p.pt.revenue===0?'#b45309':'#fff'} strokeWidth="1.8" strokeDasharray={p.pt.isClosed&&p.pt.revenue===0?'2 1.5':undefined}/>
             <circle cx={p.x} cy={p.y} r="18" fill="transparent" style={{cursor:'pointer'}} onClick={()=>setActiveChartIdx(i)} onMouseEnter={()=>setActiveChartIdx(i)}/>
            </g>
           ))}
@@ -407,7 +483,9 @@ export default function OwnerOperations({
        {activeChartIdx!==null&&chartPts[activeChartIdx]&&(
         <div className="owner-chart-tooltip">
          <strong>{chartPts[activeChartIdx].fullLabel}:</strong>{' '}
-         {chartMetric==='revenue'?formatMoney(chartPts[activeChartIdx].revenue):`${chartPts[activeChartIdx].orders} order(s)`}
+         {chartPts[activeChartIdx].isClosed&&chartPts[activeChartIdx].orders===0
+          ?'Scheduled Closed Day (Operating Schedule)'
+          :chartMetric==='revenue'?formatMoney(chartPts[activeChartIdx].revenue):`${chartPts[activeChartIdx].orders} order(s)`}
         </div>
        )}
       </div>
@@ -778,14 +856,129 @@ export default function OwnerOperations({
    </div>
   )}
 
-  <div className="mgmt-card" style={{marginTop:14}}><strong>Store Operating Rules</strong><div className="mgmt-formgrid">{[['deliveryFee','Delivery fee (₱)'],['lowStock','Low-stock threshold'],['hours','Operating hours']].map(([key,l])=><div className="mgmt-field" key={key}><label>{l}</label><input value={draft[key]} onChange={e=>setDraft(old=>({...old,[key]:e.target.value}))}/></div>)}</div><div className="owner-actions"><button className="mgmt-btn" onClick={()=>{setSettings({...draft});record('Updated business operating settings')}}><FiSave/> Save Settings</button><button className="mgmt-btn secondary" onClick={()=>go('products')}>Manage Products & Prices</button></div><p className="mgmt-sub">Default delivery fee: {formatMoney(settings.deliveryFee)}</p></div>{demo}
+  <div className="mgmt-card owner-schedule-card" style={{marginTop:14}}>
+   <div className="owner-schedule-head">
+    <div>
+     <strong><FiCalendar size={16} aria-hidden="true"/> Operating Schedule &amp; Store Rules</strong>
+     <p className="mgmt-sub" style={{margin:'4px 0 0'}}>Set open days, closed days (e.g. Sunday closed), and daily operating hours. Reflected live on the Sales Performance chart and calendar.</p>
+    </div>
+    <span className="owner-schedule-summary-badge">{scheduleSummary.openLabel} · {scheduleSummary.closedLabel}</span>
+   </div>
+
+   <div className="owner-weekday-picker" role="group" aria-label="Operating days of the week">
+    {WEEKDAY_OPTIONS.map(d=>{
+     const isOpen=draftSchedule.openDays.includes(d.day);
+     return (
+      <button
+       key={d.day}
+       type="button"
+       aria-pressed={isOpen}
+       className={'owner-weekday-pill '+(isOpen?'is-open':'is-closed')}
+       onClick={()=>toggleScheduleDay(d.day)}
+      >
+       <strong>{d.short}</strong>
+       <span>{isOpen?'Open':'Closed'}</span>
+      </button>
+     );
+    })}
+   </div>
+
+   <div className="mgmt-formgrid" style={{marginTop:14}}>
+    <div className="mgmt-field">
+     <label htmlFor="sched-open-time">Opening Time</label>
+     <input id="sched-open-time" type="time" value={draftSchedule.openTime} onChange={e=>setDraftSchedule(old=>({...old,openTime:e.target.value}))}/>
+    </div>
+    <div className="mgmt-field">
+     <label htmlFor="sched-close-time">Closing Time</label>
+     <input id="sched-close-time" type="time" value={draftSchedule.closeTime} onChange={e=>setDraftSchedule(old=>({...old,closeTime:e.target.value}))}/>
+    </div>
+    <div className="mgmt-field">
+     <label htmlFor="sched-delivery-fee">Default Delivery Fee (₱)</label>
+     <input id="sched-delivery-fee" type="number" min="0" value={draftSchedule.deliveryFee} onChange={e=>setDraftSchedule(old=>({...old,deliveryFee:e.target.value}))}/>
+    </div>
+    <div className="mgmt-field">
+     <label htmlFor="sched-low-stock">Low-Stock Alert Threshold</label>
+     <input id="sched-low-stock" type="number" min="1" value={draftSchedule.lowStock} onChange={e=>setDraftSchedule(old=>({...old,lowStock:e.target.value}))}/>
+    </div>
+   </div>
+
+   <div className="mgmt-field" style={{marginTop:10}}>
+    <label htmlFor="sched-closed-note">Closed-Day Notice</label>
+    <input id="sched-closed-note" value={draftSchedule.closedNote} onChange={e=>setDraftSchedule(old=>({...old,closedNote:e.target.value}))} placeholder="e.g. Station closed on Sundays"/>
+   </div>
+
+   <div className="owner-actions">
+    <button type="button" className="mgmt-btn" disabled={savingSchedule} onClick={handleSaveSchedule}><FiSave/> {savingSchedule?'Saving…':'Save Operating Schedule & Rules'}</button>
+    <button type="button" className="mgmt-btn secondary" onClick={()=>go('products')}>Manage Products &amp; Prices</button>
+    <button type="button" className="mgmt-btn secondary" onClick={()=>go('payment-settings')}>Payment Settings</button>
+   </div>
+   <p className="mgmt-sub">Active Schedule: <strong>{scheduleSummary.fullSummary}</strong> · Default delivery fee: {formatMoney(schedule.deliveryFee)}</p>
+  </div>{demo}
  </>}
- {page==='audit'&&<>
-  <Title eyebrow="Change history" title="Audit & Activity Logs" description="Who changed employee, product, payment or business settings, and when."/>
-  <div className="mgmt-stats"><Stat title="Owner Actions" value={audit.length} Icon={FiShield}/><Stat title="Total Operations" value={activity} Icon={FiActivity}/></div>
-  <div className="mgmt-controls">{['All','Employees','Products','Expenses','Payments','Settings'].map(f=><button key={f} className={auditFilter===f?'active':''} onClick={()=>setAuditFilter(f)}>{f}</button>)}</div>
-  <div className="mgmt-card">{audit.filter(e=>auditFilter==='All'||(auditFilter==='Employees'?/employee|profile|account|role/i.test(e.description):auditFilter==='Products'?/product/i.test(e.description):auditFilter==='Expenses'?/expense/i.test(e.description):auditFilter==='Payments'?/payment|remittance/i.test(e.description):/setting/i.test(e.description))).length?audit.filter(e=>auditFilter==='All'||(auditFilter==='Employees'?/employee|profile|account|role/i.test(e.description):auditFilter==='Products'?/product/i.test(e.description):auditFilter==='Expenses'?/expense/i.test(e.description):auditFilter==='Payments'?/payment|remittance/i.test(e.description):/setting/i.test(e.description))).map(e=><div className="mgmt-row" key={e.id}><div><strong className="mgmt-row-title">{e.description}</strong><p className="mgmt-sub">{e.time} · Super Admin</p></div><FiCheckCircle color="#244ea3"/></div>):<div className="owner-empty"><FiShield size={22}/><strong>No changes recorded yet</strong><p>Updates to employees, products, payments, or settings appear here automatically.</p></div>}</div>{demo}
- </>}
+ {page==='audit'&&(()=>{
+  const q=auditSearch.trim().toLowerCase();
+  const visibleAudit=auditLogs.filter(e=>{
+   const catMatch=auditFilter==='All'||e.category===auditFilter;
+   const textMatch=!q||`${e.description} ${e.actorName} ${e.category} ${e.entityId} ${e.action}`.toLowerCase().includes(q);
+   return catMatch&&textMatch;
+  });
+  const adminActionCount=auditLogs.filter(e=>e.source!=='activity').length;
+  return <>
+   <Title eyebrow="Change history" title="Audit & Activity Logs" description="Complete history of employee, product, expense, payment, schedule, and operational activity."/>
+   <div className="mgmt-stats">
+    <Stat title="Logged Admin Changes" value={adminActionCount} Icon={FiShield}/>
+    <Stat title="Total History Entries" value={auditLogs.length} Icon={FiActivity}/>
+    <Stat title="Total Operations" value={activity} Icon={FiClipboard}/>
+    <Stat title="Active Filter Matches" value={visibleAudit.length} Icon={FiCheckCircle}/>
+   </div>
+   <div className="owner-audit-toolbar">
+    <div className="mgmt-controls" style={{margin:0}}>
+     {AUDIT_FILTER_CATEGORIES.map(f=><button type="button" key={f} className={auditFilter===f?'active':''} onClick={()=>setAuditFilter(f)}>{f}</button>)}
+    </div>
+    <label className="owner-audit-search">
+     <FiSearch size={15} aria-hidden="true"/>
+     <input value={auditSearch} onChange={e=>setAuditSearch(e.target.value)} placeholder="Search activity, actor, or ref…" aria-label="Search audit logs"/>
+    </label>
+   </div>
+   <div className="mgmt-card owner-audit-card">
+    {visibleAudit.length?(
+     <div className="mgmt-table-scroll">
+      <table className="owner-audit-table">
+       <thead>
+        <tr>
+         <th>Timestamp</th>
+         <th>Category</th>
+         <th>Activity / Change</th>
+         <th>Actor</th>
+         <th>Source</th>
+        </tr>
+       </thead>
+       <tbody>
+        {visibleAudit.slice(0,80).map(e=>(
+         <tr key={e.id}>
+          <td className="tnum owner-audit-time">{e.createdAt?new Date(e.createdAt).toLocaleString('en-PH',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Recorded'}</td>
+          <td><span className={'owner-audit-cat cat-'+String(e.category||'Operations').toLowerCase()}>{e.category||'Operations'}</span></td>
+          <td>
+           <strong className="owner-audit-desc">{e.description}</strong>
+           {e.entityId&&<small className="owner-audit-ref">Ref: {e.entityId}</small>}
+          </td>
+          <td>{e.actorName||'System'}</td>
+          <td><span className={'owner-audit-src src-'+(e.source||'local')}>{e.source==='supabase'?'Supabase':e.source==='activity'?'Operations':'Local'}</span></td>
+         </tr>
+        ))}
+       </tbody>
+      </table>
+     </div>
+    ):(
+     <div className="owner-empty">
+      <FiShield size={22}/>
+      <strong>No matching activity entries</strong>
+      <p>Try switching filter tabs or clearing your search query.</p>
+     </div>
+    )}
+   </div>{demo}
+  </>;
+ })()}
  {page==='more'&&<>
   <Title eyebrow="Owner access" title="All Modules" description="Operational views and business administration."/>
   <div className="mgmt-more">{[[FiClipboard,'Operations Queue','queue','Operational task execution'],[FiUsers,'Customers','customers','Customer profiles, history & borrowed bottles'],[FiUsers,'Staff Monitoring','staff','Staff workload and activity'],[FiTruck,'Trips & Pickups','collections','Delivery trips and customer pickups'],[PesoIcon,'Cash Remittance','remittance','Verify COD cash handovers from staff'],[FiPackage,'Products & Services','products','Verified station pricing & catalog'],[FiClipboard,'Orders','orders','Order records and gallon label tracking'],[FiPackage,'Inventory & Bottles','inventory','Unique Bottle IDs, stock & dispensers'],[FiCreditCard,'Payments','payments','Cash, GCash, BPI & BDO balances'],[FiSliders,'Payment Settings','payment-settings','Admin QR images & station bank accounts'],[FiUsers,'Employees & Access','employees','Three-role team directory'],[FiSettings,'Settings','settings','Business rules and dashboard customization'],[FiShield,'Audit Logs','audit','Administrative activity history'],[FiAlertTriangle,'Verification','approvals','Digital payment proofs and cash checks']].map(([Icon,title,target,desc])=><button type="button" key={target} onClick={()=>go(target)}><Icon/><strong>{title}</strong><small>{desc}</small></button>)}</div>{demo}

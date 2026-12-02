@@ -112,3 +112,27 @@ test('weekly, monthly, yearly, and all-time chart aggregations produce accurate 
   assert.equal(allTime.chart.points.length, 1);
   assert.equal(allTime.chart.points[0].label, '2026-10');
 });
+
+test('weekly chart preserves Saturday and marks scheduled closed days such as Sunday', () => {
+  // 2026-10-25 is Sunday (0), 2026-10-31 is Saturday (6)
+  const weekly = buildOwnerDashboardData({
+    orders: [
+      { id: 'SAT-1', date: '2026-10-31', amount: 350, status: 'Completed', paymentStatus: 'Paid' }
+    ],
+    period: 'Weekly',
+    anchorDate: '2026-10-31',
+    todayStr: '2026-11-27',
+    closedDays: [0]
+  });
+
+  assert.equal(weekly.chart.points.length, 7);
+  assert.equal(weekly.chart.points[0].dayOfWeek, 0);
+  assert.equal(weekly.chart.points[0].isClosed, true);
+  assert.match(weekly.chart.points[0].fullLabel, /\(Closed\)/);
+
+  const satPoint = weekly.chart.points[6];
+  assert.equal(satPoint.dayOfWeek, 6);
+  assert.equal(satPoint.isClosed, false);
+  assert.match(satPoint.label, /^Sat /);
+  assert.equal(satPoint.revenue, 350);
+});

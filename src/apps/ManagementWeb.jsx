@@ -3,7 +3,7 @@ import {
   FiHome, FiMonitor, FiClipboard, FiMenu, FiDroplet, FiTruck,
   FiPackage, FiCreditCard, FiBarChart2, FiUsers, FiPlus, FiMinus, FiArrowRight,
   FiCheckCircle, FiClock, FiX, FiAlertTriangle, FiActivity,
-  FiEdit3, FiSave, FiLogOut, FiBell, FiShare2
+  FiEdit3, FiSave, FiLogOut, FiBell, FiShare2, FiChevronDown, FiChevronRight, FiLayers, FiSliders
 } from 'react-icons/fi';
 import PesoIcon from '../components/PesoIcon.jsx';
 import logo from '../assets/AquaBest logo.png';
@@ -53,24 +53,77 @@ const managerModules = [
   ['staff', 'Staff Monitoring', FiUsers]
 ];
 
-const ownerModules = [
-  ['dashboard', 'Dashboard', FiHome],
-  ['reports', 'Sales Reports', FiBarChart2],
-  ['employees', 'Employees & Access', FiUsers],
-  ['customers', 'Customers', FiUsers],
-  ['products', 'Products & Services', FiPackage],
-  ['queue', 'Operations Queue', FiClipboard],
-  ['orders', 'Orders', FiClipboard],
-  ['pos', 'POS', FiMonitor],
-  ['collections', 'Trips & Pickups', FiTruck],
-  ['remittance', 'Cash Remittance', PesoIcon],
-  ['inventory', 'Inventory & Bottles', FiPackage],
-  ['payments', 'Payments', PesoIcon],
-  ['payment-settings', 'Payment Settings', FiCreditCard],
-  ['approvals', 'Verification', FiCheckCircle],
-  ['staff', 'Staff Monitoring', FiUsers],
-  ['settings', 'Business Settings', FiEdit3],
-  ['audit', 'Audit Logs', FiActivity]
+const SIDEBAR_MODULE_DESC = {
+  dashboard: 'Daily operations overview',
+  pos: 'Sales & order encoding (Walk-in / Phone)',
+  queue: 'Refill, collection & delivery workflow',
+  orders: 'Review, assign & confirm orders',
+  customers: 'Customer profiles, history & borrowed bottles',
+  collections: 'Trips, stops & bottle collections',
+  verification: 'Verify delivery outcomes & proofs',
+  remittance: 'Count & verify COD cash handovers',
+  inventory: 'Bottle IDs, stock & Ayala dispensers',
+  payments: 'Cash, GCash, BPI & BDO balances',
+  'payment-settings': 'Admin QR codes & station payment accounts',
+  reports: 'Revenue, expenses, net profit & PDF',
+  staff: 'Staff workload & activity',
+  employees: 'Three-role team directory',
+  approvals: 'Electronic proofs & cash checks',
+  settings: 'Operating schedule, rules & layout',
+  audit: 'Administrative & activity history',
+  products: 'Verified station pricing catalog'
+};
+
+const getSidebarGroups = (isOwner) => [
+  {
+    id: 'customer-mgmt',
+    label: 'Customer Management',
+    icon: FiUsers,
+    items: [
+      ['customers', 'Customers', FiUsers],
+      ['payments', 'Payments', PesoIcon],
+      ...(isOwner ? [['payment-settings', 'Payment Settings', FiCreditCard]] : [])
+    ]
+  },
+  {
+    id: 'operations',
+    label: 'Operations & Fulfillment',
+    icon: FiLayers,
+    items: [
+      ['pos', 'POS', FiMonitor],
+      ['queue', 'Operations Queue', FiClipboard],
+      ['orders', 'Orders', FiClipboard],
+      ['collections', 'Trips & Pickups', FiTruck],
+      ['inventory', 'Inventory & Bottles', FiPackage],
+      ...(!isOwner ? [['verification', 'Order Verification', FiCheckCircle]] : [])
+    ]
+  },
+  {
+    id: 'finance',
+    label: 'Finance & Reporting',
+    icon: FiBarChart2,
+    items: [
+      ['reports', 'Sales Reports', FiBarChart2],
+      ['remittance', 'Cash Remittance', PesoIcon],
+      ...(isOwner ? [['approvals', 'Verification', FiCheckCircle]] : [])
+    ]
+  },
+  {
+    id: 'administration',
+    label: 'Administration',
+    icon: FiSliders,
+    items: [
+      ['staff', 'Staff Monitoring', FiUsers],
+      ...(isOwner
+        ? [
+            ['employees', 'Employees & Access', FiUsers],
+            ['products', 'Products & Services', FiPackage],
+            ['settings', 'Business Settings', FiEdit3],
+            ['audit', 'Audit Logs', FiActivity]
+          ]
+        : [])
+    ]
+  }
 ];
 
 const stages = ['Pending Confirmation', 'Confirmed', 'Preparing', 'Ready', 'Out for Delivery', 'Delivered', 'Completed'];
@@ -135,6 +188,15 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
   const initialDemo = useMemo(() => (isDemo ? loadDemoWorkspace() : null), [isDemo]);
 
   const [page, setPage] = useState('dashboard');
+  const [openGroups, setOpenGroups] = useState({
+    'customer-mgmt': true,
+    operations: true,
+    finance: true,
+    administration: true
+  });
+  const sidebarGroups = useMemo(() => getSidebarGroups(isOwner), [isOwner]);
+  const toggleSidebarGroup = (groupId) =>
+    setOpenGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
   const [orders, setOrders] = useState(() => (initialDemo ? initialDemo.orders : INITIAL_ORDERS));
   const [trips, setTripsState] = useState(() => (initialDemo ? initialDemo.trips : []));
   const [stock, setStock] = useState(() => (initialDemo ? initialDemo.stock : INITIAL_STOCK));
@@ -564,41 +626,70 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
 
       <div className="mgmt-body">
         <aside className="mgmt-sidebar" aria-label="Management sections">
-          {(isOwner ? ownerModules : managerModules).map(([id, label, Icon]) => (
+          <div className="mgmt-sidebar-scroll">
             <button
               type="button"
-              key={id}
-              className={'mgmt-sidebtn ' + (page === id || (id === 'settings' && (page === 'customize-dashboard' || page === 'dashboard-settings')) ? 'active' : '')}
-              onClick={() => go(id)}
+              className={'mgmt-sidebtn mgmt-sidebtn-top ' + (page === 'dashboard' ? 'active' : '')}
+              onClick={() => go('dashboard')}
             >
-              <Icon />
+              <FiHome />
               <span className="mgmt-side-text">
-                <strong>{label}</strong>
-                <small>
-                  {({
-                    dashboard: 'Daily operations overview',
-                    pos: 'Sales & order encoding (Walk-in / Phone)',
-                    queue: 'Refill, collection & delivery workflow',
-                    orders: 'Review, assign & confirm orders',
-                    customers: 'Customer profiles, history & borrowed bottles',
-                    collections: 'Trips, stops & bottle collections',
-                    verification: 'Verify delivery outcomes & proofs',
-                    remittance: 'Count & verify COD cash handovers',
-                    inventory: 'Bottle IDs, stock & Ayala dispensers',
-                    payments: 'Cash, GCash, BPI & BDO balances',
-                    'payment-settings': 'Admin QR codes & station payment accounts',
-                    reports: 'Revenue, expenses, net profit & PDF',
-                    staff: 'Staff workload & activity',
-                    employees: 'Three-role team directory',
-                    approvals: 'Electronic proofs & cash checks',
-                    settings: 'Operating rules & dashboard layout',
-                    audit: 'Administrative activity history',
-                    products: 'Verified station pricing catalog'
-                  })[id]}
-                </small>
+                <strong>Dashboard</strong>
+                <small>{SIDEBAR_MODULE_DESC.dashboard}</small>
               </span>
             </button>
-          ))}
+
+            {sidebarGroups.map((group) => {
+              const GroupIcon = group.icon;
+              const hasActiveChild = group.items.some(
+                ([id]) =>
+                  page === id ||
+                  (id === 'settings' && (page === 'customize-dashboard' || page === 'dashboard-settings'))
+              );
+              const isOpen = openGroups[group.id] ?? true;
+              return (
+                <div className={'mgmt-side-group ' + (hasActiveChild ? 'has-active' : '')} key={group.id}>
+                  <button
+                    type="button"
+                    className="mgmt-side-group-head"
+                    aria-expanded={isOpen}
+                    onClick={() => toggleSidebarGroup(group.id)}
+                  >
+                    <span className="mgmt-side-group-title">
+                      <GroupIcon size={15} aria-hidden="true" />
+                      <span>{group.label}</span>
+                      {hasActiveChild && <span className="mgmt-side-group-dot" aria-hidden="true" />}
+                    </span>
+                    {isOpen ? <FiChevronDown size={15} aria-hidden="true" /> : <FiChevronRight size={15} aria-hidden="true" />}
+                  </button>
+                  {isOpen && (
+                    <div className="mgmt-side-group-items">
+                      {group.items.map(([id, label, Icon]) => {
+                        const isItemActive =
+                          page === id ||
+                          (id === 'settings' && (page === 'customize-dashboard' || page === 'dashboard-settings'));
+                        return (
+                          <button
+                            type="button"
+                            key={id}
+                            className={'mgmt-sidebtn mgmt-sidebtn-sub ' + (isItemActive ? 'active' : '')}
+                            onClick={() => go(id)}
+                          >
+                            <Icon />
+                            <span className="mgmt-side-text">
+                              <strong>{label}</strong>
+                              <small>{SIDEBAR_MODULE_DESC[id]}</small>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
           <button type="button" className="mgmt-sidebtn mgmt-logout-link" onClick={logout}>
             <FiLogOut />
             <span className="mgmt-side-text"><strong>Log Out</strong><small>Exit business workspace</small></span>

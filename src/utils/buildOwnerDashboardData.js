@@ -86,8 +86,10 @@ export function buildChartSeries({
   period,
   range,
   activeOrders = [],
-  todayStr = getTodayLocalDate()
+  todayStr = getTodayLocalDate(),
+  closedDays = [0]
 }) {
+  const closedSet = new Set(Array.isArray(closedDays) ? closedDays.map(Number) : [0]);
   if (period === 'Daily') {
     const hasHourly = activeOrders.some(o => getOrderHour(o) !== null);
     if (!hasHourly) {
@@ -120,10 +122,15 @@ export function buildChartSeries({
     if (period !== 'Custom' || totalDays <= 31) {
       while (cursor <= end) {
         const ds = formatLocalDate(cursor);
+        const dayOfWeek = cursor.getDay();
+        const isClosed = closedSet.has(dayOfWeek);
         const dayOrders = activeOrders.filter(o => o.date === ds);
         points.push({
-          label: period === 'Weekly' ? `${dayNames[cursor.getDay()]} ${ds.slice(8)}` : period === 'Monthly' ? String(cursor.getDate()) : ds.slice(5),
-          fullLabel: `${dayNames[cursor.getDay()]}, ${ds}`,
+          dateStr: ds,
+          dayOfWeek,
+          isClosed,
+          label: period === 'Weekly' ? `${dayNames[dayOfWeek]} ${ds.slice(8)}` : period === 'Monthly' ? String(cursor.getDate()) : ds.slice(5),
+          fullLabel: `${dayNames[dayOfWeek]}, ${ds}${isClosed ? ' (Closed)' : ''}`,
           revenue: dayOrders.reduce((s, o) => s + (Number(o.amount) || 0), 0),
           orders: dayOrders.length
         });
@@ -320,7 +327,8 @@ export function buildOwnerDashboardData({
   anchorDate,
   customStart,
   customEnd,
-  todayStr = getTodayLocalDate()
+  todayStr = getTodayLocalDate(),
+  closedDays = [0]
 }) {
   const safeAnchor = anchorDate && anchorDate <= todayStr ? anchorDate : todayStr;
   const range = resolveDashboardRange({
@@ -406,7 +414,7 @@ export function buildOwnerDashboardData({
     }
   }
 
-  const chart = buildChartSeries({ period, range, activeOrders: completedPeriodOrders, todayStr });
+  const chart = buildChartSeries({ period, range, activeOrders: completedPeriodOrders, todayStr, closedDays });
   const gallons = buildGallonActivity({ periodOrders, trips, stock, stockLog, containerMovements, range });
 
   // Unified Recent Business Activity feed

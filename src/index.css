@@ -711,8 +711,18 @@ button:active:not(:disabled) {
 /* ============================================================================
    Pop-Up Notification Panel (Owner / Super Admin & Manager Bell Popover)
    ============================================================================ */
+.mgmt-header {
+  z-index: 60 !important;
+}
+
 .mgmt-header-actions {
   position: relative;
+}
+
+.mgmt-notif-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
 }
 
 .mgmt-icobtn.active {
@@ -733,20 +743,31 @@ button:active:not(:disabled) {
 }
 
 .mgmt-notif-popover {
-  position: fixed;
-  top: calc(64px + var(--ab-safe-top));
-  right: 12px;
-  z-index: 80;
-  width: min(360px, calc(100vw - 24px));
-  max-height: min(74dvh, 480px);
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 120;
+  width: min(380px, calc(100vw - 24px));
+  max-height: min(68dvh, 460px);
   display: flex;
   flex-direction: column;
   background: #ffffff;
-  border: 1px solid rgba(27, 47, 99, 0.12);
+  border: 1px solid rgba(27, 47, 99, 0.14);
   border-radius: 18px;
-  box-shadow: var(--ab-shadow-elevated);
+  box-shadow: 0 20px 50px rgba(15, 41, 92, 0.18), 0 4px 14px rgba(15, 41, 92, 0.08);
   overflow: hidden;
+  transform-origin: top right;
   animation: abPopoverDrop 180ms var(--ab-ease-spring);
+}
+
+@media (max-width: 540px) {
+  .mgmt-notif-popover {
+    position: fixed;
+    top: calc(64px + var(--ab-safe-top));
+    right: 12px;
+    width: min(360px, calc(100vw - 24px));
+    max-height: min(72dvh, 460px);
+  }
 }
 
 .mgmt-notif-pop-head {
@@ -796,10 +817,14 @@ button:active:not(:disabled) {
 }
 
 .mgmt-notif-pop-list {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 8px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 10px;
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 
 .mgmt-notif-pop-item {
@@ -2752,6 +2777,539 @@ html[data-theme="dark"] .ab-pay-config-footer {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+
+/* ==========================================================================
+   Independently Scrollable Desktop Sidebar + SAP-Style Grouped Navigation
+   ========================================================================== */
+@media (min-width: 850px) {
+  .mgmt-sidebar {
+    display: flex !important;
+    flex-direction: column;
+    max-height: calc(100dvh - 104px);
+    overflow: hidden;
+    gap: 8px;
+  }
+}
+
+.mgmt-sidebar-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(36, 78, 163, 0.25) transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mgmt-sidebar-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.mgmt-sidebar-scroll::-webkit-scrollbar-thumb {
+  background: rgba(36, 78, 163, 0.22);
+  border-radius: 999px;
+}
+
+.mgmt-sidebtn-top {
+  margin-bottom: 4px;
+}
+
+.mgmt-side-group {
+  border-top: 1px solid #edf2f8;
+  padding-top: 6px;
+  margin-top: 2px;
+}
+
+.mgmt-side-group-head {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: #5b6d86;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.45px;
+  text-transform: uppercase;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.mgmt-side-group-head:hover {
+  background: #f1f6ff;
+  color: #1b2f63;
+}
+
+.mgmt-side-group.has-active .mgmt-side-group-head {
+  color: #244ea3;
+}
+
+.mgmt-side-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  text-align: left;
+}
+
+.mgmt-side-group-title svg {
+  flex-shrink: 0;
+  font-size: 14px;
+  color: #244ea3;
+}
+
+.mgmt-side-group-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #2aa9c5;
+  flex-shrink: 0;
+}
+
+.mgmt-side-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 4px 10px;
+  padding-left: 8px;
+  border-left: 2px solid #e6eef8;
+}
+
+.mgmt-sidebtn-sub {
+  padding: 9px 10px !important;
+  font-size: 12.5px !important;
+}
+
+.mgmt-sidebtn-sub .mgmt-side-text strong {
+  font-size: 12.5px;
+}
+
+.mgmt-sidebar > .mgmt-logout-link {
+  flex-shrink: 0;
+  margin-top: 2px;
+  padding-top: 12px;
+}
+
+/* ==========================================================================
+   Chart Schedule Bar & Admin Operating Schedule Controls
+   ========================================================================== */
+.owner-schedule-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: #f4f8ff;
+  border: 1px solid #dfeaf9;
+  font-size: 12px;
+  color: #415572;
+}
+
+.owner-schedule-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.owner-schedule-chip svg {
+  color: #244ea3;
+  flex-shrink: 0;
+}
+
+.owner-closed-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fff3db;
+  color: #9a5b00;
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.owner-schedule-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.owner-schedule-head strong {
+  display: block;
+  color: #1b2f63;
+  font-size: 15px;
+  margin-bottom: 2px;
+}
+
+.owner-schedule-summary-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: #eaf1ff;
+  color: #244ea3;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.owner-weekday-picker {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 720px) {
+  .owner-weekday-picker {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.owner-weekday-pill {
+  border: 1.5px solid #d5e2f2;
+  border-radius: 12px;
+  padding: 10px 8px;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  transition: border-color 140ms ease, background 140ms ease, transform 120ms ease;
+}
+
+.owner-weekday-pill strong {
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.owner-weekday-pill small {
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.owner-weekday-pill.is-open {
+  background: #eef6ff;
+  border-color: #244ea3;
+  color: #1b2f63;
+}
+
+.owner-weekday-pill.is-open small {
+  color: #147d54;
+}
+
+.owner-weekday-pill.is-closed {
+  background: #fff7ed;
+  border-color: #f3c88b;
+  color: #8a5300;
+}
+
+.owner-weekday-pill.is-closed small {
+  color: #b45309;
+}
+
+/* ==========================================================================
+   Audit & Activity Logs Table & Badges
+   ========================================================================== */
+.owner-audit-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.owner-audit-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 240px;
+  flex: 0 1 320px;
+  padding: 0 12px;
+  height: 40px;
+  border-radius: 12px;
+  border: 1px solid #d9e2ec;
+  background: #ffffff;
+  color: #64748d;
+}
+
+.owner-audit-search input {
+  border: 0;
+  outline: 0;
+  background: transparent;
+  width: 100%;
+  font-size: 12.5px;
+  color: #16243a;
+}
+
+.owner-audit-card {
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+.owner-audit-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.owner-audit-table th {
+  text-align: left;
+  padding: 12px 14px;
+  background: #f6f9ff;
+  border-bottom: 1px solid #e2eaf4;
+  color: #556884;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.owner-audit-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid #edf2f8;
+  vertical-align: top;
+  color: #1b2f63;
+}
+
+.owner-audit-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.owner-audit-table tbody tr:hover {
+  background: #f9fbff;
+}
+
+.owner-audit-time {
+  white-space: nowrap;
+  color: #60728b !important;
+  font-size: 12px;
+}
+
+.owner-audit-desc {
+  display: block;
+  font-weight: 700;
+  color: #16243a;
+  line-height: 1.4;
+}
+
+.owner-audit-ref {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: #667788;
+}
+
+.owner-audit-cat {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  background: #eaf1ff;
+  color: #244ea3;
+}
+
+.owner-audit-cat.cat-employees { background: #ede9fe; color: #5b21b6; }
+.owner-audit-cat.cat-products { background: #e0f2fe; color: #0369a1; }
+.owner-audit-cat.cat-expenses { background: #fef3c7; color: #92400e; }
+.owner-audit-cat.cat-payments { background: #dcfce7; color: #166534; }
+.owner-audit-cat.cat-settings { background: #e0e7ff; color: #3730a3; }
+.owner-audit-cat.cat-operations { background: #f1f5f9; color: #334155; }
+
+.owner-audit-src {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  font-weight: 750;
+  white-space: nowrap;
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.owner-audit-src.src-supabase { background: #dcfce7; color: #15803d; }
+.owner-audit-src.src-local { background: #e0f2fe; color: #0369a1; }
+.owner-audit-src.src-activity,
+.owner-audit-src.src-derived { background: #f3f4f6; color: #4b5563; }
+
+/* ==========================================================================
+   Dark Mode Overrides for Popover, Grouped Sidebar, Schedule & Audit Logs
+   ========================================================================== */
+html[data-theme="dark"] .mgmt-notif-popover {
+  background: #161b22 !important;
+  border-color: #30363d !important;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55) !important;
+}
+
+html[data-theme="dark"] .mgmt-notif-pop-head,
+html[data-theme="dark"] .mgmt-notif-pop-footer {
+  background: #161b22 !important;
+  border-color: #30363d !important;
+}
+
+html[data-theme="dark"] .mgmt-notif-pop-title {
+  color: #e6edf3 !important;
+}
+
+html[data-theme="dark"] .mgmt-notif-pop-item {
+  background: #21262d !important;
+  border-color: #30363d !important;
+}
+
+html[data-theme="dark"] .mgmt-notif-pop-item.is-read {
+  background: #161b22 !important;
+}
+
+html[data-theme="dark"] .mgmt-notif-pop-icon {
+  background: rgba(56, 139, 253, 0.16) !important;
+  color: #58a6ff !important;
+}
+
+html[data-theme="dark"] .mgmt-notif-pop-body strong {
+  color: #e6edf3 !important;
+}
+
+html[data-theme="dark"] .mgmt-notif-pop-body p {
+  color: #8b949e !important;
+}
+
+html[data-theme="dark"] .mgmt-notif-pop-link,
+html[data-theme="dark"] .mgmt-notif-pop-footer button {
+  color: #58a6ff !important;
+}
+
+html[data-theme="dark"] .mgmt-sidebar-scroll {
+  scrollbar-color: rgba(139, 148, 158, 0.35) transparent;
+}
+
+html[data-theme="dark"] .mgmt-side-group {
+  border-top-color: #21262d !important;
+}
+
+html[data-theme="dark"] .mgmt-side-group-head {
+  color: #8b949e !important;
+}
+
+html[data-theme="dark"] .mgmt-side-group-head:hover {
+  background: #21262d !important;
+  color: #e6edf3 !important;
+}
+
+html[data-theme="dark"] .mgmt-side-group.has-active .mgmt-side-group-head,
+html[data-theme="dark"] .mgmt-side-group-title svg {
+  color: #58a6ff !important;
+}
+
+html[data-theme="dark"] .mgmt-side-group-items {
+  border-left-color: #30363d !important;
+}
+
+html[data-theme="dark"] .owner-schedule-bar {
+  background: #161b22 !important;
+  border-color: #30363d !important;
+  color: #c9d1d9 !important;
+}
+
+html[data-theme="dark"] .owner-schedule-chip svg {
+  color: #58a6ff !important;
+}
+
+html[data-theme="dark"] .owner-closed-tag {
+  background: rgba(210, 153, 34, 0.18) !important;
+  color: #e3b341 !important;
+}
+
+html[data-theme="dark"] .owner-schedule-head strong {
+  color: #e6edf3 !important;
+}
+
+html[data-theme="dark"] .owner-schedule-summary-badge {
+  background: rgba(56, 139, 253, 0.16) !important;
+  color: #58a6ff !important;
+}
+
+html[data-theme="dark"] .owner-weekday-pill.is-open {
+  background: rgba(56, 139, 253, 0.14) !important;
+  border-color: #58a6ff !important;
+  color: #e6edf3 !important;
+}
+
+html[data-theme="dark"] .owner-weekday-pill.is-open small {
+  color: #56d364 !important;
+}
+
+html[data-theme="dark"] .owner-weekday-pill.is-closed {
+  background: rgba(210, 153, 34, 0.14) !important;
+  border-color: rgba(227, 179, 65, 0.5) !important;
+  color: #e3b341 !important;
+}
+
+html[data-theme="dark"] .owner-weekday-pill.is-closed small {
+  color: #e3b341 !important;
+}
+
+html[data-theme="dark"] .owner-audit-search {
+  background: #161b22 !important;
+  border-color: #30363d !important;
+  color: #8b949e !important;
+}
+
+html[data-theme="dark"] .owner-audit-search input {
+  color: #e6edf3 !important;
+}
+
+html[data-theme="dark"] .owner-audit-table th {
+  background: #161b22 !important;
+  border-bottom-color: #30363d !important;
+  color: #8b949e !important;
+}
+
+html[data-theme="dark"] .owner-audit-table td {
+  border-bottom-color: #21262d !important;
+  color: #c9d1d9 !important;
+}
+
+html[data-theme="dark"] .owner-audit-table tbody tr:hover {
+  background: #1c2128 !important;
+}
+
+html[data-theme="dark"] .owner-audit-time,
+html[data-theme="dark"] .owner-audit-ref {
+  color: #8b949e !important;
+}
+
+html[data-theme="dark"] .owner-audit-desc {
+  color: #e6edf3 !important;
+}
+
+html[data-theme="dark"] .owner-audit-cat.cat-employees { background: rgba(163, 113, 247, 0.18) !important; color: #d2a8ff !important; }
+html[data-theme="dark"] .owner-audit-cat.cat-products { background: rgba(56, 139, 253, 0.18) !important; color: #79c0ff !important; }
+html[data-theme="dark"] .owner-audit-cat.cat-expenses { background: rgba(210, 153, 34, 0.18) !important; color: #e3b341 !important; }
+html[data-theme="dark"] .owner-audit-cat.cat-payments { background: rgba(46, 160, 67, 0.18) !important; color: #56d364 !important; }
+html[data-theme="dark"] .owner-audit-cat.cat-settings { background: rgba(121, 192, 255, 0.16) !important; color: #a5d6ff !important; }
+html[data-theme="dark"] .owner-audit-cat.cat-operations { background: #21262d !important; color: #c9d1d9 !important; }
+
+html[data-theme="dark"] .owner-audit-src.src-supabase { background: rgba(46, 160, 67, 0.18) !important; color: #56d364 !important; }
+html[data-theme="dark"] .owner-audit-src.src-local { background: rgba(56, 139, 253, 0.18) !important; color: #79c0ff !important; }
+html[data-theme="dark"] .owner-audit-src.src-activity,
+html[data-theme="dark"] .owner-audit-src.src-derived { background: #21262d !important; color: #8b949e !important; }
 
 @media (prefers-reduced-motion: reduce) {
   *,

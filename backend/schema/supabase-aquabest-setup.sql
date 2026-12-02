@@ -387,6 +387,7 @@ CREATE TABLE IF NOT EXISTS public.audit_logs (
   actor_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
   actor_name TEXT NOT NULL DEFAULT 'System',
   actor_role TEXT NOT NULL DEFAULT 'staff',
+  category TEXT NOT NULL DEFAULT 'Operations',
   entity_type TEXT NOT NULL,
   entity_id TEXT NOT NULL,
   action TEXT NOT NULL,
@@ -394,6 +395,22 @@ CREATE TABLE IF NOT EXISTS public.audit_logs (
   client_event_id TEXT UNIQUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS public.business_settings (
+  setting_key TEXT PRIMARY KEY,
+  setting_value JSONB NOT NULL DEFAULT '{}'::JSONB,
+  updated_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  updated_by_name TEXT NOT NULL DEFAULT 'Owner / Super Admin',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO public.business_settings (setting_key, setting_value, updated_by_name)
+VALUES (
+  'operating_schedule',
+  '{"openDays":[1,2,3,4,5,6],"closedDays":[0],"openTime":"07:00","closeTime":"19:00","deliveryFee":"0","lowStock":"15","closedNote":"Station closed on scheduled rest days (Sunday)."}'::JSONB,
+  'System Default'
+)
+ON CONFLICT (setting_key) DO NOTHING;
 
 -- Migrate any legacy standalone 'qr' records to 'gcash' and enforce 4-method CHECK constraints
 UPDATE public.orders SET payment_method = 'gcash' WHERE payment_method = 'qr';
@@ -500,6 +517,17 @@ ALTER TABLE public.expenses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payment_configs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payment_config_audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.business_settings ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS business_settings_read_all ON public.business_settings;
+CREATE POLICY business_settings_read_all ON public.business_settings
+  FOR SELECT TO authenticated, anon USING (TRUE);
+
+DROP POLICY IF EXISTS business_settings_owner_write ON public.business_settings;
+CREATE POLICY business_settings_owner_write ON public.business_settings
+  FOR ALL TO authenticated
+  USING (public.aquabest_role() = 'owner')
+  WITH CHECK (public.aquabest_role() = 'owner');
 
 -- Products & Payment Configs: readable by authenticated & anon; owner/manager write
 DROP POLICY IF EXISTS products_read_all ON public.products;

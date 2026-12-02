@@ -19,6 +19,8 @@ import {
   flushOfflineOutbox,
   getPendingOutboxCount
 } from './offlineOutbox.js';
+import { loadAuditHistory, recordAuditEvent } from './auditLogService.js';
+import { loadOperatingSchedule, saveOperatingSchedule } from './operatingScheduleService.js';
 
 export const DEMO_WORKSPACE_STORAGE_KEY = 'aquabest-demo-workspace-2026-v2';
 export const DEMO_DATASET_VERSION = bundledDemoDataset.metadata?.version || '2026.11.29-v2';
@@ -540,6 +542,33 @@ export function createManagementDataAdapter({ mode, storage } = {}) {
 
     persistTrips(nextTrips) {
       mutateDemoWorkspace((ws) => ({ ...ws, trips: nextTrips }), storage);
+    },
+
+    async loadAuditLogs(context = {}) {
+      return loadAuditHistory(context);
+    },
+
+    async recordAuditEvent(payload) {
+      return recordAuditEvent(payload);
+    },
+
+    async loadOperatingSchedule() {
+      return loadOperatingSchedule();
+    },
+
+    async saveOperatingSchedule(schedule, actorName) {
+      const saved = await saveOperatingSchedule(schedule, actorName);
+      await recordAuditEvent({
+        category: 'Settings',
+        action: 'operating_schedule_updated',
+        entityType: 'business_settings',
+        entityId: 'operating_schedule',
+        actorName: actorName || 'Owner / Super Admin',
+        actorRole: 'owner',
+        description: `Updated operating schedule (${saved.openTime}–${saved.closeTime}, ${saved.closedDays.length ? 'closed day(s) configured' : 'open daily'})`,
+        details: saved
+      });
+      return saved;
     },
 
     resetDemoData() {
