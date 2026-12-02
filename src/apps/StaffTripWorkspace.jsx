@@ -28,7 +28,8 @@ export default function StaffTripWorkspace({
   onDetails,
   onCloseTrip,
   onIssue,
-  onSubmitRemittance
+  onSubmitRemittance,
+  onOpenMap
 }) {
   const [selected, setSelected] = useState([]);
   const [tab, setTab] = useState('active');
@@ -94,12 +95,24 @@ export default function StaffTripWorkspace({
                     <small>{o.quantity || o.items?.reduce((n, i) => n + i.quantity, 0)} containers · {formatMoney(o.amount)}</small>
                     {o.address && <small><FiMapPin /> {o.address}</small>}
                   </div>
-                  <button type="button" className="staffapp-primary" onClick={() => onComplete(o.id)}>
-                    <FiCamera /> Confirm Delivered
-                  </button>
-                  <button type="button" className="staffapp-secondary" onClick={() => onIssue(o.id)}>
-                    Report Issue
-                  </button>
+                  <div className="staffapp-stop-actions">
+                    <button type="button" className="staffapp-primary" onClick={() => onComplete(o.id)}>
+                      <FiCamera /> Confirm Delivered
+                    </button>
+                    <button type="button" className="staffapp-secondary" onClick={() => onIssue(o.id)}>
+                      Report Issue
+                    </button>
+                    {onOpenMap && (
+                      <button
+                        type="button"
+                        className="staffapp-secondary ab-map-trigger-btn"
+                        onClick={() => onOpenMap(o)}
+                        title="Open interactive map, OSRM route, and contact info"
+                      >
+                        <FiMapPin /> Location &amp; Map
+                      </button>
+                    )}
+                  </div>
                 </article>
               ))}
               <div className="staffapp-trip-actions">
@@ -139,6 +152,20 @@ export default function StaffTripWorkspace({
                     )}
                     <small>{o.address || 'No address provided'}</small>
                   </span>
+                  {onOpenMap && (
+                    <button
+                      type="button"
+                      className="staffapp-secondary ab-map-trigger-btn ab-map-trigger-compact"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onOpenMap(o);
+                      }}
+                      title="View delivery route & customer info"
+                    >
+                      <FiMapPin /> Map
+                    </button>
+                  )}
                 </label>
               ))}
               <button
@@ -172,8 +199,13 @@ export default function StaffTripWorkspace({
                     )}
                     <small>{stageLabel(o)}</small>
                   </div>
-                  <div>
+                  <div className="staffapp-mini-actions">
                     <button type="button" className="staffapp-secondary" onClick={() => onDetails(o.id)}>Details</button>
+                    {onOpenMap && (o.address || o.latitude != null) && (
+                      <button type="button" className="staffapp-secondary ab-map-trigger-btn" onClick={() => onOpenMap(o)}>
+                        <FiMapPin /> Map
+                      </button>
+                    )}
                     {onAction(o)}
                   </div>
                 </article>

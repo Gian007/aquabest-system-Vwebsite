@@ -250,11 +250,19 @@ export function createManagementDataAdapter({ mode, storage } = {}) {
       const businessDate = payload.date || new Date().toLocaleDateString('en-CA');
       const paymentSnapshot = buildPaymentSnapshot(methodKey, null, payload.reference);
 
+      const latNum = Number(payload.latitude);
+      const lngNum = Number(payload.longitude);
+      const hasCoords = Number.isFinite(latNum) && Number.isFinite(lngNum) && (Math.abs(latNum) > 0.0001 || Math.abs(lngNum) > 0.0001);
+
       const record = {
         id,
         orderNumber: id,
         customerId: payload.customerId || null,
         customer: String(payload.customer || '').trim() || 'Walk-in Customer',
+        phone: String(payload.phone || '').trim(),
+        address: String(payload.address || '').trim(),
+        latitude: hasCoords ? Number(latNum.toFixed(6)) : null,
+        longitude: hasCoords ? Number(lngNum.toFixed(6)) : null,
         gallonLabel: String(payload.gallonLabel || payload.gallon_label || '').trim() || (isWalkIn ? 'Walk-in Counter' : ''),
         source,
         service,

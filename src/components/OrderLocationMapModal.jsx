@@ -1,0 +1,295 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FiCheck,
+  FiCopy,
+  FiExternalLink,
+  FiMapPin,
+  FiNavigation,
+  FiPhone,
+  FiTag,
+  FiTruck,
+  FiX
+} from 'react-icons/fi';
+import { L, OSM_ATTRIBUTION, OSM_TILE_URL, createCustomerDivIcon, createStationDivIcon } from './leafletSetup.js';
+import {
+  AQUABEST_STATION,
+  buildGoogleMapsDirectionsUrl,
+  extractOrderCoordinates,
+  fetchOsrmDrivingRoute,
+  formatCoordsLabel,
+  formatDistanceLabel
+} from '../utils/stationMapConfig.js';
+import { formatMoney, formatOrderTitle, orderSummary } from '../data/managerDemo.js';
+import { formatPaymentMethodLabel } from './PaymentMethodIcons.jsx';
+
+export default function OrderLocationMapModal({ order, onClose }) {
+  const mapContainerRef = useRef(null);
+  const [routeResult, setRouteResult] = useState(null);
+  const [copied, setCopied] = useState(false);
+
+  const customerCoords = useMemo(() => extractOrderCoordinates(order), [order]);
+  const routeKey = order && customerCoords
+    ? `${order.id || ''}:${customerCoords.latitude},${customerCoords.longitude}`
+    : '';
+  const activeRoute = routeKey && routeResult?.key === routeKey ? routeResult.route : null;
+  const routeLoading = Boolean(routeKey && routeResult?.key !== routeKey);
+  const resolvedAddress = useMemo(() => {
+    if (!order) return '';
+    if (order.address && typeof order.address === 'string') return order.address.trim();
+    if (order.notes && typeof order.notes === 'string') {
+      const firstPart = order.notes.split('|')[0]?.trim();
+      if (firstPart && !/^station pickup$/i.test(firstPart)) return firstPart;
+    }
+    return '';
+  }, [order]);
+
+  const googleMapsUrl = useMemo(
+    () =>
+      buildGoogleMapsDirectionsUrl({
+        destination: customerCoords,
+        origin: AQUABEST_STATION,
+        address: resolvedAddress
+      }),
+    [customerCoords, resolvedAddress]
+  );
+
+  // Close on Escape key
+  useEffect(() => {
+    if (!order) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [order, onClose]);
+
+  // Mount Leaflet map + fetch OSRM driving route when modal opens
+  useEffect(() => {
+    if (!order || !mapContainerRef.current) return undefined;
+
+    const controller = new AbortController();
+    const map = L.map(mapContainerRef.current, {
+      center: customerCoords
+        ? [customerCoords.latitude, customerCoords.longitude]
+        : [AQUABEST_STATION.latitude, AQUABEST_STATION.longitude],
+      zoom: 15,
+      zoomControl: true
+    });
+
+    L.tileLayer(OSM_TILE_URL, {
+      attribution: OSM_ATTRIBUTION,
+      maxZoom: 19
+    }).addTo(map);
+
+    // AquaBest Station pin
+    L.marker([AQUABEST_STATION.latitude, AQUABEST_STATION.longitude], {
+      icon: createStationDivIcon(),
+      title: AQUABEST_STATION.name
+    })
+      .addTo(map)
+      .bindPopup(`<strong>${AQUABEST_STATION.name}</strong><br/><span>${AQUABEST_STATION.subtitle}</span>`);
+
+    let routeLayer = null;
+
+    if (customerCoords) {
+      const custMarker = L.marker([customerCoords.latitude, customerCoords.longitude], {
+        icon: createCustomerDivIcon(false),
+        title: order.customer || 'Customer Delivery Pin'
+      }).addTo(map);
+
+      custMarker.bindPopup(
+        `<strong>${order.customer || 'Customer'}</strong><br/><span>${resolvedAddress || formatCoordsLabel(customerCoords)}</span>`
+      );
+
+      const initialBounds = L.latLngBounds([
+        [AQUABEST_STATION.latitude, AQUABEST_STATION.longitude],
+        [customerCoords.latitude, customerCoords.longitude]
+      ]);
+      map.fitBounds(initialBounds, { padding: [44, 44], maxZoom: 16 });
+
+      fetchOsrmDrivingRoute(AQUABEST_STATION, customerCoords, { signal: controller.signal }).then((route) => {
+        if (controller.signal.aborted || !route) return;
+        setRouteResult({ key: routeKey, route });
+        if (routeLayer) map.removeLayer(routeLayer);
+        routeLayer = L.polyline(route.coordinates, {
+          color: route.source === 'osrm' ? '#244ea3' : '#2aa9c5',
+          weight: route.source === 'osrm' ? 4.5 : 3,
+          opacity: 0.9,
+          dashArray: route.source === 'osrm' ? undefined : '7 7'
+        }).addTo(map);
+        const routeBounds = routeLayer.getBounds();
+        if (routeBounds.isValid()) {
+          map.fitBounds(routeBounds, { padding: [44, 44], maxZoom: 16 });
+        }
+      });
+    }
+
+    const resizeTimer = setTimeout(() => {
+      map.invalidateSize();
+    }, 90);
+
+    return () => {
+      clearTimeout(resizeTimer);
+      controller.abort();
+      map.remove();
+    };
+  }, [order, customerCoords, resolvedAddress, routeKey]);
+
+  if (!order) return null;
+
+  const itemsText = Array.isArray(order.items) && order.items.length
+    ? orderSummary(order.items)
+    : `${Number(order.quantity) || 1} container(s)`;
+
+  const handleCopyAddress = async () => {
+    const text = [resolvedAddress, customerCoords ? formatCoordsLabel(customerCoords) : ''].filter(Boolean).join(' · ');
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
+  return (
+    <div className="ab-map-modal-backdrop" onClick={() => onClose?.()}>
+      <section
+        className="ab-map-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Location and route for ${formatOrderTitle(order.customer, order.id)}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header className="ab-map-modal-head">
+          <div className="ab-map-modal-title">
+            <span className="ab-map-modal-kicker"><FiNavigation size={12} aria-hidden="true" /> DELIVERY ROUTE &amp; ORDER INFO</span>
+            <h2>{formatOrderTitle(order.customer, order.id)}</h2>
+          </div>
+          <button type="button" className="ab-map-modal-close" aria-label="Close map modal" onClick={() => onClose?.()}>
+            <FiX size={18} />
+          </button>
+        </header>
+
+        <div className="ab-map-modal-body">
+          <div className="ab-map-stage">
+            <div className="ab-map-stage-badges">
+              <span className="ab-map-badge is-station">AquaBest Station</span>
+              {customerCoords ? (
+                routeLoading ? (
+                  <span className="ab-map-badge is-route">Calculating OSRM route…</span>
+                ) : activeRoute ? (
+                  <span className="ab-map-badge is-route tnum">
+                    <FiTruck size={12} aria-hidden="true" />
+                    {activeRoute.source === 'osrm' ? 'OSRM Route' : 'Direct Estimate'} ·{' '}
+                    {formatDistanceLabel(activeRoute.distanceKm)} · ~{activeRoute.durationMin} min
+                  </span>
+                ) : null
+              ) : (
+                <span className="ab-map-badge is-warn">No GPS pin saved</span>
+              )}
+            </div>
+
+            <div
+              ref={mapContainerRef}
+              className="ab-leaflet-canvas ab-leaflet-modal"
+              role="application"
+              aria-label="Interactive delivery map with AquaBest station and customer location"
+            />
+
+            {!customerCoords && (
+              <div className="ab-map-fallback-note">
+                <FiMapPin size={14} aria-hidden="true" />
+                <span>
+                  This order does not have saved GPS coordinates yet. Showing AquaBest Station — use{' '}
+                  <strong>Open in Google Maps</strong> to navigate by street address.
+                </span>
+              </div>
+            )}
+          </div>
+
+          <aside className="ab-map-info-panel">
+            <div className="ab-map-info-group">
+              <span className="ab-map-info-label">Delivery Address</span>
+              <p className="ab-map-info-address">
+                <FiMapPin size={14} aria-hidden="true" />
+                <span>{resolvedAddress || 'Station pickup / No street address provided'}</span>
+              </p>
+              {customerCoords && (
+                <small className="ab-map-coords-chip tnum">GPS: {formatCoordsLabel(customerCoords)}</small>
+              )}
+              {(resolvedAddress || customerCoords) && (
+                <button type="button" className="ab-map-inline-btn" onClick={handleCopyAddress}>
+                  {copied ? <><FiCheck size={13} /> Copied</> : <><FiCopy size={13} /> Copy address</>}
+                </button>
+              )}
+            </div>
+
+            <div className="ab-map-info-group">
+              <span className="ab-map-info-label">Customer &amp; Contact</span>
+              <div className="ab-map-kv">
+                <span>Customer</span>
+                <strong>{order.customer || 'Customer'}</strong>
+              </div>
+              <div className="ab-map-kv">
+                <span>Phone</span>
+                {order.phone ? (
+                  <a href={`tel:${order.phone}`} className="ab-map-phone-link">
+                    <FiPhone size={12} aria-hidden="true" /> {order.phone}
+                  </a>
+                ) : (
+                  <strong>Not provided</strong>
+                )}
+              </div>
+              {order.gallonLabel && (
+                <div className="ab-map-kv">
+                  <span><FiTag size={12} aria-hidden="true" /> Gallon Label</span>
+                  <span className="gallon-tag">{order.gallonLabel}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="ab-map-info-group">
+              <span className="ab-map-info-label">Order Summary</span>
+              <div className="ab-map-kv">
+                <span>Items</span>
+                <strong>{itemsText}</strong>
+              </div>
+              <div className="ab-map-kv">
+                <span>Service</span>
+                <strong>{order.service || 'Delivery'}</strong>
+              </div>
+              <div className="ab-map-kv">
+                <span>Payment</span>
+                <strong className="tnum">
+                  {formatPaymentMethodLabel(order.paymentMethod || 'Cash')} · {formatMoney(order.amount || 0)} ({order.paymentStatus || 'Unpaid'})
+                </strong>
+              </div>
+              {order.notes && (
+                <div className="ab-map-notes">
+                  <strong>Notes:</strong> {order.notes}
+                </div>
+              )}
+            </div>
+
+            <div className="ab-map-info-actions">
+              <a
+                href={googleMapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ab-map-gmaps-btn"
+              >
+                <FiExternalLink size={15} aria-hidden="true" />
+                Open in Google Maps
+              </a>
+              <button type="button" className="ab-map-close-btn" onClick={() => onClose?.()}>
+                Close
+              </button>
+            </div>
+          </aside>
+        </div>
+      </section>
+    </div>
+  );
+}

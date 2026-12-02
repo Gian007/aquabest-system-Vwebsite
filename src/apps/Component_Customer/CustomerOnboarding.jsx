@@ -5,6 +5,7 @@ import {
 } from 'react-icons/fi';
 import logo from '../../assets/AquaBest logo.png';
 import ThemeToggle from '../../components/ThemeToggle.jsx';
+import CustomerLocationPinPicker from '../../components/CustomerLocationPinPicker.jsx';
 import {
   DEMO_VERIFIED_CUSTOMER,
   normalizePhonePH,
@@ -24,7 +25,9 @@ const initialSignup = {
   street: '',
   barangay: 'Fairview',
   landmark: '',
-  gallonLabel: ''
+  gallonLabel: '',
+  latitude: null,
+  longitude: null
 };
 
 export default function CustomerOnboarding({
@@ -103,7 +106,9 @@ export default function CustomerOnboarding({
           street: signup.street,
           barangay: signup.barangay,
           city: 'Quezon City',
-          landmark: signup.landmark
+          landmark: signup.landmark,
+          latitude: signup.latitude,
+          longitude: signup.longitude
         }
       });
       if (res.requiresVerification) {
@@ -491,6 +496,12 @@ export default function CustomerOnboarding({
                       </div>
                     </div>
                     <small>Printed on your order tickets so riders match your exact gallons every refill.</small>
+                    <CustomerLocationPinPicker
+                      latitude={signup.latitude}
+                      longitude={signup.longitude}
+                      compactHint="Optional: Pin your home once so future deliveries route straight to you."
+                      onChange={(lat, lng) => setSignup((prev) => ({ ...prev, latitude: lat, longitude: lng }))}
+                    />
                   </div>
 
                   {error && <p className="onboarding-error" role="alert">{error}</p>}

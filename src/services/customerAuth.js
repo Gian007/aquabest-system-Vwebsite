@@ -58,7 +58,9 @@ const DEFAULT_LOCAL_ACCOUNTS = [
       street: 'Tower 9 Unit 111, Trees Residences',
       barangay: 'Fairview',
       city: 'Quezon City',
-      landmark: 'Near Milan Residenze Gate'
+      landmark: 'Near Milan Residenze Gate',
+      latitude: 14.7269,
+      longitude: 121.0616
     },
     passwordHash: simpleHash('liza.navarro@aquabest.demo', 'AquaBest2026'),
     emailVerified: true,
@@ -70,6 +72,9 @@ const DEFAULT_LOCAL_ACCOUNTS = [
 
 function toPublicProfile(account) {
   if (!account) return null;
+  const lat = Number(account.address?.latitude);
+  const lng = Number(account.address?.longitude);
+  const hasCoords = Number.isFinite(lat) && Number.isFinite(lng) && (Math.abs(lat) > 0.0001 || Math.abs(lng) > 0.0001);
   return {
     id: account.id,
     customerRecordId: account.customerRecordId || account.id,
@@ -81,7 +86,9 @@ function toPublicProfile(account) {
       street: account.address?.street || '',
       barangay: account.address?.barangay || 'Fairview',
       city: account.address?.city || 'Quezon City',
-      landmark: account.address?.landmark || ''
+      landmark: account.address?.landmark || '',
+      latitude: hasCoords ? Number(lat.toFixed(6)) : null,
+      longitude: hasCoords ? Number(lng.toFixed(6)) : null
     },
     emailVerified: Boolean(account.emailVerified),
     verifiedAt: account.verifiedAt || null
@@ -196,15 +203,26 @@ async function syncSupabaseCustomerProfile(user, fallbackProfile) {
       if (created?.id) {
         customerRecordId = created.id;
         if (fallbackProfile.address?.street) {
-          await supabase.from('customer_addresses').insert({
+          const addrPayload = {
             customer_id: customerRecordId,
             label: 'Home',
             street: fallbackProfile.address.street,
             barangay: fallbackProfile.address.barangay || 'Fairview',
             city: fallbackProfile.address.city || 'Quezon City',
             landmark: fallbackProfile.address.landmark || '',
+            ...(fallbackProfile.address.latitude != null && fallbackProfile.address.longitude != null
+              ? {
+                  latitude: fallbackProfile.address.latitude,
+                  longitude: fallbackProfile.address.longitude
+                }
+              : {}),
             is_default: true
-          });
+          };
+          const { error: addrErr } = await supabase.from('customer_addresses').insert(addrPayload);
+          if (addrErr && /latitude|longitude|column/i.test(String(addrErr.message || ''))) {
+            const { latitude: _lat, longitude: _lng, ...legacyAddr } = addrPayload;
+            await supabase.from('customer_addresses').insert(legacyAddr);
+          }
         }
       }
     }
@@ -230,6 +248,17 @@ export async function signUpCustomer(
   const cleanCity = String(address?.city ?? 'Quezon City').trim() || 'Quezon City';
   const cleanLandmark = String(address?.landmark ?? '').trim();
   const cleanLabel = String(gallonLabel ?? '').trim();
+  const latNum = Number(address?.latitude);
+  const lngNum = Number(address?.longitude);
+  const hasCoords = Number.isFinite(latNum) && Number.isFinite(lngNum) && (Math.abs(latNum) > 0.0001 || Math.abs(lngNum) > 0.0001);
+  const cleanAddress = {
+    street: cleanStreet,
+    barangay: cleanBarangay,
+    city: cleanCity,
+    landmark: cleanLandmark,
+    latitude: hasCoords ? Number(latNum.toFixed(6)) : null,
+    longitude: hasCoords ? Number(lngNum.toFixed(6)) : null
+  };
 
   if (cleanName.length < 2) throw new Error('Enter your full name.');
   if (!cleanPhone) throw new Error('Enter a valid Philippine mobile number (09XXXXXXXXX or +639XXXXXXXXX).');
@@ -249,7 +278,7 @@ export async function signUpCustomer(
           full_name: cleanName,
           phone: cleanPhone,
           gallon_label: cleanLabel,
-          address: { street: cleanStreet, barangay: cleanBarangay, city: cleanCity, landmark: cleanLandmark }
+          address: cleanAddress
         }
       }
     });
@@ -261,7 +290,7 @@ export async function signUpCustomer(
       email: cleanEmail,
       phone: cleanPhone,
       gallonLabel: cleanLabel,
-      address: { street: cleanStreet, barangay: cleanBarangay, city: cleanCity, landmark: cleanLandmark },
+      address: cleanAddress,
       emailVerified: verified,
       verifiedAt: data.user?.email_confirmed_at || null
     };
@@ -284,7 +313,7 @@ export async function signUpCustomer(
     email: cleanEmail,
     phone: cleanPhone,
     gallonLabel: cleanLabel,
-    address: { street: cleanStreet, barangay: cleanBarangay, city: cleanCity, landmark: cleanLandmark },
+    address: cleanAddress,
     passwordHash: simpleHash(cleanEmail, password),
     emailVerified: false,
     verifiedAt: null,

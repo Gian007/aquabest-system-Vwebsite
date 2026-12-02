@@ -35,6 +35,10 @@ function mapOrderRowToUi(row, itemsByOrderId = new Map()) {
     orderNumber: row.order_number || row.id,
     customerId: row.customer_id || null,
     customer: row.customer_name || 'Walk-in Customer',
+    phone: row.customer_phone || '',
+    address: row.delivery_address || '',
+    latitude: row.latitude != null ? Number(row.latitude) : null,
+    longitude: row.longitude != null ? Number(row.longitude) : null,
     gallonLabel: row.gallon_label || '',
     source: row.source || 'Walk-in',
     service: row.service || 'Walk-in',
@@ -340,11 +344,18 @@ export const supabaseDataAdapter = {
     const totalCents = subtotalCents + deliveryFee * 100;
     const paymentSnapshot = buildPaymentSnapshot(methodKey, null, payload.reference);
 
+    const latNum = Number(payload.latitude);
+    const lngNum = Number(payload.longitude);
+    const hasCoords = Number.isFinite(latNum) && Number.isFinite(lngNum) && (Math.abs(latNum) > 0.0001 || Math.abs(lngNum) > 0.0001);
+
     const orderRow = {
       id,
       order_number: id,
       ...(customerId ? { customer_id: customerId } : {}),
       customer_name: String(payload.customer || '').trim() || 'Walk-in Customer',
+      ...(payload.phone ? { customer_phone: String(payload.phone).trim() } : {}),
+      ...(payload.address ? { delivery_address: String(payload.address).trim() } : {}),
+      ...(hasCoords ? { latitude: Number(latNum.toFixed(6)), longitude: Number(lngNum.toFixed(6)) } : {}),
       gallon_label: String(payload.gallonLabel || payload.gallon_label || '').trim() || (isWalkIn ? 'Walk-in Counter' : ''),
       source,
       service,
@@ -367,7 +378,11 @@ export const supabaseDataAdapter = {
       completed_at: status === 'Completed' ? nowIso : null
     };
 
-    const { error: orderErr } = await supabase.from('orders').insert(orderRow);
+    let { error: orderErr } = await supabase.from('orders').insert(orderRow);
+    if (orderErr && /latitude|longitude|delivery_address|customer_phone|column/i.test(String(orderErr.message || ''))) {
+      const { latitude: _lat, longitude: _lng, delivery_address: _addr, customer_phone: _ph, ...legacyOrderRow } = orderRow;
+      ({ error: orderErr } = await supabase.from('orders').insert(legacyOrderRow));
+    }
     if (orderErr) throw new Error(formatSupabaseError(orderErr, 'orders'));
 
     if (items.length) {

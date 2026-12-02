@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS public.customer_addresses (
 );
 
 ALTER TABLE public.customer_addresses ADD COLUMN IF NOT EXISTS gallon_label TEXT DEFAULT '';
+ALTER TABLE public.customer_addresses ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+ALTER TABLE public.customer_addresses ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
 ALTER TABLE public.customer_addresses ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
 CREATE TABLE IF NOT EXISTS public.employees (
@@ -227,6 +229,10 @@ CREATE TABLE IF NOT EXISTS public.orders (
   assigned_staff TEXT DEFAULT 'Unassigned',
   assigned_employee_id UUID REFERENCES public.employees(id) ON DELETE SET NULL,
   notes TEXT DEFAULT '',
+  delivery_address TEXT DEFAULT '',
+  customer_phone TEXT DEFAULT '',
+  latitude DOUBLE PRECISION,
+  longitude DOUBLE PRECISION,
   proof_photo_path TEXT DEFAULT '',
   actual_delivered_qty INTEGER,
   actual_empties_collected INTEGER,

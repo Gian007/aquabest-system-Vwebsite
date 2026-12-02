@@ -53,6 +53,8 @@ const makeDraft = (customer, quantities = emptyQuantities()) => ({
     address: customer?.address?.street || '',
     barangay: customer?.address?.barangay || 'Fairview',
     landmark: customer?.address?.landmark || '',
+    latitude: customer?.address?.latitude ?? null,
+    longitude: customer?.address?.longitude ?? null,
     gallonLabel: customer?.gallonLabel || '',
     name: customer?.fullName || '',
     phone: customer?.phone || '',
@@ -299,9 +301,17 @@ export default function CustomerWeb() {
       const cleanPaymentMethod = formatPaymentMethodLabel(draft.paymentMethod || 'Cash');
       const isDigital = isDigitalPaymentMethod(cleanPaymentMethod);
 
+      const fullAddress = delivery
+        ? `${draft.details.address}, ${draft.details.barangay}${draft.details.landmark ? ` (${draft.details.landmark})` : ''}`
+        : 'Station Pickup';
+
       const res = await managementDataAdapter.createOrder({
         customerId: customer.customerRecordId || customer.id,
         customer: draft.details.name.trim() || customer.fullName,
+        phone: customer.phone || draft.details.phone || '',
+        address: delivery ? fullAddress : '',
+        latitude: delivery ? draft.details.latitude ?? null : null,
+        longitude: delivery ? draft.details.longitude ?? null : null,
         gallonLabel: (draft.details.gallonLabel || customer.gallonLabel || '').trim(),
         source: 'Online',
         service: serviceName,
@@ -312,7 +322,7 @@ export default function CustomerWeb() {
         paymentStatus: isDigital ? 'Pending Verification' : 'Unpaid',
         reference: draft.paymentReference || '',
         notes: [
-          delivery ? `${draft.details.address}, ${draft.details.barangay}${draft.details.landmark ? ` (${draft.details.landmark})` : ''}` : 'Station Pickup',
+          fullAddress,
           `${draft.details.date} · ${draft.details.time}`,
           draft.details.notes
         ].filter(Boolean).join(' | '),
@@ -326,6 +336,9 @@ export default function CustomerWeb() {
         createdAt: new Date().toLocaleDateString('en-CA'),
         customerId: customer?.customerRecordId || customer?.id,
         gallonLabel: (draft.details.gallonLabel || customer?.gallonLabel || '').trim(),
+        address: delivery ? fullAddress : '',
+        latitude: delivery ? draft.details.latitude ?? null : null,
+        longitude: delivery ? draft.details.longitude ?? null : null,
         status: 'Pending Confirmation',
         paymentStatus: isDigital ? 'Pending Verification' : 'Unpaid',
         paymentMethod: cleanPaymentMethod,

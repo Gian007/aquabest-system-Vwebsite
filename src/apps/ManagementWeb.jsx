@@ -3,7 +3,7 @@ import {
   FiHome, FiMonitor, FiClipboard, FiMenu, FiDroplet, FiTruck,
   FiPackage, FiCreditCard, FiBarChart2, FiUsers, FiPlus, FiMinus, FiArrowRight,
   FiCheckCircle, FiClock, FiX, FiAlertTriangle, FiActivity,
-  FiEdit3, FiSave, FiLogOut, FiBell, FiShare2, FiChevronDown, FiChevronRight, FiLayers, FiSliders
+  FiEdit3, FiSave, FiLogOut, FiBell, FiShare2, FiChevronDown, FiChevronRight, FiLayers, FiSliders, FiMapPin
 } from 'react-icons/fi';
 import PesoIcon from '../components/PesoIcon.jsx';
 import logo from '../assets/AquaBest logo.png';
@@ -33,6 +33,7 @@ import BottleIdTracker from './BottleIdTracker.jsx';
 import CustomerDirectory from './CustomerDirectory.jsx';
 import AdminPaymentSettings from './AdminPaymentSettings.jsx';
 import OfflineStatusBanner from '../components/OfflineStatusBanner.jsx';
+import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
 import PaymentMethodSelector from '../components/PaymentMethodSelector.jsx';
 import { PaymentMethodIcon, formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
@@ -223,6 +224,7 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
   const [savingSale, setSavingSale] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [readNoticeIds, setReadNoticeIds] = useState([]);
+  const [mapOrder, setMapOrder] = useState(null);
 
   const setTrips = (updater) => {
     setTripsState((prev) => {
@@ -933,7 +935,14 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
                   <p>{orderSummary(o.items)}</p>
                   <div className="mgmt-order-actions">
                     <strong className="tnum">{formatMoney(o.amount)} <span className="mgmt-sub">({o.paymentStatus} · {formatPaymentMethodLabel(o.paymentMethod || 'Cash')})</span></strong>
-                    <button type="button" className="mgmt-btn secondary" onClick={() => openOrder(o)}>View Details <FiArrowRight /></button>
+                    <div className="mgmt-order-btn-group">
+                      {(o.service !== 'Walk-in' || o.address || o.latitude != null) && (
+                        <button type="button" className="mgmt-btn secondary ab-map-trigger-btn" onClick={() => setMapOrder(o)}>
+                          <FiMapPin /> Location &amp; Map
+                        </button>
+                      )}
+                      <button type="button" className="mgmt-btn secondary" onClick={() => openOrder(o)}>View Details <FiArrowRight /></button>
+                    </div>
                   </div>
                 </article>
               ))}
@@ -1254,6 +1263,16 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
                       <FiCreditCard /> Mark Payment Paid
                     </button>
                   )}
+                  {(current.service !== 'Walk-in' || current.address || current.latitude != null) && (
+                    <button
+                      type="button"
+                      className="mgmt-btn full secondary ab-map-trigger-btn"
+                      style={{ marginTop: 9 }}
+                      onClick={() => setMapOrder(current)}
+                    >
+                      <FiMapPin /> View Route &amp; Location Map
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="mgmt-btn full secondary"
@@ -1271,6 +1290,7 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
           </div>
         </div>
       )}
+      <OrderLocationMapModal order={mapOrder} onClose={() => setMapOrder(null)} />
     </div>
   );
 }

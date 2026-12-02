@@ -142,6 +142,10 @@ export const INITIAL_ORDERS = [
     amount: 90,
     deliveryFee: 0,
     service: 'Delivery',
+    phone: '09170001012',
+    address: 'Tower 9 Unit 111, Trees Residences, Fairview, QC',
+    latitude: 14.7284,
+    longitude: 121.0623,
     ownership: 'own',
     assigned: 'Unassigned',
     date: '2026-10-31'
@@ -158,6 +162,10 @@ export const INITIAL_ORDERS = [
     amount: 225,
     deliveryFee: 0,
     service: 'Delivery',
+    phone: '09170001003',
+    address: 'G/F Ayala Fairview Terraces, Quirino Hwy, QC',
+    latitude: 14.7343,
+    longitude: 121.0575,
     ownership: 'lent',
     assigned: 'Staff A',
     date: '2026-10-31'
@@ -190,6 +198,10 @@ export const INITIAL_ORDERS = [
     amount: 135,
     deliveryFee: 0,
     service: 'Delivery',
+    phone: '09170001012',
+    address: 'Tower 9 Unit 111, Trees Residences, Fairview, QC',
+    latitude: 14.7284,
+    longitude: 121.0623,
     ownership: 'own',
     assigned: 'Staff A',
     date: '2026-10-31'

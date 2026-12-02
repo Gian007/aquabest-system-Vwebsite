@@ -9,6 +9,7 @@ import logo from '../assets/AquaBest logo.png';
 import ManagementHeaderActions from './ManagementHeaderActions.jsx';
 import StaffPOS, { initialStaffSale } from './StaffPOS.jsx';
 import StaffTripWorkspace from './StaffTripWorkspace.jsx';
+import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
 import CustomerDirectory from './CustomerDirectory.jsx';
 import { saveLocalProof, getLocalProof } from './staffProofStorage.js';
 import { bottleOptions, getUnitPrice } from './Component_Customer/orderData.js';
@@ -148,11 +149,11 @@ const badgeText = (o) => {
 
 // Verified Milan Residenze / Trees Residences / Ayala Fairview seed queue (NO Walk-in counter sales queued!)
 const seed = [
-  { id: 'AB-3011', customer: 'Liza Navarro', gallonLabel: 'T9-111', phone: '09170001001', source: 'Messenger', items: [{ sizeId: 'purified_round5', quantity: 3 }], quantity: 3, service: 'Delivery', address: 'Tower 9 Unit 111, Trees Residences, Fairview', notes: 'Call lobby guard on arrival.', amount: 135, stage: 'pending', claimedBy: null, paymentMethod: 'Cash', paymentStatus: 'Unpaid', createdAt: '10:12 AM' },
-  { id: 'AB-3012', customer: 'Ayala Fairview — BDO Branch', gallonLabel: 'Ayala — BDO', phone: '09170001003', source: 'Phone', items: [{ sizeId: 'ayala_commercial5', quantity: 4 }], quantity: 4, service: 'Delivery', address: 'G/F Ayala Fairview Terraces, QC', notes: 'Commercial pantry delivery.', amount: 180, stage: 'ready', claimedBy: null, paymentMethod: 'Cash', paymentStatus: 'Unpaid', createdAt: '10:18 AM' },
-  { id: 'AB-3013', customer: 'Grace Soriano', gallonLabel: 'Blk 4 Lot 12 Milan', phone: '09170001004', source: 'Online', items: [{ sizeId: 'alkaline5', quantity: 2 }], quantity: 2, service: 'Delivery', address: 'Blk 4 Lot 12, Milan Residenze, Fairview', notes: 'Leave inside covered gate.', amount: 130, stage: 'ready', claimedBy: null, paymentMethod: 'Cash', paymentStatus: 'Unpaid', createdAt: '10:21 AM' },
+  { id: 'AB-3011', customer: 'Liza Navarro', gallonLabel: 'T9-111', phone: '09170001001', source: 'Messenger', items: [{ sizeId: 'purified_round5', quantity: 3 }], quantity: 3, service: 'Delivery', address: 'Tower 9 Unit 111, Trees Residences, Fairview', latitude: 14.7284, longitude: 121.0623, notes: 'Call lobby guard on arrival.', amount: 135, stage: 'pending', claimedBy: null, paymentMethod: 'Cash', paymentStatus: 'Unpaid', createdAt: '10:12 AM' },
+  { id: 'AB-3012', customer: 'Ayala Fairview — BDO Branch', gallonLabel: 'Ayala — BDO', phone: '09170001003', source: 'Phone', items: [{ sizeId: 'ayala_commercial5', quantity: 4 }], quantity: 4, service: 'Delivery', address: 'G/F Ayala Fairview Terraces, QC', latitude: 14.7343, longitude: 121.0575, notes: 'Commercial pantry delivery.', amount: 180, stage: 'ready', claimedBy: null, paymentMethod: 'Cash', paymentStatus: 'Unpaid', createdAt: '10:18 AM' },
+  { id: 'AB-3013', customer: 'Grace Soriano', gallonLabel: 'Blk 4 Lot 12 Milan', phone: '09170001004', source: 'Online', items: [{ sizeId: 'alkaline5', quantity: 2 }], quantity: 2, service: 'Delivery', address: 'Blk 4 Lot 12, Milan Residenze, Fairview', latitude: 14.7269, longitude: 121.0616, notes: 'Leave inside covered gate.', amount: 130, stage: 'ready', claimedBy: null, paymentMethod: 'Cash', paymentStatus: 'Unpaid', createdAt: '10:21 AM' },
   { id: 'AB-3014', customer: 'Dante Pascual', gallonLabel: 'T4-508', phone: '09170001002', source: 'Messenger', items: [{ sizeId: 'purified_slim5', quantity: 2 }], quantity: 2, service: 'Pickup', address: '', notes: 'Dropped off empties earlier — collecting at 4 PM.', amount: 90, stage: 'pickup', claimedBy: null, paymentMethod: 'Cash', paymentStatus: 'Unpaid', createdAt: '10:23 AM' },
-  { id: 'AB-3015', customer: 'Arnel Ocampo', gallonLabel: 'T2-304', phone: '09170001006', source: 'Messenger', items: [{ sizeId: 'purified_round5', quantity: 2 }], quantity: 2, service: 'Delivery', address: 'Tower 2 Unit 304, Trees Residences, Fairview', notes: 'Collect and return same 2 labeled T2-304 gallons.', amount: 90, stage: 'collection', claimedBy: null, collectionRequired: true, paymentMethod: 'Cash', paymentStatus: 'Unpaid', createdAt: '10:25 AM' }
+  { id: 'AB-3015', customer: 'Arnel Ocampo', gallonLabel: 'T2-304', phone: '09170001006', source: 'Messenger', items: [{ sizeId: 'purified_round5', quantity: 2 }], quantity: 2, service: 'Delivery', address: 'Tower 2 Unit 304, Trees Residences, Fairview', latitude: 14.7279, longitude: 121.0619, notes: 'Collect and return same 2 labeled T2-304 gallons.', amount: 90, stage: 'collection', claimedBy: null, collectionRequired: true, paymentMethod: 'Cash', paymentStatus: 'Unpaid', createdAt: '10:25 AM' }
 ];
 const read = () => {
   const value = loadStaffDemo(STORE_KEY, null);
@@ -188,6 +189,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false);
   const [notifications, setNotifications] = useState(readNotifications);
   const [notificationPrefs, setNotificationPrefs] = useState(readNotificationPrefs);
+  const [mapOrder, setMapOrder] = useState(null);
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [notificationView, setNotificationView] = useState('list');
   const [toast, setToast] = useState(null);
@@ -305,7 +307,10 @@ export default function StaffOperations({ onLogout, staffSession }) {
               items: o.items || [],
               quantity: (o.items || []).reduce((n, it) => n + (Number(it.quantity) || 0), 0),
               amount: o.amount,
-              address: o.notes || '',
+              phone: o.phone || existing?.phone || '',
+              address: o.address || o.notes || '',
+              latitude: o.latitude ?? existing?.latitude ?? null,
+              longitude: o.longitude ?? existing?.longitude ?? null,
               notes: o.notes || '',
               paymentMethod: o.paymentMethod || 'Cash',
               paymentStatus: o.paymentStatus || 'Unpaid',
@@ -1341,6 +1346,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
                 onCloseTrip={closeTrip}
                 onIssue={reportDeliveryIssue}
                 onSubmitRemittance={submitRemittance}
+                onOpenMap={setMapOrder}
               />
             )}
             {page !== 'tasks' && (
@@ -1408,6 +1414,11 @@ export default function StaffOperations({ onLogout, staffSession }) {
                     </div>
                     <div className="staffapp-compact-row staffapp-compact-actions">
                       <button type="button" className="staffapp-secondary" onClick={() => setDetail(o.id)}>Details <FiChevronDown /></button>
+                      {(o.address || o.latitude != null || o.service === 'Delivery') && (
+                        <button type="button" className="staffapp-secondary ab-map-trigger-btn" onClick={() => setMapOrder(o)} title="View route, address & contact info">
+                          <FiMapPin /> Map
+                        </button>
+                      )}
                       {page === 'queue' && o.stage === 'collection' && (
                         <button type="button" className="staffapp-primary" disabled={!online} onClick={() => setSelectedCollection((prev) => (prev.includes(o.id) ? prev.filter((id) => id !== o.id) : [...prev, o.id]))}>
                           {!online ? 'Offline (Read-Only)' : selectedCollection.includes(o.id) ? 'Unselect' : 'Select Collection'}
@@ -1696,6 +1707,16 @@ export default function StaffOperations({ onLogout, staffSession }) {
             <div className="staffapp-sheet-row"><b>Source</b><span>{detailOrder.source}</span></div>
             <div className="staffapp-sheet-row"><b>Status</b><span>{labels[detailOrder.stage] || detailOrder.stage}</span></div>
             {detailOrder.address && <div className="staffapp-sheet-info"><FiMapPin /> {detailOrder.address}</div>}
+            {(detailOrder.address || detailOrder.latitude != null || detailOrder.service === 'Delivery') && (
+              <button
+                type="button"
+                className="staffapp-secondary ab-map-trigger-btn"
+                style={{ width: '100%', marginTop: 6 }}
+                onClick={() => setMapOrder(detailOrder)}
+              >
+                <FiMapPin /> Open Route Map &amp; Location Info
+              </button>
+            )}
             {detailOrder.notes && <div className="staffapp-sheet-info">Notes: {detailOrder.notes}</div>}
             <div className="staffapp-sheet-row"><b>Amount</b><span className="tnum">{formatPaymentMethodLabel(detailOrder.paymentMethod || 'Cash')} · {formatMoney(detailOrder.amount)} ({detailOrder.paymentStatus || 'Unpaid'})</span></div>
             {cameraOrder && (
@@ -1746,6 +1767,8 @@ export default function StaffOperations({ onLogout, staffSession }) {
           </section>
         </div>
       )}
+
+      <OrderLocationMapModal order={mapOrder} onClose={() => setMapOrder(null)} />
     </div>
   );
 }

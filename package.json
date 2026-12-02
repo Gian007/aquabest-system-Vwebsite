@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "dev:demo": "vite --mode demo",
-    "test:frontend": "node --test tests/salesReportData.test.js tests/salesChartData.test.js tests/salesChartFilter.test.js tests/ownerDashboardData.test.js tests/ownerDashboardSettings.test.js tests/dateRangePresets.test.js tests/demoDataReconciliation.test.js tests/customerOrderPricing.test.js tests/customerAuth.test.js tests/operatingScheduleAndAudit.test.js",
+    "test:frontend": "node --test tests/salesReportData.test.js tests/salesChartData.test.js tests/salesChartFilter.test.js tests/ownerDashboardData.test.js tests/ownerDashboardSettings.test.js tests/dateRangePresets.test.js tests/demoDataReconciliation.test.js tests/customerOrderPricing.test.js tests/customerAuth.test.js tests/operatingScheduleAndAudit.test.js tests/stationMapConfig.test.js",
     "validate:demo": "node --test tests/demoDataReconciliation.test.js",
     "build": "vite build",
     "build:pages": "vite build --mode demo",
@@ -18,6 +18,7 @@
     "bootstrap": "^5.3.8",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
+    "leaflet": "^1.9.4",
     "react": "^19.2.8",
     "react-bootstrap": "^2.10.10",
     "react-dom": "^19.2.8",

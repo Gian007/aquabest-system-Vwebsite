@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FiAlertCircle, FiArrowRight, FiCamera, FiCheckCircle, FiClipboard, FiDroplet, FiPackage, FiSearch, FiTruck, FiUsers, FiChevronDown, FiCheck, FiFilter, FiX } from 'react-icons/fi';
+import { FiAlertCircle, FiArrowRight, FiCamera, FiCheckCircle, FiClipboard, FiDroplet, FiMapPin, FiPackage, FiSearch, FiTruck, FiUsers, FiChevronDown, FiCheck, FiFilter, FiX } from 'react-icons/fi';
 import PesoIcon from '../components/PesoIcon.jsx';
 import { formatMoney, formatOrderTitle, formatShortTimestamp, orderSummary } from '../data/managerDemo.js';
 import { STAFF_DEMO_KEYS } from '../services/staffDemoAdapter.js';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { saveLocalProof } from './staffProofStorage.js';
 import { formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
+import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
 import './managerControl.css';
 import './staffOperations.css';
 import './managerSimplified.css';
@@ -143,6 +144,7 @@ export default function ManagerSimplified({
   const [history, setHistory] = useState(() => readList('aquabest-manager-refill-activity-v2'));
   const actor = isOwner ? 'Super Admin' : 'Manager';
   const [ownerAction, setOwnerAction] = useState(null);
+  const [mapOrder, setMapOrder] = useState(null);
   const [ownerCollectionQty, setOwnerCollectionQty] = useState('');
   const [ownerCollectionCondition, setOwnerCollectionCondition] = useState('Good');
   const [ownerActionError, setOwnerActionError] = useState('');
@@ -552,6 +554,11 @@ export default function ManagerSimplified({
             <div className="manager-staff-state"><small>{STATUS[o.stage] || o.stage} · {assigned(o)}</small></div>
             <div className="staffapp-compact-row staffapp-compact-actions">
               <button type="button" className="staffapp-secondary" onClick={() => openOrder(o)}>Details <FiChevronDown /></button>
+              {(o.service !== 'Walk-in' || o.address || o.latitude != null) && (
+                <button type="button" className="staffapp-secondary ab-map-trigger-btn" onClick={() => setMapOrder(o)} title="View map, route & contact info">
+                  <FiMapPin /> Map
+                </button>
+              )}
               {o.stage === 'waiting' && o.sourceWorkspace === 'manager' && onChangeOrder && (
                 <button type="button" className="staffapp-primary" onClick={() => confirmOnlineOrder(o)}>Confirm Order</button>
               )}
@@ -969,6 +976,7 @@ export default function ManagerSimplified({
           </section>
         </div>
       )}
+      <OrderLocationMapModal order={mapOrder} onClose={() => setMapOrder(null)} />
     </div>
   );
 }

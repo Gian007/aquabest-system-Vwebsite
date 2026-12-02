@@ -106,7 +106,14 @@ export default function ReviewOrderStep3({
           <button type="button" className="edit-link" onClick={onEditDetails}><FiEdit2 /> Edit</button>
         </div>
         {delivery && (
-          <p>{draft.details.address}, {draft.details.barangay}{draft.details.landmark ? `, ${draft.details.landmark}` : ''}</p>
+          <>
+            <p>{draft.details.address}, {draft.details.barangay}{draft.details.landmark ? `, ${draft.details.landmark}` : ''}</p>
+            {draft.details.latitude != null && draft.details.longitude != null && (
+              <p className="panel-hint tnum">
+                Map Pin Saved: {Number(draft.details.latitude).toFixed(5)}, {Number(draft.details.longitude).toFixed(5)}
+              </p>
+            )}
+          </>
         )}
         <p>{draft.details.name} · {draft.details.phone}</p>
         {draft.details.gallonLabel && <p>Gallon Label: <strong>{draft.details.gallonLabel}</strong></p>}

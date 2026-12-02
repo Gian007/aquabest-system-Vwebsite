@@ -3,6 +3,7 @@ import { calculateOrderTotal, isDelivery } from './orderData.js';
 import { normalizePhonePH } from '../../services/customerAuth.js';
 import PaymentMethodSelector from '../../components/PaymentMethodSelector.jsx';
 import { formatPaymentMethodLabel } from '../../components/PaymentMethodIcons.jsx';
+import CustomerLocationPinPicker from '../../components/CustomerLocationPinPicker.jsx';
 
 export default function OrderDetailsStep2({ draft, updateDraft, onBack, onNext, verifiedPhone }) {
   const delivery = isDelivery(draft.service);
@@ -38,6 +39,12 @@ export default function OrderDetailsStep2({ draft, updateDraft, onBack, onNext, 
           <input id="barangay" className="form-control" value={details.barangay} onChange={change('barangay')} required maxLength={80} placeholder="Fairview, Quezon City" />
           <label htmlFor="landmark">Landmark (optional)</label>
           <input id="landmark" className="form-control" value={details.landmark} onChange={change('landmark')} maxLength={120} placeholder="Nearby lobby, gate, or landmark" />
+
+          <CustomerLocationPinPicker
+            latitude={details.latitude}
+            longitude={details.longitude}
+            onChange={(lat, lng) => updateDraft({ details: { ...details, latitude: lat, longitude: lng } })}
+          />
 
           <div className="delivery-zone-box">
             <label htmlFor="delivery-zone"><FiTruck aria-hidden="true" /> Delivery area fee</label>
