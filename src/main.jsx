@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from 'react';
+import { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import 'bootstrap/dist/css/bootstrap.min.css';
 import CustomerWeb from './apps/CustomerWeb.jsx';
@@ -9,13 +9,11 @@ import SupabaseTest from './apps/SupabaseTest.jsx';
 import './index.css';
 import { getDemoBusinessSession, loginBusinessAccount, logoutDemoBusiness } from './services/demoBusinessAuth.js';
 import { applyThemeToDocument } from './hooks/useTheme.js';
-import { initNativeNotifications } from './services/nativeBridge.js';
 
-// Dual-APK target selector:
-// - 'business' => AquaBest Business APK (Business Login + Staff/Manager/Owner ONLY)
-// - 'customer' => AquaBest Customer APK (Customer Ordering Portal ONLY)
-// - 'all' (default web dev) => ?view=business opens Business, ?view=dbtest checks Supabase, root opens Customer
-const APP_TARGET = (import.meta.env.VITE_APP_TARGET || 'all').toLowerCase();
+// Web routing:
+// - `?view=business` (or login/manager/staff/owner) => Business Workspace
+// - `?view=dbtest` => Supabase BaaS connection test
+// - `/` (default) => Customer Online Ordering Website
 const view = new URLSearchParams(window.location.search).get('view');
 const businessViews = ['business', 'login', 'manager', 'staff', 'owner'];
 const businessUrl = () => `${window.location.pathname || '/'}?view=business`;
@@ -31,33 +29,27 @@ try {
 function App() {
   const [session, setSession] = useState(getDemoBusinessSession);
 
-  useEffect(() => {
-    initNativeNotifications();
-  }, []);
-
   const signIn = async (username, password) => {
     const next = await loginBusinessAccount(username, password);
     if (!next) return false;
     setSession(next);
-    if (APP_TARGET === 'all') window.history.replaceState({}, '', businessUrl());
+    window.history.replaceState({}, '', businessUrl());
     return true;
   };
+
   const signOut = () => {
     logoutDemoBusiness();
     setSession(null);
-    if (APP_TARGET === 'all') window.history.replaceState({}, '', businessUrl());
+    window.history.replaceState({}, '', businessUrl());
   };
 
-  if (APP_TARGET === 'all' && view === 'dbtest') {
+  if (view === 'dbtest') {
     return <SupabaseTest />;
   }
 
-  if (APP_TARGET === 'customer') {
-    return <CustomerWeb isCustomerOnlyApk />;
+  if (!businessViews.includes(view)) {
+    return <CustomerWeb />;
   }
-
-  const showBusiness = APP_TARGET === 'business' || businessViews.includes(view);
-  if (!showBusiness) return <CustomerWeb />;
 
   return session ? (
     session.role === 'staff' ? (
@@ -66,7 +58,8 @@ function App() {
       <ManagementWeb key={session.role + ':' + session.username} role={session.role} onLogout={signOut} />
     )
   ) : (
-    <BusinessLogin onLogin={signIn} isBusinessOnlyApk={APP_TARGET === 'business'} />
+    <BusinessLogin onLogin={signIn} />
   );
 }
+
 createRoot(document.getElementById('root')).render(<StrictMode><App /></StrictMode>);

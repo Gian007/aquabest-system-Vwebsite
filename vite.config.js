@@ -1,10 +1,9 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// Relative base './' ensures compatibility across Capacitor WebViews, GitHub Pages, and local previews.
-// host: true + allowedHosts: true allow LAN mobile testing.
+// Clean web hosting configuration (desktop-first web app)
 export default defineConfig({
-  base: './',
+  base: '/',
   plugins: [react()],
   server: {
     host: true,

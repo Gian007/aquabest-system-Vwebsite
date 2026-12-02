@@ -1,9 +1,9 @@
 /* ============================================================================
-   AquaBest Mobile-First Design System (Capacitor + Web)
+   AquaBest Desktop-First Web Design System (React 19 + Vite 8 + Supabase)
    Craft Pillars:
-   - Emil Kowalski Motion: tactile 150ms spring press states, damped sheet rise
-   - Impeccable Typography: tabular numerals, >= 16px inputs on touch devices
-   - Taste Product Craft: aquatic precision palette, subtle layered surfaces
+   - Spacious Desktop-First Workspaces (1280px–1440px grids & sticky sidebars)
+   - Crisp Typography: tabular numerals, accessible focus states, Dark/Light themes
+   - Aquatic Precision Palette & Subtle Layered Surfaces
    ============================================================================ */
 
 :root {
@@ -2647,6 +2647,110 @@ html[data-theme="dark"] .ab-qr-status-banner {
 }
 html[data-theme="dark"] .ab-pay-config-footer {
   border-top-color: #30363d !important;
+}
+
+/* ==========================================================================
+   Desktop-First Spacious Web Layout Enhancements (>= 1024px)
+   ========================================================================== */
+@media (min-width: 1024px) {
+  .mgmt-header-inner,
+  .mgmt-body {
+    max-width: 1440px;
+    padding-left: 28px;
+    padding-right: 28px;
+  }
+
+  .mgmt-body {
+    gap: 28px;
+    padding-top: 28px;
+    padding-bottom: 48px;
+  }
+
+  .mgmt-sidebar {
+    width: 264px;
+    padding: 14px;
+  }
+
+  .mgmt-main {
+    max-width: none;
+  }
+
+  .mgmt-stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .mgmt-more {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .mgmt-card,
+  .mgmt-stat {
+    padding: 20px 22px;
+  }
+
+  /* Staff Operations Desktop-First Spacious Workspace */
+  .staffapp .mgmt-header-inner {
+    max-width: 1360px;
+  }
+
+  .staffapp-main {
+    max-width: 1360px;
+    padding: 28px 28px 116px;
+  }
+
+  .staffapp .staffapp-stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .staffapp-widgets {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    align-items: start;
+  }
+
+  .staffapp-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  /* 4-Method Payment Selector (Cash, GCash, BPI, BDO) — Spacious 4-up Desktop Row */
+  .ab-pay-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .ab-pay-card.is-cash {
+    grid-column: auto;
+  }
+
+  .ab-pay-settings-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+  }
+
+  /* Customer Web Portal Spacious Desktop Container */
+  .customer-header .navbar,
+  .customer-main {
+    max-width: 1280px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .order-screen {
+    max-width: 920px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+}
+
+@media (min-width: 1360px) {
+  .mgmt-more {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

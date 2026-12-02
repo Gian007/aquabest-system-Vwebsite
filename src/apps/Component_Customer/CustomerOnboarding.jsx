@@ -30,8 +30,7 @@ const initialSignup = {
 export default function CustomerOnboarding({
   onComplete,
   pendingCustomer = null,
-  initialMode = 'signin',
-  isCustomerOnlyApk = false
+  initialMode = 'signin'
 }) {
   const [stage, setStage] = useState(() => (pendingCustomer && !pendingCustomer.emailVerified ? 'verify' : initialMode));
   const [loginEmail, setLoginEmail] = useState('');
@@ -559,12 +558,8 @@ export default function CustomerOnboarding({
           </div>
 
           <p className="onboarding-footer customer-auth-bottom">
-            <FiLock aria-hidden="true" /> AquaBest Milan Residenze
-            {!isCustomerOnlyApk && (
-              <>
-                {' '}<span aria-hidden="true">·</span> <a href="?view=business">Station Staff / Business Portal</a>
-              </>
-            )}
+            <FiLock aria-hidden="true" /> AquaBest Milan Residenze <span aria-hidden="true">·</span>{' '}
+            <a href="?view=business">Station Staff / Business Portal</a>
           </p>
         </main>
       </div>

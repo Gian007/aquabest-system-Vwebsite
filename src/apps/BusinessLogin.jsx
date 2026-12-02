@@ -4,7 +4,7 @@ import { DEMO_BUSINESS_ACCOUNTS } from '../services/demoBusinessAuth.js';
 import ThemeToggle from '../components/ThemeToggle.jsx';
 import './businessLogin.css';
 
-export default function BusinessLogin({ onLogin, isBusinessOnlyApk = false }) {
+export default function BusinessLogin({ onLogin }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -125,12 +125,7 @@ export default function BusinessLogin({ onLogin, isBusinessOnlyApk = false }) {
             </div>
           </div>
           <div className="business-auth-bottom">
-            For AquaBest Milan Residenze personnel
-            {!isBusinessOnlyApk && (
-              <>
-                {' '}<span aria-hidden="true">·</span> <a href="./">Customer website</a>
-              </>
-            )}
+            For AquaBest Milan Residenze personnel <span aria-hidden="true">·</span> <a href="./">Customer website</a>
           </div>
         </main>
       </div>

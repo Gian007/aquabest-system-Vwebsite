@@ -80,7 +80,7 @@ const readSavedOrders = () => {
   return managementDataAdapter.isDemo ? sampleData.orders : [];
 };
 
-export default function CustomerWeb({ isCustomerOnlyApk = false }) {
+export default function CustomerWeb() {
   const [customer, setCustomer] = useState(() => getCustomerSession());
   const [showAuthGate, setShowAuthGate] = useState(false);
   const [page, setPage] = useState('home');
@@ -353,7 +353,6 @@ export default function CustomerWeb({ isCustomerOnlyApk = false }) {
       <CustomerOnboarding
         pendingCustomer={customer}
         initialMode={showAuthGate && customer && !customer.emailVerified ? 'verify' : 'signin'}
-        isCustomerOnlyApk={isCustomerOnlyApk}
         onComplete={onOnboard}
       />
     );
@@ -368,7 +367,6 @@ export default function CustomerWeb({ isCustomerOnlyApk = false }) {
         customer={customer}
         page={page}
         ongoingCount={ongoingOrdersCount}
-        isCustomerOnlyApk={isCustomerOnlyApk}
         onHome={goHome}
         onOrder={() => startOrder()}
         onOrders={goOrders}

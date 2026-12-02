@@ -6,9 +6,6 @@
   "scripts": {
     "dev": "vite",
     "dev:demo": "vite --mode demo",
-    "cap:sync": "npm run build && npx cap sync",
-    "cap:android": "npm run build && npx cap sync android && npx cap open android",
-    "cap:ios": "npm run build && npx cap sync ios && npx cap open ios",
     "test:frontend": "node --test tests/salesReportData.test.js tests/salesChartData.test.js tests/salesChartFilter.test.js tests/ownerDashboardData.test.js tests/ownerDashboardSettings.test.js tests/dateRangePresets.test.js tests/demoDataReconciliation.test.js tests/customerOrderPricing.test.js tests/customerAuth.test.js",
     "validate:demo": "node --test tests/demoDataReconciliation.test.js",
     "build": "vite build",
@@ -17,14 +14,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@capacitor/android": "^8.6.3",
-    "@capacitor/core": "^8.6.3",
-    "@capacitor/filesystem": "^8.1.6",
-    "@capacitor/haptics": "^8.0.2",
-    "@capacitor/ios": "^8.6.3",
-    "@capacitor/local-notifications": "^8.3.1",
-    "@capacitor/share": "^8.0.3",
-    "@capacitor/status-bar": "^8.0.4",
     "@supabase/supabase-js": "^2.120.0",
     "bootstrap": "^5.3.8",
     "jspdf": "^4.2.1",
@@ -35,7 +24,6 @@
     "react-icons": "^5.7.0"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.6.3",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.1.1",

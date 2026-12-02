@@ -1,4 +1,4 @@
-// Official Supabase BaaS client for AquaBest (React 19 + Vite 8 + Capacitor Mobile).
+// Official Supabase BaaS client for AquaBest (React 19 + Vite 8 Web App).
 // Supports both Supabase publishable keys (sb_publishable_...) and legacy anon JWT keys (eyJ...).
 // Automatically activates when VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are configured in .env;
 // returns null cleanly when unconfigured so Demo mode can still run without crashing.

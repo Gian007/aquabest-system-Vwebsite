@@ -13,8 +13,7 @@ export default function NavBarCustomer({
   onVerifyEmail,
   onSignOut,
   page = 'home',
-  ongoingCount = 0,
-  isCustomerOnlyApk = false
+  ongoingCount = 0
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const navVisible = useSmartScrollNav(isOpen, page);
@@ -75,9 +74,7 @@ export default function NavBarCustomer({
             <button type="button" onClick={() => go(onVerifyEmail)}>Verify Email Address</button>
           )}
           <a href="tel:09994544981" onClick={() => setIsOpen(false)}>Call AquaBest Milan Residenze</a>
-          {!isCustomerOnlyApk && (
-            <a href="?view=business" onClick={() => setIsOpen(false)}>Station Staff / Business Portal</a>
-          )}
+          <a href="?view=business" onClick={() => setIsOpen(false)}>Station Staff / Business Portal</a>
           {onSignOut && (
             <button type="button" className="customer-menu-signout" onClick={() => go(onSignOut)}>
               <FiLogOut /> Sign Out

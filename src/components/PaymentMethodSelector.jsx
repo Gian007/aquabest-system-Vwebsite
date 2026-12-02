@@ -74,7 +74,7 @@ export default function PaymentMethodSelector({
         `AquaBest_${sheetMeta.label}_QR.png`,
         `AquaBest ${sheetMeta.label} Payment QR`
       );
-      setDownloadNote(res.mode === 'capacitor' ? 'Opened native save/share sheet.' : `Downloaded ${res.filename}`);
+      setDownloadNote(`Downloaded ${res.filename}`);
     } catch (err) {
       setDownloadNote(err?.message || 'Could not download QR image.');
     } finally {
