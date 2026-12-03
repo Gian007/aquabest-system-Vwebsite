@@ -6,6 +6,13 @@ export const CUSTOMER_SESSION_STORAGE_KEY = 'aquabest-customer-session-v1';
 export const normalizeEmail = (value) => String(value ?? '').trim().toLowerCase();
 export const isValidEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalizeEmail(value));
 
+function requireSupabaseEmailAuth(forceLocal) {
+  if (forceLocal) return;
+  if (!supabaseConfigured || !supabase) {
+    throw new Error('Email verification is unavailable because Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, then rebuild the app.');
+  }
+}
+
 // Accepts 09XXXXXXXXX, +639XXXXXXXXX, or 639XXXXXXXXX (with spaces/dashes); stores normalized 09XXXXXXXXX.
 export function normalizePhonePH(input) {
   const digits = String(input ?? '').replace(/[\s()-]/g, '');
@@ -51,6 +58,9 @@ const DEFAULT_LOCAL_ACCOUNTS = [
   {
     id: 'CUST-DEMO-001',
     fullName: 'Liza Navarro',
+    firstName: 'Liza',
+    lastName: 'Navarro',
+    suffix: '',
     email: 'liza.navarro@aquabest.demo',
     phone: '09170001001',
     gallonLabel: 'T9-111',
@@ -79,6 +89,9 @@ function toPublicProfile(account) {
     id: account.id,
     customerRecordId: account.customerRecordId || account.id,
     fullName: account.fullName,
+    firstName: account.firstName || '',
+    lastName: account.lastName || '',
+    suffix: account.suffix || '',
     email: account.email,
     phone: account.phone,
     gallonLabel: account.gallonLabel || '',
@@ -181,7 +194,7 @@ async function syncSupabaseCustomerProfile(user, fallbackProfile) {
   try {
     const { data: existing, error: readErr } = await supabase
       .from('customers')
-      .select('id, full_name, email, phone')
+      .select('id, email, phone, first_name, last_name, suffix')
       .eq('auth_user_id', user.id)
       .maybeSingle();
 
@@ -191,7 +204,9 @@ async function syncSupabaseCustomerProfile(user, fallbackProfile) {
     if (!customerRecordId) {
       const insertPayload = {
         auth_user_id: user.id,
-        full_name: fallbackProfile.fullName,
+        first_name: fallbackProfile.firstName || null,
+        last_name: fallbackProfile.lastName || null,
+        suffix: fallbackProfile.suffix || null,
         email: fallbackProfile.email,
         phone: fallbackProfile.phone || null
       };
@@ -225,10 +240,27 @@ async function syncSupabaseCustomerProfile(user, fallbackProfile) {
           }
         }
       }
+    } else {
+      const missingNameParts = {
+        ...(!existing.first_name && fallbackProfile.firstName ? { first_name: fallbackProfile.firstName } : {}),
+        ...(!existing.last_name && fallbackProfile.lastName ? { last_name: fallbackProfile.lastName } : {}),
+        ...(!existing.suffix && fallbackProfile.suffix ? { suffix: fallbackProfile.suffix } : {})
+      };
+      if (Object.keys(missingNameParts).length) {
+        await supabase.from('customers').update(missingNameParts).eq('id', existing.id);
+      }
     }
 
     return {
       ...fallbackProfile,
+      firstName: fallbackProfile.firstName || existing?.first_name || '',
+      lastName: fallbackProfile.lastName || existing?.last_name || '',
+      suffix: fallbackProfile.suffix || existing?.suffix || '',
+      fullName: [
+        fallbackProfile.firstName || existing?.first_name,
+        fallbackProfile.lastName || existing?.last_name,
+        fallbackProfile.suffix || existing?.suffix
+      ].filter(Boolean).join(' '),
       ...(customerRecordId ? { customerRecordId } : {})
     };
   } catch {
@@ -237,10 +269,14 @@ async function syncSupabaseCustomerProfile(user, fallbackProfile) {
 }
 
 export async function signUpCustomer(
-  { fullName, phone, email, password, confirmPassword, address, gallonLabel = '' },
+  { firstName, lastName, suffix = '', fullName, phone, email, password, confirmPassword, address, gallonLabel = '' },
   { storage, forceLocal = false } = {}
 ) {
-  const cleanName = String(fullName ?? '').trim();
+  const legacyNameParts = String(fullName ?? '').trim().split(/\s+/).filter(Boolean);
+  const cleanFirstName = String(firstName ?? '').trim() || legacyNameParts[0] || '';
+  const cleanLastName = String(lastName ?? '').trim() || legacyNameParts.slice(1).join(' ');
+  const cleanSuffix = String(suffix ?? '').trim();
+  const cleanName = [cleanFirstName, cleanLastName, cleanSuffix].filter(Boolean).join(' ');
   const cleanEmail = normalizeEmail(email);
   const cleanPhone = normalizePhonePH(phone);
   const cleanStreet = String(address?.street ?? '').trim();
@@ -260,13 +296,15 @@ export async function signUpCustomer(
     longitude: hasCoords ? Number(lngNum.toFixed(6)) : null
   };
 
-  if (cleanName.length < 2) throw new Error('Enter your full name.');
+  if (cleanFirstName.length < 1 || cleanLastName.length < 1) throw new Error('Enter both your first and last name.');
   if (!cleanPhone) throw new Error('Enter a valid Philippine mobile number (09XXXXXXXXX or +639XXXXXXXXX).');
   if (!isValidEmail(cleanEmail)) throw new Error('Enter a valid email address.');
   const strength = validatePasswordStrength(password);
   if (!strength.valid) throw new Error(`Password requirements: ${strength.errors.join(', ')}.`);
   if (password !== confirmPassword) throw new Error('Passwords do not match.');
   if (!cleanStreet || !cleanBarangay) throw new Error('Enter your default delivery street/unit and barangay.');
+
+  requireSupabaseEmailAuth(forceLocal);
 
   if (supabaseConfigured && supabase && !forceLocal) {
     const { data, error } = await supabase.auth.signUp({
@@ -275,7 +313,9 @@ export async function signUpCustomer(
       options: {
         data: {
           role: 'customer',
-          full_name: cleanName,
+          first_name: cleanFirstName,
+          last_name: cleanLastName,
+          suffix: cleanSuffix || null,
           phone: cleanPhone,
           gallon_label: cleanLabel,
           address: cleanAddress
@@ -287,6 +327,9 @@ export async function signUpCustomer(
     let profile = {
       id: data.user?.id || `cust-${Date.now()}`,
       fullName: cleanName,
+      firstName: cleanFirstName,
+      lastName: cleanLastName,
+      suffix: cleanSuffix,
       email: cleanEmail,
       phone: cleanPhone,
       gallonLabel: cleanLabel,
@@ -310,6 +353,9 @@ export async function signUpCustomer(
   const newAccount = {
     id: `CUST-${String(Date.now()).slice(-6)}`,
     fullName: cleanName,
+    firstName: cleanFirstName,
+    lastName: cleanLastName,
+    suffix: cleanSuffix,
     email: cleanEmail,
     phone: cleanPhone,
     gallonLabel: cleanLabel,
@@ -344,7 +390,10 @@ export async function signInCustomer({ email, password }, { storage, forceLocal 
     const meta = data.user?.user_metadata || {};
     let profile = {
       id: data.user.id,
-      fullName: meta.full_name || cleanEmail.split('@')[0],
+      fullName: [meta.first_name, meta.last_name, meta.suffix].filter(Boolean).join(' ') || cleanEmail.split('@')[0],
+      firstName: meta.first_name || '',
+      lastName: meta.last_name || '',
+      suffix: meta.suffix || '',
       email: data.user.email,
       phone: meta.phone || '',
       gallonLabel: meta.gallon_label || '',
@@ -379,6 +428,8 @@ export async function verifyCustomerEmail({ email, code }, { storage, forceLocal
   if (!isValidEmail(cleanEmail)) throw new Error('Enter a valid email address.');
   if (!/^\d{6}$/.test(cleanCode)) throw new Error('Enter the 6-digit verification code sent to your email.');
 
+  requireSupabaseEmailAuth(forceLocal);
+
   if (supabaseConfigured && supabase && !forceLocal) {
     const { data, error } = await supabase.auth.verifyOtp({ email: cleanEmail, token: cleanCode, type: 'signup' });
     if (error) throw new Error(friendlyError(error, 'verify'));
@@ -388,6 +439,9 @@ export async function verifyCustomerEmail({ email, code }, { storage, forceLocal
         id: data.user?.id,
         email: cleanEmail,
         fullName: cleanEmail.split('@')[0],
+        firstName: data.user?.user_metadata?.first_name || '',
+        lastName: data.user?.user_metadata?.last_name || '',
+        suffix: data.user?.user_metadata?.suffix || '',
         phone: '',
         address: { street: '', barangay: 'Fairview', city: 'Quezon City', landmark: '' }
       }),
@@ -430,6 +484,8 @@ export async function verifyCustomerEmail({ email, code }, { storage, forceLocal
 export async function resendVerificationEmail(email, { storage, forceLocal = false } = {}) {
   const cleanEmail = normalizeEmail(email);
   if (!isValidEmail(cleanEmail)) throw new Error('Enter a valid email address.');
+
+  requireSupabaseEmailAuth(forceLocal);
 
   if (supabaseConfigured && supabase && !forceLocal) {
     const { error } = await supabase.auth.resend({ type: 'signup', email: cleanEmail });
@@ -555,5 +611,8 @@ export async function updateCustomerAddress(
 export const DEMO_VERIFIED_CUSTOMER = Object.freeze({
   email: 'liza.navarro@aquabest.demo',
   password: 'AquaBest2026',
-  fullName: 'Liza Navarro'
+  fullName: 'Liza Navarro',
+  firstName: 'Liza',
+  lastName: 'Navarro',
+  suffix: ''
 });

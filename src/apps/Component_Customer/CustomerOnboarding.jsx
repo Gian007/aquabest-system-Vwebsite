@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   FiArrowLeft, FiArrowRight, FiCheckCircle, FiEye, FiEyeOff, FiLock,
   FiMail, FiMapPin, FiPhone, FiRefreshCw, FiShield, FiTag, FiUser
@@ -17,7 +17,9 @@ import {
 } from '../../services/customerAuth.js';
 
 const initialSignup = {
-  fullName: '',
+  firstName: '',
+  lastName: '',
+  suffix: '',
   phone: '',
   email: '',
   password: '',
@@ -33,7 +35,8 @@ const initialSignup = {
 export default function CustomerOnboarding({
   onComplete,
   pendingCustomer = null,
-  initialMode = 'signin'
+  initialMode = 'signin',
+  autoResendVerification = false
 }) {
   const [stage, setStage] = useState(() => (pendingCustomer && !pendingCustomer.emailVerified ? 'verify' : initialMode));
   const [loginEmail, setLoginEmail] = useState('');
@@ -48,6 +51,27 @@ export default function CustomerOnboarding({
   const [error, setError] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const autoResendStarted = useRef(false);
+
+  useEffect(() => {
+    if (!autoResendVerification || !pendingCustomer?.email || pendingCustomer.emailVerified || autoResendStarted.current) return;
+    autoResendStarted.current = true;
+    const email = pendingCustomer.email;
+    setVerifyEmailAddr(email);
+    setBusy(true);
+    setError('');
+    resendVerificationEmail(email)
+      .then((res) => {
+        if (res.localVerificationCode) setLocalCodeHint(res.localVerificationCode);
+        setStatusMsg(`Verification email dispatched to ${email}. Confirm your email to place delivery orders.`);
+      })
+      .catch((err) => {
+        setError(err?.message || 'Could not send a verification code.');
+      })
+      .finally(() => {
+        setBusy(false);
+      });
+  }, [autoResendVerification, pendingCustomer?.email, pendingCustomer?.emailVerified]);
 
   const pwStrength = validatePasswordStrength(signup.password);
   const phoneNormalized = normalizePhonePH(signup.phone);
@@ -96,7 +120,9 @@ export default function CustomerOnboarding({
     setBusy(true);
     try {
       const res = await signUpCustomer({
-        fullName: signup.fullName,
+        firstName: signup.firstName,
+        lastName: signup.lastName,
+        suffix: signup.suffix,
         phone: signup.phone,
         email: signup.email,
         password: signup.password,
@@ -347,16 +373,49 @@ export default function CustomerOnboarding({
                   <div className="customer-signup-section customer-signup-stagger-1">
                     <div className="customer-signup-grid">
                       <div className="customer-field-group">
-                        <label htmlFor="signup-name"><FiUser aria-hidden="true" /> Full name</label>
+                        <label htmlFor="signup-last-name"><FiUser aria-hidden="true" /> Last name</label>
                         <input
-                          id="signup-name"
+                          id="signup-last-name"
                           className="form-control"
-                          autoComplete="name"
-                          value={signup.fullName}
-                          onChange={(e) => setSignupField('fullName', e.target.value)}
-                          placeholder="e.g. Maria Clara Santos"
+                          autoComplete="family-name"
+                          value={signup.lastName}
+                          onChange={(e) => setSignupField('lastName', e.target.value)}
+                          placeholder="e.g. Santos"
                           required
                         />
+                      </div>
+
+                      <div className="customer-field-group">
+                        <label htmlFor="signup-first-name">First name</label>
+                        <input
+                          id="signup-first-name"
+                          className="form-control"
+                          autoComplete="given-name"
+                          value={signup.firstName}
+                          onChange={(e) => setSignupField('firstName', e.target.value)}
+                          placeholder="e.g. Maria Clara"
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div className="customer-signup-grid">
+                      <div className="customer-field-group">
+                        <label htmlFor="signup-suffix">Suffix (optional)</label>
+                        <select
+                          id="signup-suffix"
+                          className="form-control"
+                          autoComplete="honorific-suffix"
+                          value={signup.suffix}
+                          onChange={(e) => setSignupField('suffix', e.target.value)}
+                        >
+                          <option value="">None</option>
+                          <option value="Jr.">Jr.</option>
+                          <option value="Sr.">Sr.</option>
+                          <option value="II">II</option>
+                          <option value="III">III</option>
+                          <option value="IV">IV</option>
+                        </select>
                       </div>
 
                       <div className="customer-field-group">

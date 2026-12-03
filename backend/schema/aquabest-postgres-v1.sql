@@ -6,7 +6,9 @@
 create table customers (
   id uuid primary key,
   auth_user_id uuid unique,
-  full_name text not null,
+  first_name text,
+  last_name text,
+  suffix text,
   email text not null unique,
   email_verified boolean not null default false,
   phone text not null,

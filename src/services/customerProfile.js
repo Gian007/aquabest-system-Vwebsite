@@ -9,7 +9,7 @@ export async function loadMyCustomer() {
 
   const { data, error } = await supabase
     .from('customers')
-    .select('id, full_name, email, phone, gallon_label, customer_addresses(street, barangay, city, landmark, is_default)')
+    .select('id, first_name, last_name, suffix, email, phone, gallon_label, customer_addresses(street, barangay, city, landmark, is_default)')
     .eq('auth_user_id', user.id)
     .maybeSingle();
   if (error) throw new Error(error.message);
@@ -21,7 +21,10 @@ export async function loadMyCustomer() {
     id: data.id,
     email: data.email,
     phone: data.phone,
-    fullName: data.full_name,
+    fullName: [data.first_name, data.last_name, data.suffix].filter(Boolean).join(' '),
+    firstName: data.first_name || '',
+    lastName: data.last_name || '',
+    suffix: data.suffix || '',
     gallonLabel: data.gallon_label || '',
     emailVerified: Boolean(user.email_confirmed_at),
     address: {
@@ -33,19 +36,24 @@ export async function loadMyCustomer() {
   };
 }
 
-export async function createMyCustomer({ fullName, phone, address, gallonLabel = '' }) {
+export async function createMyCustomer({ firstName = '', lastName = '', suffix = '', fullName, phone, address, gallonLabel = '' }) {
   if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
   const { data: sessionData } = await supabase.auth.getSession();
   const user = sessionData.session?.user;
   if (!user) throw new Error('You are not logged in.');
   const contactPhone = normalizePhonePH(phone);
   if (!contactPhone) throw new Error('Enter a valid Philippine mobile number starting with 09 or +639.');
+  const resolvedFirstName = String(firstName || fullName?.trim().split(/\s+/)[0] || '').trim();
+  const resolvedLastName = String(lastName || fullName?.trim().split(/\s+/).slice(1).join(' ') || '').trim();
+  if (!resolvedFirstName || !resolvedLastName) throw new Error('Enter both the customer first and last name.');
 
   const { data: customer, error } = await supabase
     .from('customers')
     .insert({
       auth_user_id: user.id,
-      full_name: fullName,
+      first_name: resolvedFirstName,
+      last_name: resolvedLastName,
+      suffix: suffix || null,
       email: user.email,
       phone: contactPhone,
       gallon_label: gallonLabel || null

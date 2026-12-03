@@ -19,7 +19,9 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE TABLE IF NOT EXISTS public.customers (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   auth_user_id UUID UNIQUE REFERENCES auth.users(id) ON DELETE SET NULL,
-  full_name TEXT NOT NULL,
+  first_name TEXT,
+  last_name TEXT,
+  suffix TEXT,
   phone TEXT,
   email TEXT UNIQUE,
   email_verified BOOLEAN NOT NULL DEFAULT FALSE,
@@ -32,6 +34,9 @@ CREATE TABLE IF NOT EXISTS public.customers (
 );
 
 ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS auth_user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL;
+ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS first_name TEXT;
+ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS last_name TEXT;
+ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS suffix TEXT;
 ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS email TEXT;
 ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS gallon_label TEXT DEFAULT '';

@@ -378,6 +378,7 @@ export default function CustomerWeb() {
       <CustomerOnboarding
         pendingCustomer={customer}
         initialMode={showAuthGate && customer && !customer.emailVerified ? 'verify' : 'signin'}
+        autoResendVerification={showAuthGate && Boolean(customer && !customer.emailVerified)}
         onComplete={onOnboard}
       />
     );
