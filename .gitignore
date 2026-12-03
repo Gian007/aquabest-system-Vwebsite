@@ -39,5 +39,12 @@ server/data/*.sqlite-*
 *.db
 
 # Isolated agent workspace (skills, local MCP/Playwright tooling)
+.agent/
+.agents/
 .agent-workspace/
+.antigravity-plugin/
+.claude/
+.cursor/
+.gemini/
 .local-skills/
+ecc-extract/

@@ -1311,550 +1311,550 @@ export default function StaffOperations({ onLogout, staffSession }) {
         </aside>
 
         <main className="mgmt-main staffapp-main">
-        <OfflineStatusBanner
-          online={online}
-          onOnlineChange={setOnline}
-          onReconnectSync={async () => {
-            const res = await managementDataAdapter.flushOutbox();
-            if (res.syncedCount > 0) {
-              const msg = `Synced ${res.syncedCount} offline My Tasks completion(s) to Supabase.`;
-              setNotice(msg);
-              notify(msg);
-            }
-            return res;
-          }}
-        />
-        {['customers', 'history', 'settings', 'notifications', 'more'].includes(page) && (
-          <div className="staffapp-back-bar">
-            <button type="button" className="staffapp-back-btn" onClick={goBackFromSubView}>
-              <FiArrowLeft size={15} aria-hidden="true" />
-              <span>Back to {prevPage === 'tasks' ? 'My Tasks' : prevPage === 'queue' ? 'Queues' : prevPage === 'pos' ? 'POS' : prevPage === 'more' ? 'More' : 'Staff Operations'}</span>
-            </button>
-          </div>
-        )}
-        <div className="staffapp-title">
-          <div>
-            <h1>{title}</h1>
-            <p>Walk-in counter sales, refills, deliveries &amp; drop-off pickups</p>
-          </div>
-        </div>
-        {notice && (
-          <div className="staffapp-notice" role="status">
-            <span>{notice}</span>
-            {recentDelivered && page === 'tasks' && (
-              <button
-                type="button"
-                className="staffapp-notice-jump"
-                onClick={() => {
-                  setRequestedTasksTab('completed');
-                  setUnseenCompletedCount(0);
-                  setNotice('');
-                }}
-              >
-                View Completed <FiArrowRight size={13} aria-hidden="true" />
-              </button>
-            )}
-            <button type="button" onClick={() => setNotice('')} aria-label="Dismiss notice"><FiX /></button>
-          </div>
-        )}
-
-        {page === 'home' && (
-          <>
-            <div className="staffapp-stats">
-              <button type="button" onClick={() => { show('queue'); setTab('refill'); }}><FiDroplet /><b className="tnum">{count.refill}</b><small>Pending Refill <FiArrowRight aria-hidden="true" /></small></button>
-              <button type="button" onClick={() => { show('queue'); setTab('delivery'); }}><FiTruck /><b className="tnum">{count.delivery}</b><small>Ready Delivery <FiArrowRight aria-hidden="true" /></small></button>
-              <button type="button" onClick={() => { show('queue'); setTab('pickup'); }}><FiCheckCircle /><b className="tnum">{count.pickup}</b><small>Drop-off Pickup <FiArrowRight aria-hidden="true" /></small></button>
-              <button type="button" onClick={() => show('tasks')}><FiClipboard /><b className="tnum">{mine.length}</b><small>My Tasks <FiArrowRight aria-hidden="true" /></small></button>
-            </div>
-            <div className="staffapp-widget-heading">
-              <h2>My Dashboard</h2>
-              <button type="button" onClick={() => show('settings')} aria-label="Customize Dashboard"><FiSettings /> Customize</button>
-            </div>
-            <div className="staffapp-widgets">
-              {settings.widgets
-                .filter((w) => w.enabled && (w.id !== 'active' || mine.length > 0))
-                .sort((a, b) => (a.id === 'active' ? -1 : b.id === 'active' ? 1 : 0))
-                .map((w) =>
-                  w.id === 'active' ? (
-                    <section className="staffapp-panel staffapp-widget staffapp-widget-active" key={w.id}>
-                      <h2><FiClipboard /> Active Task Pin <span className="staffapp-widget-count">{mine.length}</span></h2>
-                      {nextActive && (
-                        <div className={'staffapp-pinned-task staffapp-pinned-task-' + activeType(nextActive)}>
-                          <div>
-                            <div className="staffapp-pinned-heading">
-                              <strong className="ab-order-title" title={`${nextActive.id} · ${nextActive.customer}`}>{formatOrderTitle(nextActive.customer, nextActive.id)}</strong>
-                              <span className={'staffapp-next-type staffapp-next-type-' + activeType(nextActive)}>{activeTypeLabel(nextActive)}</span>
-                            </div>
-                            <small>{orderItems(nextActive)}</small>
-                          </div>
-                          <button
-                            type="button"
-                            className="staffapp-primary"
-                            onClick={() =>
-                              nextActive.stage === 'collectionClaimed'
-                                ? openCollection(nextActive, 'site')
-                                : nextActive.stage === 'collectionTransit'
-                                  ? openCollection(nextActive, 'station')
-                                  : nextActive.stage === 'refilling'
-                                    ? completeRefill(nextActive.id)
-                                    : nextActive.stage === 'delivery'
-                                      ? startDelivery(nextActive.id)
-                                      : startProof(nextActive.id)
-                            }
-                          >
-                            {nextActive.stage === 'collectionClaimed'
-                              ? 'Confirm Collection'
-                              : nextActive.stage === 'collectionTransit'
-                                ? 'Received at Station'
-                                : nextActive.stage === 'refilling'
-                                  ? 'Complete Refill'
-                                  : nextActive.stage === 'delivery'
-                                    ? 'Out for Delivery'
-                                    : 'Confirm Delivery'}
-                          </button>
-                        </div>
-                      )}
-                      {mine.length > 1 && (
-                        <button type="button" className="staffapp-widget-textlink" onClick={() => show('tasks')}>
-                          View all {mine.length} tasks <FiArrowRight />
-                        </button>
-                      )}
-                    </section>
-                  ) : w.id === 'quick' ? (
-                    <section className="staffapp-panel staffapp-widget" key={w.id}>
-                      <h2><FiShoppingCart /> Quick Walk-in POS</h2>
-                      <div className="staffapp-quick-pos">
-                        {settings.shortcuts.map((item, i) => {
-                          const prod = resolveProduct(item.id);
-                          return (
-                            <button
-                              type="button"
-                              key={i}
-                              onClick={() => addQuick(item)}
-                              aria-label={`Add ${item.quantity || 1} ${item.label || prod?.label} to POS`}
-                            >
-                              <span className="staffapp-quick-pos-content">
-                                {quickProductImage(item.id) && <img className="staffapp-quick-pos-image" src={quickProductImage(item.id)} alt="" loading="lazy" />}
-                                <span className="staffapp-quick-pos-copy">
-                                  <strong><FiPlus aria-hidden="true" /> {item.label || prod?.label}</strong>
-                                  <small className="tnum">{formatMoney(getUnitPrice(item.id, 'own', 'refill'))} × {item.quantity}</small>
-                                </span>
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <div className="staffapp-widget-footer">
-                        <small>{Object.values(sale.quantities).reduce((a, b) => a + (Number(b) || 0), 0)} in draft</small>
-                        <button type="button" className="staffapp-widget-textlink" onClick={() => show('pos')}>
-                          Open Counter POS <FiArrowRight />
-                        </button>
-                      </div>
-                    </section>
-                  ) : w.id === 'urgent' ? (
-                    <section className="staffapp-panel staffapp-widget" key={w.id}>
-                      <h2><FiBell /> Next Up · Oldest Orders</h2>
-                      {[...collection, ...pending, ...ready]
-                        .sort((a, b) => elapsed(b, clock).mins - elapsed(a, clock).mins)
-                        .slice(0, settings.previewCount)
-                        .map((o) => (
-                          <div className={'staffapp-next-row staffapp-next-row-' + categoryOf(o)} key={o.id}>
-                            <div className="staffapp-next-details">
-                              <span className="staffapp-next-heading">
-                                <strong className="ab-order-title" title={`${o.id} · ${o.customer}`}>{formatOrderTitle(o.customer, o.id)}</strong>
-                                <span className={'staffapp-next-type staffapp-next-type-' + categoryOf(o)}>
-                                  {o.stage === 'collection' ? 'Collect' : o.stage === 'pending' ? 'Refill' : 'Delivery'}
-                                </span>
-                              </span>
-                              {o.gallonLabel && (
-                                <div className="gallon-tag-row">
-                                  <span className="gallon-tag">{o.gallonLabel}</span>
-                                </div>
-                              )}
-                              <small>{orderItems(o)} · {elapsed(o, clock).label}</small>
-                            </div>
-                            <button
-                              type="button"
-                              disabled={!online}
-                              title={!online ? 'Offline Mode: Shared queues are read-only' : undefined}
-                              aria-label={`Claim ${o.stage === 'collection' ? 'collection' : o.stage === 'pending' ? 'refill' : 'delivery'} for ${o.id}`}
-                              onClick={() => {
-                                if (!online) return;
-                                if (o.stage === 'collection') {
-                                  update([o.id], { stage: 'collectionClaimed', claimedBy: currentStaffId, collectedBy: currentStaffId, collectionClaimedAt: now() }, 'Collection added to My Tasks.');
-                                } else if (o.stage === 'pending') {
-                                  claimRefill(o.id);
-                                } else {
-                                  update([o.id], { stage: 'delivery', claimedBy: currentStaffId, deliveryClaimedAt: now() }, 'Delivery added to My Tasks.');
-                                }
-                              }}
-                            >
-                              {!online ? 'Read-Only (Offline)' : o.stage === 'collection' ? 'Claim Collect' : o.stage === 'pending' ? 'Claim Refill' : 'Claim Delivery'}
-                            </button>
-                          </div>
-                        ))}
-                      {![...collection, ...pending, ...ready].length && <p className="mgmt-sub">No unclaimed refill or delivery orders.</p>}
-                    </section>
-                  ) : (
-                    <section className="staffapp-panel staffapp-widget staffapp-widget-shift" key={w.id}>
-                      <h2><FiTarget /> Shift Progress Snapshot</h2>
-                      <div className="staffapp-shift-stats">
-                        <div><small>Gallons handled today</small><strong className="tnum">{gallonsToday} / {dailyTarget} gal</strong></div>
-                        <div><small>Active tasks</small><strong className="tnum">{mine.length}</strong></div>
-                        <div><small>Completed</small><strong className="tnum">{completedStaff.length}</strong></div>
-                      </div>
-                      <div className="staffapp-shift-progress" role="progressbar" aria-label="Gallons refilled today versus target" aria-valuenow={Math.min(gallonsToday, dailyTarget)} aria-valuemin={0} aria-valuemax={dailyTarget}>
-                        <span style={{ width: `${Math.min(100, Math.round((gallonsToday / dailyTarget) * 100))}%` }} />
-                      </div>
-                    </section>
-                  )
-                )}
-            </div>
-          </>
-        )}
-
-        {(page === 'queue' || page === 'tasks' || page === 'history') && (
-          <>
-            {(page === 'queue' || page === 'tasks') && (
-              <div className="staffapp-filter-controls">
-                <div className="staffapp-category-wrap">
-                  <button type="button" className="staffapp-category-trigger" aria-expanded={categoryOpen} aria-haspopup="listbox" onClick={() => { setCategoryOpen((v) => !v); setAdvancedOpen(false); }}>
-                    {chosenCategory && <chosenCategory.icon aria-hidden="true" />}
-                    <span className="staffapp-category-name">{chosenCategory.label} ({chosenCategory.count})</span>
-                    <FiChevronDown className="staffapp-category-chevron" aria-hidden="true" />
-                    {otherPending > 0 && <span className="staffapp-category-alert" aria-label={`${pendingElsewhere} tasks in other categories`}>{otherPending}</span>}
-                  </button>
-                  {categoryOpen && (
-                    <div className="staffapp-category-menu" role="listbox" aria-label="Select work category">
-                      <p className="staffapp-menu-hint">{otherPending > 0 ? 'You have unfinished work in other categories.' : 'Choose a category to view tasks.'}</p>
-                      {categories.map((c) => (
-                        <button type="button" role="option" aria-selected={currentCategory === c.id} key={c.id} onClick={() => chooseCategory(c.id)}>
-                          <c.icon aria-hidden="true" />
-                          <span>{c.label}</span>
-                          <span className="staffapp-category-option-count">{c.count}</span>
-                          {currentCategory === c.id ? <FiCheck aria-label="Selected" /> : c.count > 0 ? <span className="staffapp-category-pending-dot" aria-label="Pending work" /> : null}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <button type="button" className="staffapp-filter-trigger" aria-expanded={advancedOpen} onClick={openAdvanced}>
-                  <FiFilter aria-hidden="true" /> Filter{(stageFilter !== 'all' || sortOrder !== 'oldest') && <span className="staffapp-filter-active-dot" aria-label="Filters active" />}
-                </button>
-              </div>
-            )}
-            <label className="staffapp-search">
-              <FiSearch />
-              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search order, customer, gallon label or address" aria-label="Search orders" />
-            </label>
-            {page === 'tasks' && (
-              <StaffTripWorkspace
-                assigned={mine}
-                visibleAssigned={filtered}
-                completed={completedStaff}
-                trips={trips}
-                online={online}
-                onDispatch={dispatchDeliveries}
-                onComplete={startProof}
-                onAction={taskAction}
-                onDetails={setDetail}
-                onCloseTrip={closeTrip}
-                onIssue={reportDeliveryIssue}
-                onSubmitRemittance={submitRemittance}
-                onOpenMap={setMapOrder}
-                requestedTab={requestedTasksTab}
-                unseenCompletedCount={unseenCompletedCount}
-                recentCompletedId={recentDelivered?.id || ''}
-                onViewedCompleted={() => setUnseenCompletedCount(0)}
-              />
-            )}
-            {page !== 'tasks' && (
-              <div className="staffapp-list">
-                {filtered.length === 0 && (
-                  <div className="staffapp-empty">
-                    <FiCheckCircle />
-                    <strong>No matching orders</strong>
-                    <p>Try another queue or search term.</p>
-                  </div>
-                )}
-                {filtered.map((o) => (
-                  <article
-                    className={'staffapp-order staffapp-type-' + categoryOf(o)}
-                    key={o.id}
-                    onTouchStart={
-                      page === 'queue' && ((tab === 'delivery' && o.stage === 'ready') || (tab === 'collection' && o.stage === 'collection') || (tab === 'all' && ['ready', 'collection'].includes(o.stage)))
-                        ? (e) => { touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, id: o.id }; }
-                        : undefined
-                    }
-                    onTouchEnd={
-                      page === 'queue' && ((tab === 'delivery' && o.stage === 'ready') || (tab === 'collection' && o.stage === 'collection') || (tab === 'all' && ['ready', 'collection'].includes(o.stage)))
-                        ? (e) => {
-                          const start = touchStart.current;
-                          if (!start || start.id !== o.id) return;
-                          const dx = e.changedTouches[0].clientX - start.x;
-                          const dy = e.changedTouches[0].clientY - start.y;
-                          touchStart.current = null;
-                          if (dx > 90 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-                            if (o.stage === 'collection') setSelectedCollection((prev) => (prev.includes(o.id) ? prev : [...prev, o.id]));
-                            else setSelected((prev) => (prev.includes(o.id) ? prev : [...prev, o.id]));
-                          }
-                        }
-                        : undefined
-                    }
-                  >
-                    <div className="staffapp-compact-row staffapp-compact-head">
-                      <div className="staffapp-compact-identity">
-                        {page === 'queue' && ['ready', 'collection'].includes(o.stage) && (
-                          <input
-                            type="checkbox"
-                            aria-label={'Select ' + o.id}
-                            checked={(o.stage === 'collection' ? selectedCollection : selected).includes(o.id)}
-                            onChange={(e) =>
-                              o.stage === 'collection'
-                                ? setSelectedCollection((prev) => (e.target.checked ? [...prev, o.id] : prev.filter((id) => id !== o.id)))
-                                : setSelected((prev) => (e.target.checked ? [...prev, o.id] : prev.filter((id) => id !== o.id)))
-                            }
-                          />
-                        )}
-                        <strong className="ab-order-title" title={`${o.id} · ${o.customer}`}>{formatOrderTitle(o.customer, o.id)}</strong>
-                      </div>
-                      <span className="staffapp-payment-badge" title={badgeText(o)}>{badgeText(o)}</span>
-                    </div>
-                    {o.gallonLabel && (
-                      <div className="gallon-tag-row">
-                        <span className="gallon-tag">{o.gallonLabel}</span>
-                      </div>
-                    )}
-                    <div className="staffapp-compact-row staffapp-compact-meta">
-                      <span>{orderItems(o)} · <b className="tnum">{formatMoney(o.amount)}</b></span>
-                      <span className={elapsed(o, clock).mins > 15 && !['delivered', 'picked', 'walkin_completed'].includes(o.stage) ? 'staffapp-overdue' : ''}>
-                        {formatShortTimestamp(o.createdAtISO || o.createdAt)} · {elapsed(o, clock).label}
-                      </span>
-                    </div>
-                    <div className="staffapp-compact-row staffapp-compact-actions">
-                      <button type="button" className="staffapp-secondary" onClick={() => setDetail(o.id)}>Details <FiChevronDown /></button>
-                      {(o.address || o.latitude != null || o.service === 'Delivery') && (
-                        <button type="button" className="staffapp-secondary ab-map-trigger-btn" onClick={() => setMapOrder(o)} title="View route, address & contact info">
-                          <FiMapPin /> Map
-                        </button>
-                      )}
-                      {page === 'queue' && o.stage === 'collection' && (
-                        <button type="button" className="staffapp-primary" disabled={!online} onClick={() => setSelectedCollection((prev) => (prev.includes(o.id) ? prev.filter((id) => id !== o.id) : [...prev, o.id]))}>
-                          {!online ? 'Offline (Read-Only)' : selectedCollection.includes(o.id) ? 'Unselect' : 'Select Collection'}
-                        </button>
-                      )}
-                      {page === 'queue' && o.stage === 'pending' && <button type="button" className="staffapp-primary" disabled={!online} onClick={() => claimRefill(o.id)}>{!online ? 'Offline (Read-Only)' : 'Claim Refill'}</button>}
-                      {page === 'queue' && o.stage === 'pickup' && <button type="button" className="staffapp-primary" disabled={!online} onClick={() => completePickup(o.id)}>{!online ? 'Offline (Read-Only)' : 'Confirm Pickup'}</button>}
-                      {page === 'queue' && o.stage === 'ready' && (
-                        <button type="button" className="staffapp-primary" disabled={!online} onClick={() => setSelected((p) => (p.includes(o.id) ? p.filter((id) => id !== o.id) : [...p, o.id]))}>
-                          {!online ? 'Offline (Read-Only)' : selected.includes(o.id) ? 'Unselect' : 'Select Delivery'}
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-            {page === 'queue' && (tab === 'delivery' || tab === 'all') && selected.length > 0 && (
-              <div className="staffapp-selection">
-                <span><b>{selected.length}</b> selected <button type="button" onClick={() => setSelected([])}>Clear</button></span>
-                <button type="button" onClick={claimDelivery}>Claim Selected ({selected.length})</button>
-              </div>
-            )}
-            {page === 'queue' && (tab === 'collection' || tab === 'all') && selectedCollection.length > 0 && (
-              <div className="staffapp-selection">
-                <span><b>{selectedCollection.length}</b> collection(s) selected <button type="button" onClick={() => setSelectedCollection([])}>Clear</button></span>
-                <button type="button" onClick={claimCollections}>Claim Collections ({selectedCollection.length})</button>
-              </div>
-            )}
-          </>
-        )}
-
-        {page === 'pos' && (
-          <StaffPOS
-            sale={sale}
-            onChange={setSale}
-            onSave={saveSale}
-            onClear={() => setSale(initialStaffSale())}
-            saving={savingSale}
+          <OfflineStatusBanner
             online={online}
-            lastCompletedSale={lastCompletedSale}
-            onOpenDestination={jumpToPosDestination}
-            onDismissLastSale={() => setLastCompletedSale(null)}
+            onOnlineChange={setOnline}
+            onReconnectSync={async () => {
+              const res = await managementDataAdapter.flushOutbox();
+              if (res.syncedCount > 0) {
+                const msg = `Synced ${res.syncedCount} offline My Tasks completion(s) to Supabase.`;
+                setNotice(msg);
+                notify(msg);
+              }
+              return res;
+            }}
           />
-        )}
-
-        {page === 'customers' && <CustomerDirectory orders={orders} lentAssets={lentAssets} />}
-
-        {page === 'more' && (
-          <div className="staffapp-more">
-            <button type="button" onClick={() => show('customers')}><FiUsers /> <span><strong>Customers &amp; Borrowed Bottles</strong><small>Customer profiles, order history &amp; Bottle IDs</small></span></button>
-            <button type="button" onClick={() => show('settings')}><FiSettings /> <span><strong>Customize Dashboard</strong><small>Widgets and Quick POS items</small></span></button>
-            <button type="button" onClick={() => show('history')}><FiActivity /> <span><strong>Completed History</strong><small>Walk-in receipts, pickups &amp; deliveries</small></span></button>
-            <button type="button" onClick={() => show('notifications')}><FiBell /> <span><strong>Notifications</strong><small>Task alerts, 15m overdue &amp; batch warnings</small></span></button>
-            <button type="button" onClick={onLogout}><FiLogOut /> <span><strong>Log Out</strong><small>Exit business workspace</small></span></button>
-          </div>
-        )}
-
-        {page === 'notifications' && (
-          <section className="staffapp-panel staffapp-notification-list">
-            <h2>Staff Notifications</h2>
-            <div className="staffapp-notification-tabs" role="tablist" aria-label="Notification options">
-              <button type="button" role="tab" aria-selected={notificationView === 'list'} className={notificationView === 'list' ? 'active' : ''} onClick={() => setNotificationView('list')}>
-                List {notificationUnread > 0 && <span>{compactCount(notificationUnread)}</span>}
-              </button>
-              <button type="button" role="tab" aria-selected={notificationView === 'configure'} className={notificationView === 'configure' ? 'active' : ''} onClick={() => setNotificationView('configure')}>
-                Configure
+          {['customers', 'history', 'settings', 'notifications', 'more'].includes(page) && (
+            <div className="staffapp-back-bar">
+              <button type="button" className="staffapp-back-btn" onClick={goBackFromSubView}>
+                <FiArrowLeft size={15} aria-hidden="true" />
+                <span>Back to {prevPage === 'tasks' ? 'My Tasks' : prevPage === 'queue' ? 'Queues' : prevPage === 'pos' ? 'POS' : prevPage === 'more' ? 'More' : 'Staff Operations'}</span>
               </button>
             </div>
-            {notificationView === 'list' ? (
-              <>
-                <div className="staffapp-notification-actions">
-                  <button type="button" onClick={() => markNotificationsRead(notifications.map((n) => n.id))} disabled={!notificationUnread}><FiCheckSquare /> Mark all read</button>
-                  <button type="button" onClick={() => setNotifications([])} disabled={!notifications.length}><FiTrash2 /> Clear all</button>
-                </div>
-                {notifications.length ? (
-                  notifications.map((n) => (
-                    <div key={n.id} className={'staffapp-notification-entry ' + (n.read ? 'is-read' : 'is-unread')}>
-                      <span className="staffapp-notification-entry-icon"><FiBell /></span>
-                      <div className="staffapp-notification-entry-body">
-                        <strong>{n.message}</strong>
-                        <small>{n.time}</small>
-                        {n.type === 'delivery' && <button type="button" className="staffapp-notification-open" onClick={() => show('tasks')}>Open My Tasks <FiArrowRight /></button>}
-                      </div>
-                      <div className="staffapp-notification-entry-actions">
-                        <button type="button" onClick={() => markNotificationsRead([n.id])} disabled={n.read} aria-label={'Mark as read: ' + n.message}><FiCheck /></button>
-                        <button type="button" onClick={() => deleteNotification(n.id)} aria-label={'Delete: ' + n.message}><FiX /></button>
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <p className="staffapp-muted">No recent notifications.</p>
-                )}
-              </>
-            ) : (
-              <>
-                <div className="staffapp-notification-config-heading"><span>Event</span><span>In-app</span></div>
-                {notificationTypes.map((t) => (
-                  <div className="staffapp-notification-config-row" key={t.id}>
-                    <strong>{t.label}</strong>
-                    <label>
-                      <input
-                        type="checkbox"
-                        aria-label={t.label + ' in-app'}
-                        checked={notificationPrefs[t.id] !== false}
-                        onChange={(e) => setNotificationPrefs((prev) => ({ ...prev, [t.id]: e.target.checked }))}
-                      />
-                    </label>
-                  </div>
-                ))}
-              </>
-            )}
-          </section>
-        )}
-
-        {page === 'settings' && (
-          <div className="staffapp-customize">
-            <section className="staffapp-panel">
-              <h2>Dashboard &amp; Quick POS Customization</h2>
-              <h3 className="staffapp-settings-subhead">Home Screen Widgets</h3>
-              {settings.widgets.map((w, i) => (
-                <div
-                  key={w.id}
-                  className="staffapp-setting-row"
-                  draggable
-                  onDragStart={() => setDragging(w.id)}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (dragging) reorderWidget(dragging, w.id);
-                    setDragging(null);
-                  }}
-                  onDragEnd={() => setDragging(null)}
-                >
-                  <label className="staffapp-switch-label">
-                    <input type="checkbox" role="switch" checked={w.enabled} onChange={(e) => setWidget(w.id, e.target.checked)} />
-                    <span>{widgetCatalog.find((v) => v.id === w.id)?.label}</span>
-                  </label>
-                  <div>
-                    <button type="button" aria-label={'Move ' + w.id + ' up'} disabled={i === 0} onClick={() => moveWidget(w.id, -1)}><FiArrowUp /></button>
-                    <button type="button" aria-label={'Move ' + w.id + ' down'} disabled={i === settings.widgets.length - 1} onClick={() => moveWidget(w.id, 1)}><FiArrowDown /></button>
-                  </div>
-                </div>
-              ))}
-              <label className="staffapp-setting-select">
-                Queue preview count
-                <select value={settings.previewCount} onChange={(e) => setSettings((prev) => ({ ...prev, previewCount: Number(e.target.value) }))}>
-                  <option value={2}>Top 2</option>
-                  <option value={3}>Top 3</option>
-                </select>
-              </label>
-              <label className="staffapp-setting-select">
-                Daily gallon target
-                <input
-                  aria-label="Daily refill target"
-                  type="number"
-                  min="1"
-                  max="9999"
-                  value={settings.dailyTarget ?? 40}
-                  onChange={(e) => setSettings((prev) => ({ ...prev, dailyTarget: Math.max(1, Math.min(9999, Number(e.target.value) || 1)) }))}
-                />
-              </label>
-            </section>
-            <section className="staffapp-panel">
-              <h2>Manage Quick-Tap Items</h2>
-              {settings.shortcuts.map((item, i) => (
-                <div className="staffapp-shortcut-row" key={i}>
-                  <strong>Slot {i + 1}</strong>
-                  <select aria-label={'Product for slot ' + (i + 1)} value={item.id} onChange={(e) => setShortcut(i, 'id', e.target.value)}>
-                    {AQUABEST_PRODUCTS.map((p) => (
-                      <option key={p.id} value={p.id}>{p.label} — {p.shape} ({formatMoney(p.refillPrice)})</option>
-                    ))}
-                  </select>
-                  <label className="staffapp-shortcut-field">
-                    Button label
-                    <input aria-label={'Button label for slot ' + (i + 1)} maxLength={20} value={item.label} onChange={(e) => setShortcut(i, 'label', e.target.value)} />
-                  </label>
-                  <label className="staffapp-shortcut-field">
-                    Default qty
-                    <input
-                      aria-label={'Default quantity for slot ' + (i + 1)}
-                      type="number"
-                      min="1"
-                      max="20"
-                      value={item.quantity}
-                      onChange={(e) => setShortcut(i, 'quantity', Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
-                    />
-                  </label>
-                  <button type="button" className="staffapp-remove-slot" onClick={() => setSettings((prev) => ({ ...prev, shortcuts: prev.shortcuts.filter((_, j) => j !== i) }))}>
-                    Remove
-                  </button>
-                </div>
-              ))}
-              {settings.shortcuts.length < 4 && (
+          )}
+          <div className="staffapp-title">
+            <div>
+              <h1>{title}</h1>
+              <p>Walk-in counter sales, refills, deliveries &amp; drop-off pickups</p>
+            </div>
+          </div>
+          {notice && (
+            <div className="staffapp-notice" role="status">
+              <span>{notice}</span>
+              {recentDelivered && page === 'tasks' && (
                 <button
                   type="button"
-                  className="staffapp-secondary"
-                  onClick={() => setSettings((prev) => ({ ...prev, shortcuts: [...prev.shortcuts, { id: AQUABEST_PRODUCTS[0].id, label: AQUABEST_PRODUCTS[0].label, quantity: 1 }] }))}
+                  className="staffapp-notice-jump"
+                  onClick={() => {
+                    setRequestedTasksTab('completed');
+                    setUnseenCompletedCount(0);
+                    setNotice('');
+                  }}
                 >
-                  <FiPlus /> Add Slot
+                  View Completed <FiArrowRight size={13} aria-hidden="true" />
                 </button>
               )}
-            </section>
-          </div>
-        )}
-
-        {toast && (
-          <aside className="staffapp-toast" role="status" aria-live="polite">
-            <FiBell className="staffapp-toast-icon" />
-            <div>
-              <strong>Staff update</strong>
-              <p>{toast.message}</p>
-              <button type="button" onClick={() => { setToast(null); show('notifications'); }}>Show More <FiArrowRight /></button>
+              <button type="button" onClick={() => setNotice('')} aria-label="Dismiss notice"><FiX /></button>
             </div>
-            <button type="button" className="staffapp-toast-close" aria-label="Dismiss notification" onClick={() => setToast(null)}><FiX /></button>
-          </aside>
-        )}
+          )}
+
+          {page === 'home' && (
+            <>
+              <div className="staffapp-stats">
+                <button type="button" onClick={() => { show('queue'); setTab('refill'); }}><FiDroplet /><b className="tnum">{count.refill}</b><small>Pending Refill <FiArrowRight aria-hidden="true" /></small></button>
+                <button type="button" onClick={() => { show('queue'); setTab('delivery'); }}><FiTruck /><b className="tnum">{count.delivery}</b><small>Ready Delivery <FiArrowRight aria-hidden="true" /></small></button>
+                <button type="button" onClick={() => { show('queue'); setTab('pickup'); }}><FiCheckCircle /><b className="tnum">{count.pickup}</b><small>Drop-off Pickup <FiArrowRight aria-hidden="true" /></small></button>
+                <button type="button" onClick={() => show('tasks')}><FiClipboard /><b className="tnum">{mine.length}</b><small>My Tasks <FiArrowRight aria-hidden="true" /></small></button>
+              </div>
+              <div className="staffapp-widget-heading">
+                <h2>My Dashboard</h2>
+                <button type="button" onClick={() => show('settings')} aria-label="Customize Dashboard"><FiSettings /> Customize</button>
+              </div>
+              <div className="staffapp-widgets">
+                {settings.widgets
+                  .filter((w) => w.enabled && (w.id !== 'active' || mine.length > 0))
+                  .sort((a, b) => (a.id === 'active' ? -1 : b.id === 'active' ? 1 : 0))
+                  .map((w) =>
+                    w.id === 'active' ? (
+                      <section className="staffapp-panel staffapp-widget staffapp-widget-active" key={w.id}>
+                        <h2><FiClipboard /> Active Task Pin <span className="staffapp-widget-count">{mine.length}</span></h2>
+                        {nextActive && (
+                          <div className={'staffapp-pinned-task staffapp-pinned-task-' + activeType(nextActive)}>
+                            <div>
+                              <div className="staffapp-pinned-heading">
+                                <strong className="ab-order-title" title={`${nextActive.id} · ${nextActive.customer}`}>{formatOrderTitle(nextActive.customer, nextActive.id)}</strong>
+                                <span className={'staffapp-next-type staffapp-next-type-' + activeType(nextActive)}>{activeTypeLabel(nextActive)}</span>
+                              </div>
+                              <small>{orderItems(nextActive)}</small>
+                            </div>
+                            <button
+                              type="button"
+                              className="staffapp-primary"
+                              onClick={() =>
+                                nextActive.stage === 'collectionClaimed'
+                                  ? openCollection(nextActive, 'site')
+                                  : nextActive.stage === 'collectionTransit'
+                                    ? openCollection(nextActive, 'station')
+                                    : nextActive.stage === 'refilling'
+                                      ? completeRefill(nextActive.id)
+                                      : nextActive.stage === 'delivery'
+                                        ? startDelivery(nextActive.id)
+                                        : startProof(nextActive.id)
+                              }
+                            >
+                              {nextActive.stage === 'collectionClaimed'
+                                ? 'Confirm Collection'
+                                : nextActive.stage === 'collectionTransit'
+                                  ? 'Received at Station'
+                                  : nextActive.stage === 'refilling'
+                                    ? 'Complete Refill'
+                                    : nextActive.stage === 'delivery'
+                                      ? 'Out for Delivery'
+                                      : 'Confirm Delivery'}
+                            </button>
+                          </div>
+                        )}
+                        {mine.length > 1 && (
+                          <button type="button" className="staffapp-widget-textlink" onClick={() => show('tasks')}>
+                            View all {mine.length} tasks <FiArrowRight />
+                          </button>
+                        )}
+                      </section>
+                    ) : w.id === 'quick' ? (
+                      <section className="staffapp-panel staffapp-widget" key={w.id}>
+                        <h2><FiShoppingCart /> Quick Walk-in POS</h2>
+                        <div className="staffapp-quick-pos">
+                          {settings.shortcuts.map((item, i) => {
+                            const prod = resolveProduct(item.id);
+                            return (
+                              <button
+                                type="button"
+                                key={i}
+                                onClick={() => addQuick(item)}
+                                aria-label={`Add ${item.quantity || 1} ${item.label || prod?.label} to POS`}
+                              >
+                                <span className="staffapp-quick-pos-content">
+                                  {quickProductImage(item.id) && <img className="staffapp-quick-pos-image" src={quickProductImage(item.id)} alt="" loading="lazy" />}
+                                  <span className="staffapp-quick-pos-copy">
+                                    <strong><FiPlus aria-hidden="true" /> {item.label || prod?.label}</strong>
+                                    <small className="tnum">{formatMoney(getUnitPrice(item.id, 'own', 'refill'))} × {item.quantity}</small>
+                                  </span>
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="staffapp-widget-footer">
+                          <small>{Object.values(sale.quantities).reduce((a, b) => a + (Number(b) || 0), 0)} in draft</small>
+                          <button type="button" className="staffapp-widget-textlink" onClick={() => show('pos')}>
+                            Open Counter POS <FiArrowRight />
+                          </button>
+                        </div>
+                      </section>
+                    ) : w.id === 'urgent' ? (
+                      <section className="staffapp-panel staffapp-widget" key={w.id}>
+                        <h2><FiBell /> Next Up · Oldest Orders</h2>
+                        {[...collection, ...pending, ...ready]
+                          .sort((a, b) => elapsed(b, clock).mins - elapsed(a, clock).mins)
+                          .slice(0, settings.previewCount)
+                          .map((o) => (
+                            <div className={'staffapp-next-row staffapp-next-row-' + categoryOf(o)} key={o.id}>
+                              <div className="staffapp-next-details">
+                                <span className="staffapp-next-heading">
+                                  <strong className="ab-order-title" title={`${o.id} · ${o.customer}`}>{formatOrderTitle(o.customer, o.id)}</strong>
+                                  <span className={'staffapp-next-type staffapp-next-type-' + categoryOf(o)}>
+                                    {o.stage === 'collection' ? 'Collect' : o.stage === 'pending' ? 'Refill' : 'Delivery'}
+                                  </span>
+                                </span>
+                                {o.gallonLabel && (
+                                  <div className="gallon-tag-row">
+                                    <span className="gallon-tag">{o.gallonLabel}</span>
+                                  </div>
+                                )}
+                                <small>{orderItems(o)} · {elapsed(o, clock).label}</small>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={!online}
+                                title={!online ? 'Offline Mode: Shared queues are read-only' : undefined}
+                                aria-label={`Claim ${o.stage === 'collection' ? 'collection' : o.stage === 'pending' ? 'refill' : 'delivery'} for ${o.id}`}
+                                onClick={() => {
+                                  if (!online) return;
+                                  if (o.stage === 'collection') {
+                                    update([o.id], { stage: 'collectionClaimed', claimedBy: currentStaffId, collectedBy: currentStaffId, collectionClaimedAt: now() }, 'Collection added to My Tasks.');
+                                  } else if (o.stage === 'pending') {
+                                    claimRefill(o.id);
+                                  } else {
+                                    update([o.id], { stage: 'delivery', claimedBy: currentStaffId, deliveryClaimedAt: now() }, 'Delivery added to My Tasks.');
+                                  }
+                                }}
+                              >
+                                {!online ? 'Read-Only (Offline)' : o.stage === 'collection' ? 'Claim Collect' : o.stage === 'pending' ? 'Claim Refill' : 'Claim Delivery'}
+                              </button>
+                            </div>
+                          ))}
+                        {![...collection, ...pending, ...ready].length && <p className="mgmt-sub">No unclaimed refill or delivery orders.</p>}
+                      </section>
+                    ) : (
+                      <section className="staffapp-panel staffapp-widget staffapp-widget-shift" key={w.id}>
+                        <h2><FiTarget /> Shift Progress Snapshot</h2>
+                        <div className="staffapp-shift-stats">
+                          <div><small>Gallons handled today</small><strong className="tnum">{gallonsToday} / {dailyTarget} gal</strong></div>
+                          <div><small>Active tasks</small><strong className="tnum">{mine.length}</strong></div>
+                          <div><small>Completed</small><strong className="tnum">{completedStaff.length}</strong></div>
+                        </div>
+                        <div className="staffapp-shift-progress" role="progressbar" aria-label="Gallons refilled today versus target" aria-valuenow={Math.min(gallonsToday, dailyTarget)} aria-valuemin={0} aria-valuemax={dailyTarget}>
+                          <span style={{ width: `${Math.min(100, Math.round((gallonsToday / dailyTarget) * 100))}%` }} />
+                        </div>
+                      </section>
+                    )
+                  )}
+              </div>
+            </>
+          )}
+
+          {(page === 'queue' || page === 'tasks' || page === 'history') && (
+            <>
+              {(page === 'queue' || page === 'tasks') && (
+                <div className="staffapp-filter-controls">
+                  <div className="staffapp-category-wrap">
+                    <button type="button" className="staffapp-category-trigger" aria-expanded={categoryOpen} aria-haspopup="listbox" onClick={() => { setCategoryOpen((v) => !v); setAdvancedOpen(false); }}>
+                      {chosenCategory && <chosenCategory.icon aria-hidden="true" />}
+                      <span className="staffapp-category-name">{chosenCategory.label} ({chosenCategory.count})</span>
+                      <FiChevronDown className="staffapp-category-chevron" aria-hidden="true" />
+                      {otherPending > 0 && <span className="staffapp-category-alert" aria-label={`${pendingElsewhere} tasks in other categories`}>{otherPending}</span>}
+                    </button>
+                    {categoryOpen && (
+                      <div className="staffapp-category-menu" role="listbox" aria-label="Select work category">
+                        <p className="staffapp-menu-hint">{otherPending > 0 ? 'You have unfinished work in other categories.' : 'Choose a category to view tasks.'}</p>
+                        {categories.map((c) => (
+                          <button type="button" role="option" aria-selected={currentCategory === c.id} key={c.id} onClick={() => chooseCategory(c.id)}>
+                            <c.icon aria-hidden="true" />
+                            <span>{c.label}</span>
+                            <span className="staffapp-category-option-count">{c.count}</span>
+                            {currentCategory === c.id ? <FiCheck aria-label="Selected" /> : c.count > 0 ? <span className="staffapp-category-pending-dot" aria-label="Pending work" /> : null}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <button type="button" className="staffapp-filter-trigger" aria-expanded={advancedOpen} onClick={openAdvanced}>
+                    <FiFilter aria-hidden="true" /> Filter{(stageFilter !== 'all' || sortOrder !== 'oldest') && <span className="staffapp-filter-active-dot" aria-label="Filters active" />}
+                  </button>
+                </div>
+              )}
+              <label className="staffapp-search">
+                <FiSearch />
+                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search order, customer, gallon label or address" aria-label="Search orders" />
+              </label>
+              {page === 'tasks' && (
+                <StaffTripWorkspace
+                  assigned={mine}
+                  visibleAssigned={filtered}
+                  completed={completedStaff}
+                  trips={trips}
+                  online={online}
+                  onDispatch={dispatchDeliveries}
+                  onComplete={startProof}
+                  onAction={taskAction}
+                  onDetails={setDetail}
+                  onCloseTrip={closeTrip}
+                  onIssue={reportDeliveryIssue}
+                  onSubmitRemittance={submitRemittance}
+                  onOpenMap={setMapOrder}
+                  requestedTab={requestedTasksTab}
+                  unseenCompletedCount={unseenCompletedCount}
+                  recentCompletedId={recentDelivered?.id || ''}
+                  onViewedCompleted={() => setUnseenCompletedCount(0)}
+                />
+              )}
+              {page !== 'tasks' && (
+                <div className="staffapp-list">
+                  {filtered.length === 0 && (
+                    <div className="staffapp-empty">
+                      <FiCheckCircle />
+                      <strong>No matching orders</strong>
+                      <p>Try another queue or search term.</p>
+                    </div>
+                  )}
+                  {filtered.map((o) => (
+                    <article
+                      className={'staffapp-order staffapp-type-' + categoryOf(o)}
+                      key={o.id}
+                      onTouchStart={
+                        page === 'queue' && ((tab === 'delivery' && o.stage === 'ready') || (tab === 'collection' && o.stage === 'collection') || (tab === 'all' && ['ready', 'collection'].includes(o.stage)))
+                          ? (e) => { touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, id: o.id }; }
+                          : undefined
+                      }
+                      onTouchEnd={
+                        page === 'queue' && ((tab === 'delivery' && o.stage === 'ready') || (tab === 'collection' && o.stage === 'collection') || (tab === 'all' && ['ready', 'collection'].includes(o.stage)))
+                          ? (e) => {
+                            const start = touchStart.current;
+                            if (!start || start.id !== o.id) return;
+                            const dx = e.changedTouches[0].clientX - start.x;
+                            const dy = e.changedTouches[0].clientY - start.y;
+                            touchStart.current = null;
+                            if (dx > 90 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+                              if (o.stage === 'collection') setSelectedCollection((prev) => (prev.includes(o.id) ? prev : [...prev, o.id]));
+                              else setSelected((prev) => (prev.includes(o.id) ? prev : [...prev, o.id]));
+                            }
+                          }
+                          : undefined
+                      }
+                    >
+                      <div className="staffapp-compact-row staffapp-compact-head">
+                        <div className="staffapp-compact-identity">
+                          {page === 'queue' && ['ready', 'collection'].includes(o.stage) && (
+                            <input
+                              type="checkbox"
+                              aria-label={'Select ' + o.id}
+                              checked={(o.stage === 'collection' ? selectedCollection : selected).includes(o.id)}
+                              onChange={(e) =>
+                                o.stage === 'collection'
+                                  ? setSelectedCollection((prev) => (e.target.checked ? [...prev, o.id] : prev.filter((id) => id !== o.id)))
+                                  : setSelected((prev) => (e.target.checked ? [...prev, o.id] : prev.filter((id) => id !== o.id)))
+                              }
+                            />
+                          )}
+                          <strong className="ab-order-title" title={`${o.id} · ${o.customer}`}>{formatOrderTitle(o.customer, o.id)}</strong>
+                        </div>
+                        <span className="staffapp-payment-badge" title={badgeText(o)}>{badgeText(o)}</span>
+                      </div>
+                      {o.gallonLabel && (
+                        <div className="gallon-tag-row">
+                          <span className="gallon-tag">{o.gallonLabel}</span>
+                        </div>
+                      )}
+                      <div className="staffapp-compact-row staffapp-compact-meta">
+                        <span>{orderItems(o)} · <b className="tnum">{formatMoney(o.amount)}</b></span>
+                        <span className={elapsed(o, clock).mins > 15 && !['delivered', 'picked', 'walkin_completed'].includes(o.stage) ? 'staffapp-overdue' : ''}>
+                          {formatShortTimestamp(o.createdAtISO || o.createdAt)} · {elapsed(o, clock).label}
+                        </span>
+                      </div>
+                      <div className="staffapp-compact-row staffapp-compact-actions">
+                        <button type="button" className="staffapp-secondary" onClick={() => setDetail(o.id)}>Details <FiChevronDown /></button>
+                        {(o.address || o.latitude != null || o.service === 'Delivery') && (
+                          <button type="button" className="staffapp-secondary ab-map-trigger-btn" onClick={() => setMapOrder(o)} title="View route, address & contact info">
+                            <FiMapPin /> Map
+                          </button>
+                        )}
+                        {page === 'queue' && o.stage === 'collection' && (
+                          <button type="button" className="staffapp-primary" disabled={!online} onClick={() => setSelectedCollection((prev) => (prev.includes(o.id) ? prev.filter((id) => id !== o.id) : [...prev, o.id]))}>
+                            {!online ? 'Offline (Read-Only)' : selectedCollection.includes(o.id) ? 'Unselect' : 'Select Collection'}
+                          </button>
+                        )}
+                        {page === 'queue' && o.stage === 'pending' && <button type="button" className="staffapp-primary" disabled={!online} onClick={() => claimRefill(o.id)}>{!online ? 'Offline (Read-Only)' : 'Claim Refill'}</button>}
+                        {page === 'queue' && o.stage === 'pickup' && <button type="button" className="staffapp-primary" disabled={!online} onClick={() => completePickup(o.id)}>{!online ? 'Offline (Read-Only)' : 'Confirm Pickup'}</button>}
+                        {page === 'queue' && o.stage === 'ready' && (
+                          <button type="button" className="staffapp-primary" disabled={!online} onClick={() => setSelected((p) => (p.includes(o.id) ? p.filter((id) => id !== o.id) : [...p, o.id]))}>
+                            {!online ? 'Offline (Read-Only)' : selected.includes(o.id) ? 'Unselect' : 'Select Delivery'}
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+              {page === 'queue' && (tab === 'delivery' || tab === 'all') && selected.length > 0 && (
+                <div className="staffapp-selection">
+                  <span><b>{selected.length}</b> selected <button type="button" onClick={() => setSelected([])}>Clear</button></span>
+                  <button type="button" onClick={claimDelivery}>Claim Selected ({selected.length})</button>
+                </div>
+              )}
+              {page === 'queue' && (tab === 'collection' || tab === 'all') && selectedCollection.length > 0 && (
+                <div className="staffapp-selection">
+                  <span><b>{selectedCollection.length}</b> collection(s) selected <button type="button" onClick={() => setSelectedCollection([])}>Clear</button></span>
+                  <button type="button" onClick={claimCollections}>Claim Collections ({selectedCollection.length})</button>
+                </div>
+              )}
+            </>
+          )}
+
+          {page === 'pos' && (
+            <StaffPOS
+              sale={sale}
+              onChange={setSale}
+              onSave={saveSale}
+              onClear={() => setSale(initialStaffSale())}
+              saving={savingSale}
+              online={online}
+              lastCompletedSale={lastCompletedSale}
+              onOpenDestination={jumpToPosDestination}
+              onDismissLastSale={() => setLastCompletedSale(null)}
+            />
+          )}
+
+          {page === 'customers' && <CustomerDirectory orders={orders} lentAssets={lentAssets} />}
+
+          {page === 'more' && (
+            <div className="staffapp-more">
+              <button type="button" onClick={() => show('customers')}><FiUsers /> <span><strong>Customers &amp; Borrowed Bottles</strong><small>Customer profiles, order history &amp; Bottle IDs</small></span></button>
+              <button type="button" onClick={() => show('settings')}><FiSettings /> <span><strong>Customize Dashboard</strong><small>Widgets and Quick POS items</small></span></button>
+              <button type="button" onClick={() => show('history')}><FiActivity /> <span><strong>Completed History</strong><small>Walk-in receipts, pickups &amp; deliveries</small></span></button>
+              <button type="button" onClick={() => show('notifications')}><FiBell /> <span><strong>Notifications</strong><small>Task alerts, 15m overdue &amp; batch warnings</small></span></button>
+              <button type="button" onClick={onLogout}><FiLogOut /> <span><strong>Log Out</strong><small>Exit business workspace</small></span></button>
+            </div>
+          )}
+
+          {page === 'notifications' && (
+            <section className="staffapp-panel staffapp-notification-list">
+              <h2>Staff Notifications</h2>
+              <div className="staffapp-notification-tabs" role="tablist" aria-label="Notification options">
+                <button type="button" role="tab" aria-selected={notificationView === 'list'} className={notificationView === 'list' ? 'active' : ''} onClick={() => setNotificationView('list')}>
+                  List {notificationUnread > 0 && <span>{compactCount(notificationUnread)}</span>}
+                </button>
+                <button type="button" role="tab" aria-selected={notificationView === 'configure'} className={notificationView === 'configure' ? 'active' : ''} onClick={() => setNotificationView('configure')}>
+                  Configure
+                </button>
+              </div>
+              {notificationView === 'list' ? (
+                <>
+                  <div className="staffapp-notification-actions">
+                    <button type="button" onClick={() => markNotificationsRead(notifications.map((n) => n.id))} disabled={!notificationUnread}><FiCheckSquare /> Mark all read</button>
+                    <button type="button" onClick={() => setNotifications([])} disabled={!notifications.length}><FiTrash2 /> Clear all</button>
+                  </div>
+                  {notifications.length ? (
+                    notifications.map((n) => (
+                      <div key={n.id} className={'staffapp-notification-entry ' + (n.read ? 'is-read' : 'is-unread')}>
+                        <span className="staffapp-notification-entry-icon"><FiBell /></span>
+                        <div className="staffapp-notification-entry-body">
+                          <strong>{n.message}</strong>
+                          <small>{n.time}</small>
+                          {n.type === 'delivery' && <button type="button" className="staffapp-notification-open" onClick={() => show('tasks')}>Open My Tasks <FiArrowRight /></button>}
+                        </div>
+                        <div className="staffapp-notification-entry-actions">
+                          <button type="button" onClick={() => markNotificationsRead([n.id])} disabled={n.read} aria-label={'Mark as read: ' + n.message}><FiCheck /></button>
+                          <button type="button" onClick={() => deleteNotification(n.id)} aria-label={'Delete: ' + n.message}><FiX /></button>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="staffapp-muted">No recent notifications.</p>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="staffapp-notification-config-heading"><span>Event</span><span>In-app</span></div>
+                  {notificationTypes.map((t) => (
+                    <div className="staffapp-notification-config-row" key={t.id}>
+                      <strong>{t.label}</strong>
+                      <label>
+                        <input
+                          type="checkbox"
+                          aria-label={t.label + ' in-app'}
+                          checked={notificationPrefs[t.id] !== false}
+                          onChange={(e) => setNotificationPrefs((prev) => ({ ...prev, [t.id]: e.target.checked }))}
+                        />
+                      </label>
+                    </div>
+                  ))}
+                </>
+              )}
+            </section>
+          )}
+
+          {page === 'settings' && (
+            <div className="staffapp-customize">
+              <section className="staffapp-panel">
+                <h2>Dashboard &amp; Quick POS Customization</h2>
+                <h3 className="staffapp-settings-subhead">Home Screen Widgets</h3>
+                {settings.widgets.map((w, i) => (
+                  <div
+                    key={w.id}
+                    className="staffapp-setting-row"
+                    draggable
+                    onDragStart={() => setDragging(w.id)}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragging) reorderWidget(dragging, w.id);
+                      setDragging(null);
+                    }}
+                    onDragEnd={() => setDragging(null)}
+                  >
+                    <label className="staffapp-switch-label">
+                      <input type="checkbox" role="switch" checked={w.enabled} onChange={(e) => setWidget(w.id, e.target.checked)} />
+                      <span>{widgetCatalog.find((v) => v.id === w.id)?.label}</span>
+                    </label>
+                    <div>
+                      <button type="button" aria-label={'Move ' + w.id + ' up'} disabled={i === 0} onClick={() => moveWidget(w.id, -1)}><FiArrowUp /></button>
+                      <button type="button" aria-label={'Move ' + w.id + ' down'} disabled={i === settings.widgets.length - 1} onClick={() => moveWidget(w.id, 1)}><FiArrowDown /></button>
+                    </div>
+                  </div>
+                ))}
+                <label className="staffapp-setting-select">
+                  Queue preview count
+                  <select value={settings.previewCount} onChange={(e) => setSettings((prev) => ({ ...prev, previewCount: Number(e.target.value) }))}>
+                    <option value={2}>Top 2</option>
+                    <option value={3}>Top 3</option>
+                  </select>
+                </label>
+                <label className="staffapp-setting-select">
+                  Daily gallon target
+                  <input
+                    aria-label="Daily refill target"
+                    type="number"
+                    min="1"
+                    max="9999"
+                    value={settings.dailyTarget ?? 40}
+                    onChange={(e) => setSettings((prev) => ({ ...prev, dailyTarget: Math.max(1, Math.min(9999, Number(e.target.value) || 1)) }))}
+                  />
+                </label>
+              </section>
+              <section className="staffapp-panel">
+                <h2>Manage Quick-Tap Items</h2>
+                {settings.shortcuts.map((item, i) => (
+                  <div className="staffapp-shortcut-row" key={i}>
+                    <strong>Slot {i + 1}</strong>
+                    <select aria-label={'Product for slot ' + (i + 1)} value={item.id} onChange={(e) => setShortcut(i, 'id', e.target.value)}>
+                      {AQUABEST_PRODUCTS.map((p) => (
+                        <option key={p.id} value={p.id}>{p.label} — {p.shape} ({formatMoney(p.refillPrice)})</option>
+                      ))}
+                    </select>
+                    <label className="staffapp-shortcut-field">
+                      Button label
+                      <input aria-label={'Button label for slot ' + (i + 1)} maxLength={20} value={item.label} onChange={(e) => setShortcut(i, 'label', e.target.value)} />
+                    </label>
+                    <label className="staffapp-shortcut-field">
+                      Default qty
+                      <input
+                        aria-label={'Default quantity for slot ' + (i + 1)}
+                        type="number"
+                        min="1"
+                        max="20"
+                        value={item.quantity}
+                        onChange={(e) => setShortcut(i, 'quantity', Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
+                      />
+                    </label>
+                    <button type="button" className="staffapp-remove-slot" onClick={() => setSettings((prev) => ({ ...prev, shortcuts: prev.shortcuts.filter((_, j) => j !== i) }))}>
+                      Remove
+                    </button>
+                  </div>
+                ))}
+                {settings.shortcuts.length < 4 && (
+                  <button
+                    type="button"
+                    className="staffapp-secondary"
+                    onClick={() => setSettings((prev) => ({ ...prev, shortcuts: [...prev.shortcuts, { id: AQUABEST_PRODUCTS[0].id, label: AQUABEST_PRODUCTS[0].label, quantity: 1 }] }))}
+                  >
+                    <FiPlus /> Add Slot
+                  </button>
+                )}
+              </section>
+            </div>
+          )}
+
+          {toast && (
+            <aside className="staffapp-toast" role="status" aria-live="polite">
+              <FiBell className="staffapp-toast-icon" />
+              <div>
+                <strong>Staff update</strong>
+                <p>{toast.message}</p>
+                <button type="button" onClick={() => { setToast(null); show('notifications'); }}>Show More <FiArrowRight /></button>
+              </div>
+              <button type="button" className="staffapp-toast-close" aria-label="Dismiss notification" onClick={() => setToast(null)}><FiX /></button>
+            </aside>
+          )}
         </main>
       </div>
 
