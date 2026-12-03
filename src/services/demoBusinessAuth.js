@@ -43,6 +43,25 @@ export function loginDemoBusiness(username, password) {
   return session;
 }
 
+function isValidEmail(value) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(value ?? '').trim().toLowerCase());
+}
+
+async function checkBusinessEmailRegistered(email) {
+  const cleanEmail = String(email ?? '').trim().toLowerCase();
+  if (!supabaseConfigured || !supabase || !isValidEmail(cleanEmail)) return null;
+  try {
+    const { data, error } = await supabase.rpc('check_account_registered', {
+      p_email: cleanEmail,
+      p_portal: 'business'
+    });
+    if (error || typeof data !== 'boolean') return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 export async function loginBusinessAccount(identity, password) {
   const clean = String(identity || '').trim();
   const demoMatch = loginDemoBusiness(clean, password);
@@ -54,6 +73,17 @@ export async function loginBusinessAccount(identity, password) {
       password
     });
     if (error) {
+      const msg = String(error?.message || '').toLowerCase();
+      if (msg.includes('invalid login') || msg.includes('invalid credentials')) {
+        const exists = await checkBusinessEmailRegistered(clean);
+        if (exists === false) {
+          throw new Error('This employee account has not been registered. Contact your Owner / Admin to have your account created.');
+        }
+        if (exists === true) {
+          throw new Error('Incorrect password. Please try again or click Forgot password?');
+        }
+        throw new Error('Incorrect email or password, or this employee account has not been registered.');
+      }
       throw new Error(formatSupabaseError(error, 'business-auth'));
     }
 
@@ -92,7 +122,73 @@ export async function loginBusinessAccount(identity, password) {
     return session;
   }
 
-  return null;
+  const demoUserExists = DEMO_BUSINESS_ACCOUNTS.some(
+    (entry) => entry.username === clean.toLowerCase()
+  );
+  if (demoUserExists) {
+    throw new Error('Incorrect password. Please try again.');
+  }
+  throw new Error('This account has not been registered. Contact your Owner / Admin for access.');
+}
+
+export async function requestBusinessPasswordReset(email) {
+  const cleanEmail = String(email ?? '').trim().toLowerCase();
+  if (!isValidEmail(cleanEmail)) {
+    throw new Error('Enter your registered work email address.');
+  }
+  if (!supabaseConfigured || !supabase) {
+    throw new Error('Password reset requires a live Supabase connection. Contact your Owner / Admin.');
+  }
+  const exists = await checkBusinessEmailRegistered(cleanEmail);
+  if (exists === false) {
+    throw new Error('This employee account has not been registered. Contact your Owner / Admin to create your account.');
+  }
+  const redirectTo = typeof window !== 'undefined'
+    ? `${window.location.origin}${window.location.pathname || '/'}?view=business`
+    : undefined;
+  const { error } = await supabase.auth.resetPasswordForEmail(
+    cleanEmail,
+    redirectTo ? { redirectTo } : undefined
+  );
+  if (error) {
+    throw new Error(formatSupabaseError(error, 'business-recovery'));
+  }
+  return { sent: true, sentAt: new Date().toISOString() };
+}
+
+export async function completeBusinessPasswordReset({
+  email,
+  code = '',
+  newPassword,
+  confirmPassword,
+  recoverySession = false
+}) {
+  const cleanEmail = String(email ?? '').trim().toLowerCase();
+  const cleanCode = String(code ?? '').trim();
+  const rawPw = String(newPassword ?? '');
+  if (rawPw.length < 8 || !/[A-Za-z]/.test(rawPw) || !/\d/.test(rawPw)) {
+    throw new Error('Password must be at least 8 characters and include both letters and numbers.');
+  }
+  if (rawPw !== String(confirmPassword ?? '')) {
+    throw new Error('Passwords do not match.');
+  }
+  if (!supabaseConfigured || !supabase) {
+    throw new Error('Password reset requires a live Supabase connection.');
+  }
+  if (!recoverySession) {
+    if (!isValidEmail(cleanEmail)) throw new Error('Enter your registered work email address.');
+    if (!/^\d{6}$/.test(cleanCode)) throw new Error('Enter the 6-digit recovery code sent to your work email.');
+    const { error: otpErr } = await supabase.auth.verifyOtp({
+      email: cleanEmail,
+      token: cleanCode,
+      type: 'recovery'
+    });
+    if (otpErr) throw new Error(formatSupabaseError(otpErr, 'business-recovery'));
+  }
+  const { error: updErr } = await supabase.auth.updateUser({ password: rawPw });
+  if (updErr) throw new Error(formatSupabaseError(updErr, 'business-recovery'));
+  await supabase.auth.signOut().catch(() => {});
+  return { updated: true };
 }
 
 export function getDemoBusinessSession() {

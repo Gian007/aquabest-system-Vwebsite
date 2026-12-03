@@ -795,3 +795,42 @@ CREATE POLICY storage_payment_qrs_owner_delete ON storage.objects
 
 -- Force PostgREST to reload the updated schema cache immediately
 NOTIFY pgrst, 'reload schema';
+
+-- =============================================================================
+-- Account Registration Lookup RPC (boolean only; no PII exposed)
+-- Allows Sign In & Forgot Password to distinguish "account not registered"
+-- from "incorrect password" cleanly on both Customer and Business portals.
+-- =============================================================================
+CREATE OR REPLACE FUNCTION public.check_account_registered(
+  p_email TEXT,
+  p_portal TEXT DEFAULT 'customer'
+)
+RETURNS BOOLEAN
+LANGUAGE SQL
+STABLE
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+  SELECT CASE
+    WHEN lower(trim(coalesce(p_portal, 'customer'))) = 'business' THEN
+      EXISTS (
+        SELECT 1
+        FROM public.employees e
+        WHERE lower(trim(coalesce(e.email, ''))) = lower(trim(coalesce(p_email, '')))
+      )
+      OR EXISTS (
+        SELECT 1
+        FROM auth.users u
+        WHERE lower(trim(coalesce(u.email, ''))) = lower(trim(coalesce(p_email, '')))
+          AND lower(trim(coalesce(u.raw_user_meta_data ->> 'role', ''))) IN ('owner', 'manager', 'staff')
+      )
+    ELSE
+      EXISTS (
+        SELECT 1
+        FROM auth.users u
+        WHERE lower(trim(coalesce(u.email, ''))) = lower(trim(coalesce(p_email, '')))
+      )
+  END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.check_account_registered(TEXT, TEXT) TO anon, authenticated;

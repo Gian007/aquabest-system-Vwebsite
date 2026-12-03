@@ -165,6 +165,27 @@ function readLocalSession(customStorage) {
   }
 }
 
+function createAuthError(message, code) {
+  const err = new Error(message);
+  if (code) err.code = code;
+  return err;
+}
+
+export async function checkEmailRegistered(email, portal = 'customer') {
+  const cleanEmail = normalizeEmail(email);
+  if (!supabaseConfigured || !supabase || !isValidEmail(cleanEmail)) return null;
+  try {
+    const { data, error } = await supabase.rpc('check_account_registered', {
+      p_email: cleanEmail,
+      p_portal: portal
+    });
+    if (error || typeof data !== 'boolean') return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 function friendlyError(error, context = 'auth') {
   const msg = String(error?.message || '').toLowerCase();
   // Never hide API key, CORS, network, or server configuration errors behind generic auth copy
@@ -322,7 +343,24 @@ export async function signUpCustomer(
         }
       }
     });
-    if (error) throw new Error(friendlyError(error, 'signup'));
+    if (error) {
+      const msg = String(error?.message || '').toLowerCase();
+      if (msg.includes('already registered') || msg.includes('already exists')) {
+        throw createAuthError(
+          'An account with this email already exists. Return to Sign In or use Forgot Password.',
+          'EMAIL_ALREADY_EXISTS'
+        );
+      }
+      throw new Error(friendlyError(error, 'signup'));
+    }
+    // Supabase prevents email enumeration by returning a user with an empty identities array
+    // when an email is already registered (and sends no verification email).
+    if (Array.isArray(data.user?.identities) && data.user.identities.length === 0) {
+      throw createAuthError(
+        'An account with this email already exists. Return to Sign In or use Forgot Password.',
+        'EMAIL_ALREADY_EXISTS'
+      );
+    }
     const verified = Boolean(data.user?.email_confirmed_at);
     let profile = {
       id: data.user?.id || `cust-${Date.now()}`,
@@ -346,7 +384,10 @@ export async function signUpCustomer(
 
   const accounts = readLocalAccounts(storage);
   if (accounts.some((a) => normalizeEmail(a.email) === cleanEmail)) {
-    throw new Error('An account with this email already exists. Please sign in instead.');
+    throw createAuthError(
+      'An account with this email already exists. Return to Sign In or use Forgot Password.',
+      'EMAIL_ALREADY_EXISTS'
+    );
   }
 
   const code = generateSixDigitCode();
@@ -386,7 +427,23 @@ export async function signInCustomer({ email, password }, { storage, forceLocal 
 
   if (supabaseConfigured && supabase && !forceLocal) {
     const { data, error } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
-    if (error) throw new Error(friendlyError(error, 'signin'));
+    if (error) {
+      const msg = String(error?.message || '').toLowerCase();
+      if (msg.includes('invalid login') || msg.includes('invalid credentials')) {
+        const exists = await checkEmailRegistered(cleanEmail, 'customer');
+        if (exists === false) {
+          throw createAuthError(
+            'This account has not been registered yet. Create an account first.',
+            'ACCOUNT_NOT_REGISTERED'
+          );
+        }
+        if (exists === true) {
+          throw new Error('Incorrect password. Please try again or click Forgot password?');
+        }
+        throw new Error('Incorrect email or password, or this account has not been registered yet.');
+      }
+      throw new Error(friendlyError(error, 'signin'));
+    }
     const meta = data.user?.user_metadata || {};
     let profile = {
       id: data.user.id,
@@ -408,8 +465,14 @@ export async function signInCustomer({ email, password }, { storage, forceLocal 
 
   const accounts = readLocalAccounts(storage);
   const found = accounts.find((a) => normalizeEmail(a.email) === cleanEmail);
-  if (!found || found.passwordHash !== simpleHash(cleanEmail, password)) {
-    throw new Error('Incorrect email address or password.');
+  if (!found) {
+    throw createAuthError(
+      'This account has not been registered yet. Create an account first.',
+      'ACCOUNT_NOT_REGISTERED'
+    );
+  }
+  if (found.passwordHash !== simpleHash(cleanEmail, password)) {
+    throw new Error('Incorrect password. Please try again or click Forgot password?');
   }
 
   const profile = toPublicProfile(found);
@@ -507,6 +570,94 @@ export async function resendVerificationEmail(email, { storage, forceLocal = fal
     mode: 'local',
     sentAt: new Date().toISOString()
   };
+}
+
+export async function requestCustomerPasswordReset(email, { storage, forceLocal = false } = {}) {
+  const cleanEmail = normalizeEmail(email);
+  if (!isValidEmail(cleanEmail)) throw new Error('Enter a valid email address.');
+
+  if (supabaseConfigured && supabase && !forceLocal) {
+    const exists = await checkEmailRegistered(cleanEmail, 'customer');
+    if (exists === false) {
+      throw createAuthError(
+        'This account has not been registered yet. Create an account first.',
+        'ACCOUNT_NOT_REGISTERED'
+      );
+    }
+    const redirectTo = typeof window !== 'undefined'
+      ? `${window.location.origin}${window.location.pathname || '/'}`
+      : undefined;
+    const { error } = await supabase.auth.resetPasswordForEmail(
+      cleanEmail,
+      redirectTo ? { redirectTo } : undefined
+    );
+    if (error) throw new Error(friendlyError(error, 'recovery'));
+    return { sent: true, mode: 'supabase', sentAt: new Date().toISOString() };
+  }
+
+  const accounts = readLocalAccounts(storage);
+  const idx = accounts.findIndex((a) => normalizeEmail(a.email) === cleanEmail);
+  if (idx < 0) {
+    throw createAuthError(
+      'This account has not been registered yet. Create an account first.',
+      'ACCOUNT_NOT_REGISTERED'
+    );
+  }
+  const resetCode = generateSixDigitCode();
+  const nextAccounts = accounts.map((a, i) =>
+    i === idx ? { ...a, resetCode, resetSentAt: new Date().toISOString() } : a
+  );
+  writeLocalAccounts(nextAccounts, storage);
+  return {
+    sent: true,
+    localResetCode: resetCode,
+    mode: 'local',
+    sentAt: new Date().toISOString()
+  };
+}
+
+export async function completeCustomerPasswordReset(
+  { email, code = '', newPassword, confirmPassword, recoverySession = false },
+  { storage, forceLocal = false } = {}
+) {
+  const cleanEmail = normalizeEmail(email);
+  const cleanCode = String(code ?? '').trim();
+  const strength = validatePasswordStrength(newPassword);
+  if (!strength.valid) throw new Error(`Password requirements: ${strength.errors.join(', ')}.`);
+  if (newPassword !== confirmPassword) throw new Error('Passwords do not match.');
+
+  if (supabaseConfigured && supabase && !forceLocal) {
+    if (!recoverySession) {
+      if (!isValidEmail(cleanEmail)) throw new Error('Enter a valid email address.');
+      if (!/^\d{6}$/.test(cleanCode)) throw new Error('Enter the 6-digit recovery code sent to your email.');
+      const { error: otpErr } = await supabase.auth.verifyOtp({
+        email: cleanEmail,
+        token: cleanCode,
+        type: 'recovery'
+      });
+      if (otpErr) throw new Error(friendlyError(otpErr, 'verify'));
+    }
+    const { error: updErr } = await supabase.auth.updateUser({ password: newPassword });
+    if (updErr) throw new Error(friendlyError(updErr, 'recovery'));
+    await supabase.auth.signOut().catch(() => {});
+    return { updated: true, mode: 'supabase' };
+  }
+
+  if (!isValidEmail(cleanEmail)) throw new Error('Enter a valid email address.');
+  if (!/^\d{6}$/.test(cleanCode)) throw new Error('Enter the 6-digit recovery code.');
+  const accounts = readLocalAccounts(storage);
+  const idx = accounts.findIndex((a) => normalizeEmail(a.email) === cleanEmail);
+  if (idx < 0) throw createAuthError('This account has not been registered yet.', 'ACCOUNT_NOT_REGISTERED');
+  if (accounts[idx].resetCode !== cleanCode) {
+    throw new Error('Recovery code does not match. Request a new reset code.');
+  }
+  const nextAccounts = accounts.map((a, i) =>
+    i === idx
+      ? { ...a, passwordHash: simpleHash(cleanEmail, newPassword), resetCode: null }
+      : a
+  );
+  writeLocalAccounts(nextAccounts, storage);
+  return { updated: true, mode: 'local' };
 }
 
 export function getCustomerSession({ storage } = {}) {

@@ -7,14 +7,17 @@ import logo from '../../assets/AquaBest logo.png';
 import ThemeToggle from '../../components/ThemeToggle.jsx';
 import CustomerLocationPinPicker from '../../components/CustomerLocationPinPicker.jsx';
 import {
+  completeCustomerPasswordReset,
   DEMO_VERIFIED_CUSTOMER,
   normalizePhonePH,
+  requestCustomerPasswordReset,
   resendVerificationEmail,
   signInCustomer,
   signUpCustomer,
   validatePasswordStrength,
   verifyCustomerEmail
 } from '../../services/customerAuth.js';
+import { supabase } from '../../services/supabaseClient.js';
 
 const initialSignup = {
   firstName: '',
@@ -49,9 +52,36 @@ export default function CustomerOnboarding({
   const [localCodeHint, setLocalCodeHint] = useState('');
   const [unverifiedProfile, setUnverifiedProfile] = useState(pendingCustomer || null);
   const [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetStep, setResetStep] = useState('request');
+  const [resetCode, setResetCode] = useState('');
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [showResetPw, setShowResetPw] = useState(false);
+  const [localResetHint, setLocalResetHint] = useState('');
+  const [hasRecoverySession, setHasRecoverySession] = useState(false);
   const autoResendStarted = useRef(false);
+
+  useEffect(() => {
+    if (!supabase) return undefined;
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setHasRecoverySession(true);
+        setResetEmail(session?.user?.email || '');
+        setResetStep('confirm');
+        setStage('forgot');
+        setError('');
+        setErrorCode('');
+        setStatusMsg('Recovery link verified. Enter your new password below.');
+      }
+    });
+    return () => {
+      sub?.subscription?.unsubscribe?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (!autoResendVerification || !pendingCustomer?.email || pendingCustomer.emailVerified || autoResendStarted.current) return;
@@ -74,23 +104,41 @@ export default function CustomerOnboarding({
   }, [autoResendVerification, pendingCustomer?.email, pendingCustomer?.emailVerified]);
 
   const pwStrength = validatePasswordStrength(signup.password);
+  const resetPwStrength = validatePasswordStrength(resetPassword);
   const phoneNormalized = normalizePhonePH(signup.phone);
 
   const switchStage = (nextStage) => {
     setStage(nextStage);
     setError('');
+    setErrorCode('');
+    setStatusMsg('');
+  };
+
+  const openForgotPassword = (prefillEmail = '') => {
+    setResetEmail(prefillEmail || loginEmail || signup.email || '');
+    setResetStep('request');
+    setResetCode('');
+    setResetPassword('');
+    setResetConfirmPassword('');
+    setLocalResetHint('');
+    setHasRecoverySession(false);
+    setStage('forgot');
+    setError('');
+    setErrorCode('');
     setStatusMsg('');
   };
 
   const setSignupField = (key, val) => {
     setSignup((prev) => ({ ...prev, [key]: val }));
     setError('');
+    setErrorCode('');
   };
 
   const handleSignIn = async (e) => {
     e.preventDefault();
     if (busy) return;
     setError('');
+    setErrorCode('');
     setStatusMsg('');
     setBusy(true);
     try {
@@ -107,6 +155,7 @@ export default function CustomerOnboarding({
       }
     } catch (err) {
       setError(err?.message || 'Sign in failed. Please check your credentials.');
+      setErrorCode(err?.code || '');
     } finally {
       setBusy(false);
     }
@@ -116,6 +165,7 @@ export default function CustomerOnboarding({
     e.preventDefault();
     if (busy) return;
     setError('');
+    setErrorCode('');
     setStatusMsg('');
     setBusy(true);
     try {
@@ -149,6 +199,54 @@ export default function CustomerOnboarding({
       }
     } catch (err) {
       setError(err?.message || 'Could not create account.');
+      setErrorCode(err?.code || '');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRequestPasswordReset = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    setError('');
+    setErrorCode('');
+    setStatusMsg('');
+    setBusy(true);
+    try {
+      const res = await requestCustomerPasswordReset(resetEmail);
+      setLocalResetHint(res.localResetCode || '');
+      setResetStep('confirm');
+      setStatusMsg(`Password reset instructions sent to ${resetEmail.trim().toLowerCase()}. Enter the 6-digit code from your email or click the reset link.`);
+    } catch (err) {
+      setError(err?.message || 'Could not send password reset email.');
+      setErrorCode(err?.code || '');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCompletePasswordReset = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    setError('');
+    setErrorCode('');
+    setBusy(true);
+    try {
+      await completeCustomerPasswordReset({
+        email: resetEmail,
+        code: resetCode,
+        newPassword: resetPassword,
+        confirmPassword: resetConfirmPassword,
+        recoverySession: hasRecoverySession
+      });
+      setLoginEmail(resetEmail.trim().toLowerCase());
+      setLoginPassword('');
+      setHasRecoverySession(false);
+      setStage('signin');
+      setStatusMsg('Password updated! You can now sign in with your new password.');
+    } catch (err) {
+      setError(err?.message || 'Could not update your password.');
+      setErrorCode(err?.code || '');
     } finally {
       setBusy(false);
     }
@@ -227,6 +325,25 @@ export default function CustomerOnboarding({
                   <span>Verified order receipts</span>
                 </div>
               </>
+            ) : stage === 'forgot' ? (
+              <>
+                <p className="customer-auth-kicker">PASSWORD RECOVERY</p>
+                <h1>Reset your<br /><em>password.</em></h1>
+                <p className="customer-auth-description">
+                  Recover access to your AquaBest delivery profile and saved refill address in just a few moments.
+                </p>
+                <div className="customer-auth-benefits" aria-label="Recovery highlights">
+                  <span>Email verification code</span>
+                  <span>Encrypted password reset</span>
+                </div>
+                <button
+                  type="button"
+                  className="customer-auth-hero-cta"
+                  onClick={() => switchStage('signin')}
+                >
+                  <FiArrowLeft aria-hidden="true" /> Back to Sign In
+                </button>
+              </>
             ) : (
               <>
                 <p className="customer-auth-kicker">ONLINE WATER REFILLING</p>
@@ -268,7 +385,7 @@ export default function CustomerOnboarding({
           </div>
 
           <div className={`customer-auth-card ${stage === 'signup' ? 'is-wide' : ''}`}>
-            {stage !== 'verify' && (
+            {stage !== 'verify' && stage !== 'forgot' && (
               <div className="onboarding-mode-switch" role="tablist" aria-label="Customer account options">
                 <button
                   type="button"
@@ -315,7 +432,16 @@ export default function CustomerOnboarding({
                     />
                   </div>
 
-                  <label htmlFor="cust-login-password">Password</label>
+                  <div className="onboarding-label-row">
+                    <label htmlFor="cust-login-password">Password</label>
+                    <button
+                      type="button"
+                      className="onboarding-forgot-link"
+                      onClick={() => openForgotPassword(loginEmail)}
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
                   <div className="field-with-icon field-password">
                     <FiLock aria-hidden="true" />
                     <input
@@ -323,7 +449,7 @@ export default function CustomerOnboarding({
                       type={showLoginPw ? 'text' : 'password'}
                       autoComplete="current-password"
                       value={loginPassword}
-                      onChange={(e) => { setLoginPassword(e.target.value); setError(''); }}
+                      onChange={(e) => { setLoginPassword(e.target.value); setError(''); setErrorCode(''); }}
                       placeholder="Enter your password"
                       required
                     />
@@ -337,7 +463,26 @@ export default function CustomerOnboarding({
                     </button>
                   </div>
 
-                  {error && <p className="onboarding-error" role="alert">{error}</p>}
+                  {statusMsg && <div className="onboarding-verified" role="status"><FiCheckCircle /> {statusMsg}</div>}
+                  {error && (
+                    <div className="onboarding-error-box" role="alert">
+                      <p className="onboarding-error">{error}</p>
+                      {errorCode === 'ACCOUNT_NOT_REGISTERED' && (
+                        <div className="onboarding-error-actions">
+                          <button
+                            type="button"
+                            className="onboarding-inline-btn"
+                            onClick={() => {
+                              setSignup((prev) => ({ ...prev, email: loginEmail.trim() }));
+                              switchStage('signup');
+                            }}
+                          >
+                            Create an Account
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <button type="submit" className="btn order-primary" disabled={busy || !loginEmail.trim() || !loginPassword}>
                     {busy ? 'Signing in…' : 'Sign In'} <FiArrowRight />
                   </button>
@@ -563,11 +708,186 @@ export default function CustomerOnboarding({
                     />
                   </div>
 
-                  {error && <p className="onboarding-error" role="alert">{error}</p>}
+                  {error && (
+                    <div className="onboarding-error-box" role="alert">
+                      <p className="onboarding-error">{error}</p>
+                      {errorCode === 'EMAIL_ALREADY_EXISTS' && (
+                        <div className="onboarding-error-actions">
+                          <button
+                            type="button"
+                            className="onboarding-inline-btn"
+                            onClick={() => {
+                              setLoginEmail(signup.email.trim());
+                              switchStage('signin');
+                            }}
+                          >
+                            Back to Sign In
+                          </button>
+                          <button
+                            type="button"
+                            className="onboarding-inline-btn secondary"
+                            onClick={() => openForgotPassword(signup.email.trim())}
+                          >
+                            Forgot Password?
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <button type="submit" className="btn order-primary" disabled={busy}>
                     {busy ? 'Creating account…' : 'Create Account & Send Verification'} <FiArrowRight />
                   </button>
                 </form>
+              </section>
+            )}
+
+            {stage === 'forgot' && (
+              <section key="stage-forgot" className="onboarding-step customer-auth-stage" aria-labelledby="customer-forgot-title">
+                <button type="button" className="onboarding-back" onClick={() => switchStage('signin')}>
+                  <FiArrowLeft /> Back to Sign In
+                </button>
+                <div className="customer-auth-heading">
+                  <span className="customer-auth-eyebrow">ACCOUNT RECOVERY</span>
+                  <h1 id="customer-forgot-title">
+                    {resetStep === 'request' ? 'Forgot your password?' : 'Set a new password'}
+                  </h1>
+                  <p>
+                    {resetStep === 'request'
+                      ? 'Enter your registered email address and we will send a password reset email.'
+                      : hasRecoverySession
+                        ? 'Your recovery link is confirmed. Choose a strong new password below.'
+                        : `Enter the 6-digit recovery code sent to ${resetEmail} and choose a new password.`}
+                  </p>
+                </div>
+
+                {statusMsg && <div className="onboarding-verified" role="status"><FiCheckCircle /> {statusMsg}</div>}
+                {localResetHint && (
+                  <div className="onboarding-local-code" role="status">
+                    <span>Local demo recovery code:</span>
+                    <strong>{localResetHint}</strong>
+                  </div>
+                )}
+
+                {resetStep === 'request' ? (
+                  <form onSubmit={handleRequestPasswordReset} className="onboarding-form" noValidate>
+                    <label htmlFor="cust-reset-email">Registered email address</label>
+                    <div className="field-with-icon">
+                      <FiMail aria-hidden="true" />
+                      <input
+                        id="cust-reset-email"
+                        type="email"
+                        inputMode="email"
+                        autoComplete="email"
+                        value={resetEmail}
+                        onChange={(e) => { setResetEmail(e.target.value); setError(''); setErrorCode(''); }}
+                        placeholder="you@example.com"
+                        required
+                      />
+                    </div>
+                    {error && (
+                      <div className="onboarding-error-box" role="alert">
+                        <p className="onboarding-error">{error}</p>
+                        {errorCode === 'ACCOUNT_NOT_REGISTERED' && (
+                          <div className="onboarding-error-actions">
+                            <button
+                              type="button"
+                              className="onboarding-inline-btn"
+                              onClick={() => {
+                                setSignup((prev) => ({ ...prev, email: resetEmail.trim() }));
+                                switchStage('signup');
+                              }}
+                            >
+                              Create an Account
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <button type="submit" className="btn order-primary" disabled={busy || !resetEmail.trim()}>
+                      {busy ? 'Sending reset email…' : 'Send Reset Email'} <FiArrowRight />
+                    </button>
+                  </form>
+                ) : (
+                  <form onSubmit={handleCompletePasswordReset} className="onboarding-form" noValidate>
+                    {!hasRecoverySession && (
+                      <>
+                        <label htmlFor="cust-reset-code">6-digit recovery code</label>
+                        <input
+                          id="cust-reset-code"
+                          className="otp-input"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          maxLength={6}
+                          value={resetCode}
+                          onChange={(e) => { setResetCode(e.target.value.replace(/\D/g, '')); setError(''); }}
+                          placeholder="••••••"
+                          required
+                        />
+                      </>
+                    )}
+
+                    <label htmlFor="cust-reset-new-pw">New password</label>
+                    <div className="field-with-icon field-password">
+                      <FiLock aria-hidden="true" />
+                      <input
+                        id="cust-reset-new-pw"
+                        type={showResetPw ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        value={resetPassword}
+                        onChange={(e) => { setResetPassword(e.target.value); setError(''); }}
+                        placeholder="Min 8 chars, letters & numbers"
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="pw-toggle-btn"
+                        aria-label={showResetPw ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowResetPw((v) => !v)}
+                      >
+                        {showResetPw ? <FiEyeOff /> : <FiEye />}
+                      </button>
+                    </div>
+
+                    <label htmlFor="cust-reset-confirm-pw">Confirm new password</label>
+                    <input
+                      id="cust-reset-confirm-pw"
+                      className="form-control"
+                      type={showResetPw ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      value={resetConfirmPassword}
+                      onChange={(e) => { setResetConfirmPassword(e.target.value); setError(''); }}
+                      placeholder="Re-enter new password"
+                      required
+                    />
+
+                    {resetPassword && (
+                      <div className={`pw-strength pw-strength-${resetPwStrength.score}`} aria-live="polite">
+                        <span>Strength: <strong>{resetPwStrength.label}</strong></span>
+                        {!resetPwStrength.valid && <small>{resetPwStrength.errors.join(' · ')}</small>}
+                      </div>
+                    )}
+
+                    {error && <p className="onboarding-error" role="alert">{error}</p>}
+                    <button
+                      type="submit"
+                      className="btn order-primary"
+                      disabled={busy || (!hasRecoverySession && resetCode.length !== 6) || !resetPassword || !resetConfirmPassword}
+                    >
+                      {busy ? 'Updating password…' : 'Update Password'} <FiArrowRight />
+                    </button>
+                    {!hasRecoverySession && (
+                      <button
+                        type="button"
+                        className="onboarding-text-action"
+                        onClick={() => { setResetStep('request'); setError(''); setStatusMsg(''); }}
+                        disabled={busy}
+                      >
+                        <FiRefreshCw /> Use a different email or resend
+                      </button>
+                    )}
+                  </form>
+                )}
               </section>
             )}
 
