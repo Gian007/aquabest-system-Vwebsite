@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  FiActivity, FiBell, FiCamera, FiCheck, FiCheckCircle, FiChevronDown, FiClipboard,
+  FiActivity, FiBell, FiCamera, FiCheck, FiCheckCircle, FiChevronDown, FiChevronRight, FiClipboard,
   FiDroplet, FiHome, FiLogOut, FiMapPin, FiSearch, FiShoppingCart, FiTruck, FiX,
   FiSettings, FiMenu, FiArrowLeft, FiArrowUp, FiArrowDown, FiPlus, FiPackage, FiArrowRight,
   FiTarget, FiFilter, FiTrash2, FiList, FiCheckSquare, FiUsers, FiShare2
@@ -203,6 +203,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
   const [clock, setClock] = useState(Date.now());
   const [dragging, setDragging] = useState(null);
   const [page, setPage] = useState('home');
+  const [openGroups, setOpenGroups] = useState({ ops: true, records: true, workspace: true });
   const [prevPage, setPrevPage] = useState('home');
   const [lastCompletedSale, setLastCompletedSale] = useState(null);
   const [unseenCompletedCount, setUnseenCompletedCount] = useState(0);
@@ -1211,36 +1212,105 @@ export default function StaffOperations({ onLogout, staffSession }) {
         </div>
       </header>
 
-      <nav className="staffapp-desktop-nav" aria-label="Staff desktop navigation">
-        <div className="staffapp-desktop-nav-inner">
-          {[
-            ['home', 'Home', FiHome, 0],
-            ['queue', 'Queues', FiDroplet, count.all],
-            ['tasks', 'My Tasks', FiClipboard, mine.length],
-            ['pos', 'POS', FiShoppingCart, 0],
-            ['history', 'Completed History', FiActivity, unseenCompletedCount],
-            ['customers', 'Customers', FiUsers, 0],
-            ['notifications', 'Notifications', FiBell, notificationUnread],
-            ['settings', 'Customize', FiSettings, 0]
-          ].map(([id, label, Icon, badge]) => (
+      <div className="mgmt-body staffapp-body">
+        <aside className="mgmt-sidebar staffapp-sidebar" aria-label="Staff Operations sections">
+          <div className="mgmt-sidebar-scroll">
             <button
               type="button"
-              key={id}
-              className={page === id ? 'active' : ''}
-              onClick={() => {
-                if (id === 'history') setUnseenCompletedCount(0);
-                show(id);
-              }}
+              className={'mgmt-sidebtn mgmt-sidebtn-top ' + (page === 'home' ? 'active' : '')}
+              onClick={() => show('home')}
             >
-              <Icon size={15} aria-hidden="true" />
-              <span>{label}</span>
-              {badge > 0 && <em className="tnum">{compactCount(badge)}</em>}
+              <FiHome />
+              <span className="mgmt-side-text">
+                <strong>Home</strong>
+                <small>Overview, quick POS &amp; daily target</small>
+              </span>
             </button>
-          ))}
-        </div>
-      </nav>
 
-      <main className="staffapp-main">
+            {[
+              {
+                id: 'ops',
+                label: 'Daily Operations',
+                icon: FiTruck,
+                items: [
+                  ['queue', 'Queues', 'Open refills, collections & deliveries', FiDroplet, count.all],
+                  ['tasks', 'My Tasks', 'Claimed trips, refills & COD handovers', FiClipboard, mine.length],
+                  ['pos', 'POS', 'Walk-in counter & drop-off sales', FiShoppingCart, 0]
+                ]
+              },
+              {
+                id: 'records',
+                label: 'Records & Alerts',
+                icon: FiActivity,
+                items: [
+                  ['history', 'Completed History', 'Walk-in receipts, pickups & deliveries', FiActivity, unseenCompletedCount],
+                  ['customers', 'Customers', 'Profiles, orders & borrowed bottles', FiUsers, 0],
+                  ['notifications', 'Notifications', 'Task alerts, overdue & batch warnings', FiBell, notificationUnread]
+                ]
+              },
+              {
+                id: 'workspace',
+                label: 'Workspace',
+                icon: FiSettings,
+                items: [
+                  ['settings', 'Customize', 'Dashboard widgets & Quick POS slots', FiSettings, 0]
+                ]
+              }
+            ].map((group) => {
+              const GroupIcon = group.icon;
+              const hasActiveChild = group.items.some(([id]) => page === id);
+              const isOpen = openGroups[group.id] ?? true;
+              return (
+                <div className={'mgmt-side-group ' + (hasActiveChild ? 'has-active' : '')} key={group.id}>
+                  <button
+                    type="button"
+                    className="mgmt-side-group-head"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenGroups((prev) => ({ ...prev, [group.id]: !(prev[group.id] ?? true) }))}
+                  >
+                    <span className="mgmt-side-group-title">
+                      <GroupIcon size={15} aria-hidden="true" />
+                      <span>{group.label}</span>
+                      {hasActiveChild && <span className="mgmt-side-group-dot" aria-hidden="true" />}
+                    </span>
+                    {isOpen ? <FiChevronDown size={15} aria-hidden="true" /> : <FiChevronRight size={15} aria-hidden="true" />}
+                  </button>
+                  {isOpen && (
+                    <div className="mgmt-side-group-items">
+                      {group.items.map(([id, label, desc, Icon, badge]) => (
+                        <button
+                          type="button"
+                          key={id}
+                          className={'mgmt-sidebtn mgmt-sidebtn-sub ' + (page === id ? 'active' : '')}
+                          onClick={() => {
+                            if (id === 'history') setUnseenCompletedCount(0);
+                            show(id);
+                          }}
+                        >
+                          <Icon />
+                          <span className="mgmt-side-text">
+                            <strong className="staffapp-side-label-row">
+                              <span>{label}</span>
+                              {badge > 0 && <em className="staffapp-side-badge tnum">{compactCount(badge)}</em>}
+                            </strong>
+                            <small>{desc}</small>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <button type="button" className="mgmt-sidebtn mgmt-logout-link" onClick={onLogout}>
+            <FiLogOut />
+            <span className="mgmt-side-text"><strong>Log Out</strong><small>Exit business workspace</small></span>
+          </button>
+        </aside>
+
+        <main className="mgmt-main staffapp-main">
         <OfflineStatusBanner
           online={online}
           onOnlineChange={setOnline}
@@ -1785,7 +1855,8 @@ export default function StaffOperations({ onLogout, staffSession }) {
             <button type="button" className="staffapp-toast-close" aria-label="Dismiss notification" onClick={() => setToast(null)}><FiX /></button>
           </aside>
         )}
-      </main>
+        </main>
+      </div>
 
       <nav className={'staffapp-bottom' + (bottomNavVisible ? '' : ' is-hidden')} aria-label="Staff navigation">
         {[['home', 'Home', FiHome], ['queue', 'Queues', FiDroplet], ['tasks', 'My Tasks', FiClipboard], ['pos', 'POS', FiShoppingCart], ['more', 'More', FiMenu]].map(([id, label, Icon]) => (
