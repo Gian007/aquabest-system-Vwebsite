@@ -158,6 +158,15 @@ export const supabaseDataAdapter = {
       throw new Error('Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in .env.');
     }
 
+    // Local/demo business accounts do not create a Supabase Auth session.
+    // Never query the protected employee roster as `anon` for those sessions.
+    const { data: authState, error: authStateError } = await supabase.auth.getSession();
+    if (authStateError) throw new Error(formatSupabaseError(authStateError, 'auth-session'));
+    const hasAuthenticatedUser = Boolean(authState.session?.user);
+    const employeesRequest = hasAuthenticatedUser
+      ? supabase.from('employees').select('id, employee_code, full_name, email, phone, role, status')
+      : Promise.resolve({ data: [], error: null });
+
     const [
       ordersRes,
       itemsRes,
@@ -176,7 +185,7 @@ export const supabaseDataAdapter = {
       fetchAllRows('inventory_movements', { orderBy: 'created_at', ascending: false, maxRows: 2000 }),
       fetchAllRows('lent_assets', { orderBy: 'updated_at', ascending: false, maxRows: 1000 }),
       supabase.from('delivery_trips').select('*').order('started_at', { ascending: false }).limit(200),
-      supabase.from('employees').select('*'),
+      employeesRequest,
       loadPaymentConfigsWithStatus()
     ]);
 

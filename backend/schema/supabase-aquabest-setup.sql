@@ -485,6 +485,9 @@ ON CONFLICT (method_id) DO NOTHING;
 
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
+-- Make the intended employee read permission explicit for existing projects.
+-- RLS below still limits which employee rows each authenticated user can see.
+GRANT SELECT ON TABLE public.employees TO authenticated;
 GRANT SELECT ON public.products, public.payment_configs TO anon;
 
 CREATE OR REPLACE FUNCTION public.aquabest_role()
