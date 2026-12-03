@@ -305,8 +305,9 @@ export const supabaseDataAdapter = {
     const nowIso = new Date().toISOString();
     const id = payload.id || `AB-${String(Date.now()).slice(-6)}`;
     const source = payload.source || 'Walk-in';
-    const isWalkIn = source === 'Walk-in';
-    const service = isWalkIn ? 'Walk-in' : (payload.service || 'Delivery');
+    const requestedService = String(payload.service || '').trim();
+    const isInstantWalkIn = source === 'Walk-in' && (!requestedService || requestedService === 'Walk-in');
+    const service = isInstantWalkIn ? 'Walk-in' : (requestedService || 'Delivery');
     const ownership = normalizeOwnership(payload.ownership, payload.arrangement);
     const isStoreStock = ownership === 'lent' || ownership === 'sold';
     const arrangement = ownership === 'sold'
@@ -320,11 +321,11 @@ export const supabaseDataAdapter = {
     // Strict Payment Status Rule: Digital methods NEVER auto-mark Paid on QR display/selection.
     const paymentStatus = isDigital
       ? 'Pending Verification'
-      : isWalkIn
+      : isInstantWalkIn
         ? (payload.paymentStatus || 'Paid')
         : (payload.paymentStatus || 'Unpaid');
-    const status = isWalkIn ? 'Completed' : (payload.status || 'Pending Confirmation');
-    const deliveryFee = isWalkIn ? 0 : Math.max(0, Number(payload.deliveryFee || 0) || 0);
+    const status = isInstantWalkIn ? 'Completed' : (payload.status || (source === 'Walk-in' ? 'Confirmed' : 'Pending Confirmation'));
+    const deliveryFee = isInstantWalkIn || service === 'Drop-off for Later Pickup' ? 0 : Math.max(0, Number(payload.deliveryFee || 0) || 0);
     const businessDate = payload.date || new Date().toLocaleDateString('en-CA');
     const customerId = await resolveAuthenticatedCustomerId(payload.customerId || payload.customer_id);
 
@@ -356,7 +357,7 @@ export const supabaseDataAdapter = {
       ...(payload.phone ? { customer_phone: String(payload.phone).trim() } : {}),
       ...(payload.address ? { delivery_address: String(payload.address).trim() } : {}),
       ...(hasCoords ? { latitude: Number(latNum.toFixed(6)), longitude: Number(lngNum.toFixed(6)) } : {}),
-      gallon_label: String(payload.gallonLabel || payload.gallon_label || '').trim() || (isWalkIn ? 'Walk-in Counter' : ''),
+      gallon_label: String(payload.gallonLabel || payload.gallon_label || '').trim() || (isInstantWalkIn ? 'Walk-in Counter' : ''),
       source,
       service,
       ownership,
@@ -369,7 +370,7 @@ export const supabaseDataAdapter = {
       subtotal_cents: subtotalCents,
       delivery_fee_cents: deliveryFee * 100,
       total_cents: totalCents,
-      assigned_staff: payload.assigned || (isWalkIn ? 'Station Counter' : 'Unassigned'),
+      assigned_staff: payload.assigned || (isInstantWalkIn ? 'Station Counter' : 'Unassigned'),
       notes: payload.notes || '',
       client_event_id: payload.client_event_id || makeClientEventId('order', id),
       business_date: businessDate,

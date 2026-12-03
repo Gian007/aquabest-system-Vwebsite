@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FiChevronDown, FiChevronUp, FiCrosshair, FiMapPin, FiNavigation, FiRotateCcw } from 'react-icons/fi';
 import { L, OSM_ATTRIBUTION, OSM_TILE_URL, createCustomerDivIcon, createStationDivIcon } from './leafletSetup.js';
 import {
-  AQUABEST_STATION,
+  STATION_LOCATION_EVENT,
   formatCoordsLabel,
   formatDistanceLabel,
+  getActiveStationLocation,
   haversineDistanceKm,
   normalizeCoordinate
 } from '../utils/stationMapConfig.js';
@@ -19,6 +20,17 @@ export default function CustomerLocationPinPicker({
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [locating, setLocating] = useState(false);
   const [geoMessage, setGeoMessage] = useState('');
+  const [station, setStation] = useState(() => getActiveStationLocation());
+
+  useEffect(() => {
+    const syncStation = () => setStation(getActiveStationLocation());
+    window.addEventListener(STATION_LOCATION_EVENT, syncStation);
+    window.addEventListener('storage', syncStation);
+    return () => {
+      window.removeEventListener(STATION_LOCATION_EVENT, syncStation);
+      window.removeEventListener('storage', syncStation);
+    };
+  }, []);
 
   const mapContainerRef = useRef(null);
   const mapRef = useRef(null);
@@ -28,15 +40,15 @@ export default function CustomerLocationPinPicker({
   onChangeRef.current = onChange;
 
   const pinnedCoords = useMemo(() => normalizeCoordinate(latitude, longitude), [latitude, longitude]);
-  const distanceKm = pinnedCoords ? haversineDistanceKm(AQUABEST_STATION, pinnedCoords) : null;
+  const distanceKm = pinnedCoords ? haversineDistanceKm(station, pinnedCoords) : null;
 
   // Mount & tear down Leaflet map cleanly only while expanded (zero bloat when collapsed)
   useEffect(() => {
     if (!expanded || !mapContainerRef.current) return undefined;
 
     const initialTarget = pinnedCoords || {
-      latitude: AQUABEST_STATION.latitude + 0.0018,
-      longitude: AQUABEST_STATION.longitude + 0.0014
+      latitude: station.latitude + 0.0018,
+      longitude: station.longitude + 0.0014
     };
 
     const map = L.map(mapContainerRef.current, {
@@ -53,13 +65,13 @@ export default function CustomerLocationPinPicker({
     }).addTo(map);
 
     // Fixed AquaBest Station Marker
-    L.marker([AQUABEST_STATION.latitude, AQUABEST_STATION.longitude], {
+    L.marker([station.latitude, station.longitude], {
       icon: createStationDivIcon(),
       keyboard: true,
-      title: AQUABEST_STATION.name
+      title: station.name
     })
       .addTo(map)
-      .bindPopup(`<strong>${AQUABEST_STATION.name}</strong><br/><span>${AQUABEST_STATION.subtitle}</span>`);
+      .bindPopup(`<strong>${station.name}</strong><br/><span>${station.subtitle}</span>`);
 
     const upsertCustomerMarker = (lat, lng, shouldNotify = false) => {
       const normalized = normalizeCoordinate(lat, lng);
@@ -79,7 +91,7 @@ export default function CustomerLocationPinPicker({
           if (next) {
             if (connectorLineRef.current) {
               connectorLineRef.current.setLatLngs([
-                [AQUABEST_STATION.latitude, AQUABEST_STATION.longitude],
+                [station.latitude, station.longitude],
                 [next.latitude, next.longitude]
               ]);
             }
@@ -92,7 +104,7 @@ export default function CustomerLocationPinPicker({
       }
 
       const linePoints = [
-        [AQUABEST_STATION.latitude, AQUABEST_STATION.longitude],
+        [station.latitude, station.longitude],
         [normalized.latitude, normalized.longitude]
       ];
       if (!connectorLineRef.current) {
@@ -114,7 +126,7 @@ export default function CustomerLocationPinPicker({
     if (pinnedCoords) {
       upsertCustomerMarker(pinnedCoords.latitude, pinnedCoords.longitude, false);
       const bounds = L.latLngBounds([
-        [AQUABEST_STATION.latitude, AQUABEST_STATION.longitude],
+        [station.latitude, station.longitude],
         [pinnedCoords.latitude, pinnedCoords.longitude]
       ]);
       map.fitBounds(bounds, { padding: [36, 36], maxZoom: 16 });
@@ -136,9 +148,9 @@ export default function CustomerLocationPinPicker({
       map.remove();
       mapRef.current = null;
     };
-    // Intentionally re-initialize only when toggling expanded state; coordinate sync handled below
+    // Intentionally re-initialize when toggling expanded state or station pin changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [expanded]);
+  }, [expanded, station.latitude, station.longitude, station.name]);
 
   // Sync external coordinate updates (e.g., Use My Location or Clear Pin) while map is open
   useEffect(() => {
@@ -175,7 +187,7 @@ export default function CustomerLocationPinPicker({
     }
 
     const linePoints = [
-      [AQUABEST_STATION.latitude, AQUABEST_STATION.longitude],
+      [station.latitude, station.longitude],
       [pinnedCoords.latitude, pinnedCoords.longitude]
     ];
     if (connectorLineRef.current) {
@@ -191,7 +203,7 @@ export default function CustomerLocationPinPicker({
 
     const bounds = L.latLngBounds(linePoints);
     map.fitBounds(bounds, { padding: [36, 36], maxZoom: 16 });
-  }, [expanded, pinnedCoords]);
+  }, [expanded, pinnedCoords, station.latitude, station.longitude]);
 
   const handleUseCurrentLocation = () => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -221,7 +233,7 @@ export default function CustomerLocationPinPicker({
 
   const handleRecenterStation = () => {
     if (!mapRef.current) return;
-    mapRef.current.setView([AQUABEST_STATION.latitude, AQUABEST_STATION.longitude], 16);
+    mapRef.current.setView([station.latitude, station.longitude], 16);
   };
 
   const handleClearPin = () => {

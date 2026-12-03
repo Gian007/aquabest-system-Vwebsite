@@ -208,8 +208,9 @@ export function createManagementDataAdapter({ mode, storage } = {}) {
       const nowIso = new Date().toISOString();
       const id = `AB-${String(Date.now()).slice(-6)}`;
       const source = payload.source || 'Walk-in';
-      const isWalkIn = source === 'Walk-in';
-      const service = isWalkIn ? 'Walk-in' : (payload.service || 'Delivery');
+      const requestedService = String(payload.service || '').trim();
+      const isInstantWalkIn = source === 'Walk-in' && (!requestedService || requestedService === 'Walk-in');
+      const service = isInstantWalkIn ? 'Walk-in' : (requestedService || 'Delivery');
       const ownership = payload.ownership === 'store'
         ? (payload.arrangement === 'purchase' ? 'sold' : 'lent')
         : (payload.ownership || 'own');
@@ -225,13 +226,13 @@ export function createManagementDataAdapter({ mode, storage } = {}) {
       const isDigital = isDigitalPaymentMethod(methodKey);
 
       // Strict Payment Status Rule: Digital methods record as 'Pending Verification' until verified
-      const status = isWalkIn ? 'Completed' : (payload.status || 'Pending Confirmation');
+      const status = isInstantWalkIn ? 'Completed' : (payload.status || (source === 'Walk-in' ? 'Confirmed' : 'Pending Confirmation'));
       const paymentStatus = isDigital
         ? 'Pending Verification'
-        : isWalkIn
+        : isInstantWalkIn
           ? (payload.paymentStatus || 'Paid')
           : (payload.paymentStatus || 'Unpaid');
-      const deliveryFee = isWalkIn ? 0 : Math.max(0, Number(payload.deliveryFee || 0) || 0);
+      const deliveryFee = isInstantWalkIn || service === 'Drop-off for Later Pickup' ? 0 : Math.max(0, Number(payload.deliveryFee || 0) || 0);
 
       const items = (payload.items || []).map((it) => {
         const unitPrice = getCatalogUnitPrice(it.sizeId, ownership, arrangement);
@@ -263,7 +264,7 @@ export function createManagementDataAdapter({ mode, storage } = {}) {
         address: String(payload.address || '').trim(),
         latitude: hasCoords ? Number(latNum.toFixed(6)) : null,
         longitude: hasCoords ? Number(lngNum.toFixed(6)) : null,
-        gallonLabel: String(payload.gallonLabel || payload.gallon_label || '').trim() || (isWalkIn ? 'Walk-in Counter' : ''),
+        gallonLabel: String(payload.gallonLabel || payload.gallon_label || '').trim() || (isInstantWalkIn ? 'Walk-in Counter' : ''),
         source,
         service,
         status,
@@ -278,7 +279,7 @@ export function createManagementDataAdapter({ mode, storage } = {}) {
         totalCents: amount * 100,
         ownership,
         arrangement,
-        assigned: payload.assigned || (isWalkIn ? 'Station Counter' : 'Unassigned'),
+        assigned: payload.assigned || (isInstantWalkIn ? 'Station Counter' : 'Unassigned'),
         date: businessDate,
         business_date: businessDate,
         created_at: nowIso,

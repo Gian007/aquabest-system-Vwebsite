@@ -5,13 +5,16 @@ import {
   buildGoogleMapsDirectionsUrl,
   buildNominatimQueryCandidates,
   clearGeocodeCache,
+  clearLocalStationLocation,
   extractOrderCoordinates,
   fetchOsrmDrivingRoute,
   formatCoordsLabel,
   formatDistanceLabel,
   geocodeAddressNominatim,
+  getActiveStationLocation,
   haversineDistanceKm,
-  normalizeCoordinate
+  normalizeCoordinate,
+  saveLocalStationLocation
 } from '../src/utils/stationMapConfig.js';
 
 test('AQUABEST_STATION anchors cleanly at Milan Residenze Fairview, QC 1118', () => {
@@ -125,5 +128,38 @@ test('fetchOsrmDrivingRoute falls back gracefully when fetch fails', async () =>
     assert.ok(route.durationMin >= 2);
   } finally {
     globalThis.fetch = prevFetch;
+  }
+});
+
+test('Admin station location override persists and updates Google Maps origin cleanly', () => {
+  const store = new Map();
+  const prevStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k)
+  };
+  try {
+    assert.equal(getActiveStationLocation().latitude, AQUABEST_STATION.latitude);
+
+    const saved = saveLocalStationLocation({
+      name: 'AquaBest Fairview Branch 2',
+      address: 'Commonwealth Ave, Fairview, QC',
+      latitude: 14.7195,
+      longitude: 121.0682
+    });
+    assert.equal(saved.latitude, 14.7195);
+    assert.equal(getActiveStationLocation().name, 'AquaBest Fairview Branch 2');
+
+    const url = buildGoogleMapsDirectionsUrl({
+      destination: { latitude: 14.7284, longitude: 121.0623 }
+    });
+    assert.match(url, /origin=14\.7195,121\.0682/);
+
+    const restored = clearLocalStationLocation();
+    assert.equal(restored.latitude, AQUABEST_STATION.latitude);
+  } finally {
+    if (prevStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevStorage;
   }
 });

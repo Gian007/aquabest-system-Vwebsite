@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FiActivity, FiBell, FiCamera, FiCheck, FiCheckCircle, FiChevronDown, FiClipboard,
   FiDroplet, FiHome, FiLogOut, FiMapPin, FiSearch, FiShoppingCart, FiTruck, FiX,
-  FiSettings, FiMenu, FiArrowUp, FiArrowDown, FiPlus, FiPackage, FiArrowRight,
+  FiSettings, FiMenu, FiArrowLeft, FiArrowUp, FiArrowDown, FiPlus, FiPackage, FiArrowRight,
   FiTarget, FiFilter, FiTrash2, FiList, FiCheckSquare, FiUsers, FiShare2
 } from 'react-icons/fi';
 import logo from '../assets/AquaBest logo.png';
@@ -203,6 +203,11 @@ export default function StaffOperations({ onLogout, staffSession }) {
   const [clock, setClock] = useState(Date.now());
   const [dragging, setDragging] = useState(null);
   const [page, setPage] = useState('home');
+  const [prevPage, setPrevPage] = useState('home');
+  const [lastCompletedSale, setLastCompletedSale] = useState(null);
+  const [unseenCompletedCount, setUnseenCompletedCount] = useState(0);
+  const [recentDelivered, setRecentDelivered] = useState(null);
+  const [requestedTasksTab, setRequestedTasksTab] = useState(null);
   const [tab, setTab] = useState('all');
   const [taskFilter, setTaskFilter] = useState('all');
   const [search, setSearch] = useState('');
@@ -489,8 +494,11 @@ export default function StaffOperations({ onLogout, staffSession }) {
     const entries = Object.entries(sale.quantities).filter(([, q]) => Number(q) > 0);
     if (!entries.length || savingSale) return;
 
-    const isWalkIn = sale.source === 'Walk-in';
-    const collectionRequired = !isWalkIn && sale.service === 'Collect & Return (Same Bottles)';
+    const isWalkInSource = sale.source === 'Walk-in';
+    const isInstantWalkIn = isWalkInSource && (!sale.service || sale.service === 'Walk-in');
+    const isCounterDropoffDelivery = isWalkInSource && sale.service === 'Drop-off for Delivery';
+    const isCounterDropoffPickup = isWalkInSource && sale.service === 'Drop-off for Later Pickup';
+    const collectionRequired = !isWalkInSource && sale.service === 'Collect & Return (Same Bottles)';
     if (collectionRequired && sale.ownership !== 'own') {
       setNotice('Collect & Return requires customer-owned gallons.');
       return;
@@ -499,39 +507,53 @@ export default function StaffOperations({ onLogout, staffSession }) {
       setNotice('Customer name, phone, and collection address are required for Collect & Return.');
       return;
     }
+    if (isCounterDropoffDelivery && !sale.address?.trim()) {
+      setNotice('Enter the delivery address when a customer leaves containers for later delivery.');
+      return;
+    }
 
     const arrangement = sale.ownership === 'sold' ? 'purchase' : sale.ownership === 'lent' ? 'returnable' : 'refill';
     const itemList = entries.map(([sizeId, quantity]) => ({ sizeId, quantity: Number(quantity) }));
     const totalQty = itemList.reduce((sum, it) => sum + it.quantity, 0);
     const itemsSubtotal = itemList.reduce((sum, it) => sum + it.quantity * getUnitPrice(it.sizeId, sale.ownership, arrangement), 0);
-    const deliveryFee = isWalkIn || sale.service === 'Drop-off for Later Pickup' ? 0 : Math.max(0, Number(sale.deliveryFee) || 0);
+    const deliveryFee = isInstantWalkIn || isCounterDropoffPickup || sale.service === 'Drop-off for Later Pickup' ? 0 : Math.max(0, Number(sale.deliveryFee) || 0);
     const amount = itemsSubtotal + deliveryFee;
     const createdAtISO = new Date().toISOString();
+    const combinedNotes = [
+      isCounterDropoffDelivery ? `Counter Drop-off for Delivery · Window: ${sale.deliveryWindow || 'Afternoon (1 PM–5 PM)'}` : '',
+      sale.notes?.trim() || ''
+    ].filter(Boolean).join(' | ');
 
     setSavingSale(true);
     try {
-      const adapterService = isWalkIn ? 'Walk-in' : sale.service === 'Drop-off for Later Pickup' ? 'Drop-off for Later Pickup' : sale.service;
+      const adapterService = isInstantWalkIn
+        ? 'Walk-in'
+        : isCounterDropoffDelivery
+          ? 'Drop-off for Delivery'
+          : (sale.service === 'Drop-off for Later Pickup' ? 'Drop-off for Later Pickup' : sale.service);
       const res = await managementDataAdapter.createOrder({
-        customer: sale.customer.trim() || 'Walk-in Customer',
-        gallonLabel: (sale.gallonLabel || '').trim() || (isWalkIn ? 'Walk-in Counter' : ''),
+        customer: sale.customer.trim() || (isInstantWalkIn ? 'Walk-in Customer' : 'Station Customer'),
+        phone: (sale.phone || '').trim(),
+        address: isInstantWalkIn ? '' : (sale.address || '').trim(),
+        gallonLabel: (sale.gallonLabel || '').trim() || (isInstantWalkIn ? 'Walk-in Counter' : ''),
         source: sale.source,
         service: adapterService,
         ownership: sale.ownership,
         arrangement,
         paymentMethod: sale.paymentMethod,
-        paymentStatus: isWalkIn ? (sale.paymentStatus || 'Paid') : sale.paymentStatus,
+        paymentStatus: isInstantWalkIn ? (sale.paymentStatus || 'Paid') : sale.paymentStatus,
         reference: sale.reference,
-        notes: sale.notes,
+        notes: combinedNotes,
         deliveryFee,
-        assigned: isWalkIn ? 'Station Counter' : 'Unassigned',
+        assigned: isInstantWalkIn ? 'Station Counter' : 'Unassigned',
         date: localToday(),
         items: itemList
       });
 
       const orderId = res?.order?.id || `AB-${String(Date.now()).slice(-6)}`;
 
-      if (isWalkIn) {
-        // Record in Staff Completed History only — NEVER in Refill or Pickup Queue!
+      if (isInstantWalkIn) {
+        // Record in Staff Completed History & Completed Orders only — NEVER in Refill or Pickup Queue!
         const walkInRecord = {
           id: orderId,
           customer: sale.customer.trim() || 'Walk-in Customer',
@@ -552,17 +574,31 @@ export default function StaffOperations({ onLogout, staffSession }) {
           paymentStatus: sale.paymentStatus || 'Paid',
           ownership: sale.ownership,
           reference: sale.reference,
-          notes: sale.notes
+          notes: combinedNotes
         };
         setOrders((prev) => [walkInRecord, ...prev]);
+        setUnseenCompletedCount((n) => n + 1);
+        setRecentDelivered({ id: orderId, customer: walkInRecord.customer, amount, cashCollected: amount });
+        setLastCompletedSale({
+          id: orderId,
+          customer: walkInRecord.customer,
+          amount,
+          paymentMethod: sale.paymentMethod,
+          headline: 'Walk-in Sale Completed Instantly',
+          destinationLabel: 'Completed History & My Tasks → Completed Orders',
+          primaryTarget: 'history',
+          primaryButtonLabel: 'Open Completed History',
+          secondaryTarget: 'tasks:completed',
+          secondaryButtonLabel: 'View in My Tasks (Completed)'
+        });
         setSale(initialStaffSale());
         window.scrollTo({ top: 0, behavior: 'smooth' });
-        const msg = `Walk-in sale ${orderId} completed (${formatMoney(amount)} · ${sale.paymentMethod}) — live sales & stock updated.`;
+        const msg = `Walk-in sale ${orderId} completed (${formatMoney(amount)} · ${sale.paymentMethod}) — saved to Completed History.`;
         triggerHaptic('success');
         setNotice(msg);
         notify(msg);
       } else {
-        const staffService = sale.service === 'Drop-off for Later Pickup' ? 'Pickup' : 'Delivery';
+        const staffService = isCounterDropoffPickup || sale.service === 'Drop-off for Later Pickup' ? 'Pickup' : 'Delivery';
         const queuedRecord = {
           id: orderId,
           customer: sale.customer.trim() || 'Station Customer',
@@ -574,7 +610,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
           service: staffService,
           address: (sale.address || '').trim(),
           deliveryFee,
-          notes: sale.notes,
+          notes: combinedNotes,
           amount,
           stage: collectionRequired ? 'collection' : 'pending',
           collectionRequired,
@@ -587,10 +623,27 @@ export default function StaffOperations({ onLogout, staffSession }) {
           reference: sale.reference
         };
         setOrders((prev) => [queuedRecord, ...prev]);
+        const targetQueueLabel = collectionRequired
+          ? 'Operations Queue — Pending Collection'
+          : isCounterDropoffDelivery
+            ? 'Operations Queue — Pending Refill (Counter Drop-off for Delivery)'
+            : isCounterDropoffPickup
+              ? 'Operations Queue — Pending Refill (Counter Drop-off for Pickup)'
+              : 'Operations Queue — Pending Refill';
+        setLastCompletedSale({
+          id: orderId,
+          customer: queuedRecord.customer,
+          amount,
+          paymentMethod: sale.paymentMethod,
+          headline: isCounterDropoffDelivery ? 'Counter Drop-off Queued for Delivery' : 'Order Added to Operations Queue',
+          destinationLabel: targetQueueLabel,
+          primaryTarget: collectionRequired ? 'queue:collection' : 'queue:refill',
+          primaryButtonLabel: collectionRequired ? 'Open Collection Queue' : 'Open Refill Queue'
+        });
         setSale(initialStaffSale());
-        show('queue');
-        setTab(collectionRequired ? 'collection' : 'refill');
-        const msg = `${orderId} queued for ${collectionRequired ? 'Collection' : 'Refill'} (${formatMoney(amount)}).`;
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        const msg = `${orderId} queued in ${targetQueueLabel} (${formatMoney(amount)} · ${sale.paymentMethod}).`;
+        triggerHaptic('success');
         setNotice(msg);
         notify(msg);
       }
@@ -623,13 +676,17 @@ export default function StaffOperations({ onLogout, staffSession }) {
           ? 'pickup'
           : 'delivery';
 
-  const show = (p) => {
+  const show = (p, { preserveTasksTab = false } = {}) => {
+    if (p !== page && ['home', 'queue', 'tasks', 'pos', 'more'].includes(page)) {
+      setPrevPage(page);
+    }
     setNotificationOpen(false);
     setCategoryOpen(false);
     setAdvancedOpen(false);
     setStageFilter('all');
     if (p === 'queue' && page !== 'queue') setTab('all');
     if (p === 'tasks' && page !== 'tasks') setTaskFilter('all');
+    if (!preserveTasksTab) setRequestedTasksTab(null);
     setSearch('');
     setPage(p);
     setDetail(null);
@@ -637,6 +694,36 @@ export default function StaffOperations({ onLogout, staffSession }) {
     setSelected([]);
     setSelectedCollection([]);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const goBackFromSubView = () => {
+    const target = prevPage && prevPage !== page ? prevPage : 'home';
+    show(target);
+  };
+
+  const jumpToPosDestination = (target) => {
+    setLastCompletedSale(null);
+    if (target === 'history') {
+      show('history');
+      return;
+    }
+    if (target === 'tasks:completed') {
+      setRequestedTasksTab('completed');
+      setUnseenCompletedCount(0);
+      show('tasks', { preserveTasksTab: true });
+      return;
+    }
+    if (target === 'queue:collection') {
+      show('queue');
+      setTab('collection');
+      return;
+    }
+    if (target === 'queue:refill') {
+      show('queue');
+      setTab('refill');
+      return;
+    }
+    show('queue');
   };
 
   const update = (ids, change, message) => {
@@ -851,7 +938,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
     }
     const parsed = Number(cash);
     if (String(cash).trim() === '' || !Number.isFinite(parsed) || parsed < 0) {
-      setProofError('Enter actual COD cash collected (0 if prepaid).');
+      setProofError('Enter actual COD cash collected (0 if prepaid; negative values are not allowed).');
       return;
     }
     setProofSaving(true);
@@ -891,9 +978,17 @@ export default function StaffOperations({ onLogout, staffSession }) {
           remittance: parsed > 0 ? 'Awaiting Remittance' : 'Prepaid / No Cash'
         },
         syncResult?.queued
-          ? `Delivery ${cameraOrder} saved with photo proof & ${formatMoney(parsed)} COD — queued for auto-sync${syncResult.error ? ` (${syncResult.error})` : ' on reconnect'}.`
-          : `Delivery ${cameraOrder} completed with photo proof and ${formatMoney(parsed)} COD recorded.`
+          ? `Delivered · ${cameraOrder} moved to Completed Orders (${formatMoney(parsed)} COD) — queued for sync on reconnect.`
+          : `Delivered · ${cameraOrder} moved to Completed Orders & COD Remittance (${formatMoney(parsed)} collected).`
       );
+      setUnseenCompletedCount((n) => n + 1);
+      setRecentDelivered({
+        id: cameraOrder,
+        customer: targetOrd?.customer || 'Customer',
+        amount: targetOrd?.amount || 0,
+        cashCollected: parsed
+      });
+      triggerHaptic('success');
       setCameraOrder(null);
       setPhoto(null);
     } catch (err) {
@@ -1116,6 +1211,35 @@ export default function StaffOperations({ onLogout, staffSession }) {
         </div>
       </header>
 
+      <nav className="staffapp-desktop-nav" aria-label="Staff desktop navigation">
+        <div className="staffapp-desktop-nav-inner">
+          {[
+            ['home', 'Home', FiHome, 0],
+            ['queue', 'Queues', FiDroplet, count.all],
+            ['tasks', 'My Tasks', FiClipboard, mine.length],
+            ['pos', 'POS', FiShoppingCart, 0],
+            ['history', 'Completed History', FiActivity, unseenCompletedCount],
+            ['customers', 'Customers', FiUsers, 0],
+            ['notifications', 'Notifications', FiBell, notificationUnread],
+            ['settings', 'Customize', FiSettings, 0]
+          ].map(([id, label, Icon, badge]) => (
+            <button
+              type="button"
+              key={id}
+              className={page === id ? 'active' : ''}
+              onClick={() => {
+                if (id === 'history') setUnseenCompletedCount(0);
+                show(id);
+              }}
+            >
+              <Icon size={15} aria-hidden="true" />
+              <span>{label}</span>
+              {badge > 0 && <em className="tnum">{compactCount(badge)}</em>}
+            </button>
+          ))}
+        </div>
+      </nav>
+
       <main className="staffapp-main">
         <OfflineStatusBanner
           online={online}
@@ -1130,6 +1254,14 @@ export default function StaffOperations({ onLogout, staffSession }) {
             return res;
           }}
         />
+        {['customers', 'history', 'settings', 'notifications', 'more'].includes(page) && (
+          <div className="staffapp-back-bar">
+            <button type="button" className="staffapp-back-btn" onClick={goBackFromSubView}>
+              <FiArrowLeft size={15} aria-hidden="true" />
+              <span>Back to {prevPage === 'tasks' ? 'My Tasks' : prevPage === 'queue' ? 'Queues' : prevPage === 'pos' ? 'POS' : prevPage === 'more' ? 'More' : 'Staff Operations'}</span>
+            </button>
+          </div>
+        )}
         <div className="staffapp-title">
           <div>
             <h1>{title}</h1>
@@ -1139,6 +1271,19 @@ export default function StaffOperations({ onLogout, staffSession }) {
         {notice && (
           <div className="staffapp-notice" role="status">
             <span>{notice}</span>
+            {recentDelivered && page === 'tasks' && (
+              <button
+                type="button"
+                className="staffapp-notice-jump"
+                onClick={() => {
+                  setRequestedTasksTab('completed');
+                  setUnseenCompletedCount(0);
+                  setNotice('');
+                }}
+              >
+                View Completed <FiArrowRight size={13} aria-hidden="true" />
+              </button>
+            )}
             <button type="button" onClick={() => setNotice('')} aria-label="Dismiss notice"><FiX /></button>
           </div>
         )}
@@ -1347,6 +1492,10 @@ export default function StaffOperations({ onLogout, staffSession }) {
                 onIssue={reportDeliveryIssue}
                 onSubmitRemittance={submitRemittance}
                 onOpenMap={setMapOrder}
+                requestedTab={requestedTasksTab}
+                unseenCompletedCount={unseenCompletedCount}
+                recentCompletedId={recentDelivered?.id || ''}
+                onViewedCompleted={() => setUnseenCompletedCount(0)}
               />
             )}
             {page !== 'tasks' && (
@@ -1451,7 +1600,19 @@ export default function StaffOperations({ onLogout, staffSession }) {
           </>
         )}
 
-        {page === 'pos' && <StaffPOS sale={sale} onChange={setSale} onSave={saveSale} onClear={() => setSale(initialStaffSale())} saving={savingSale} online={online} />}
+        {page === 'pos' && (
+          <StaffPOS
+            sale={sale}
+            onChange={setSale}
+            onSave={saveSale}
+            onClear={() => setSale(initialStaffSale())}
+            saving={savingSale}
+            online={online}
+            lastCompletedSale={lastCompletedSale}
+            onOpenDestination={jumpToPosDestination}
+            onDismissLastSale={() => setLastCompletedSale(null)}
+          />
+        )}
 
         {page === 'customers' && <CustomerDirectory orders={orders} lentAssets={lentAssets} />}
 
@@ -1730,7 +1891,46 @@ export default function StaffOperations({ onLogout, staffSession }) {
                 <input ref={cameraRef} hidden type="file" accept="image/*" capture="environment" onChange={(e) => { setProofError(''); setPhoto(e.target.files?.[0] || null); e.target.value = ''; }} aria-label="Capture proof with camera" />
                 <input ref={galleryRef} hidden type="file" accept="image/*" onChange={(e) => { setProofError(''); setPhoto(e.target.files?.[0] || null); e.target.value = ''; }} aria-label="Select proof from gallery" />
                 {photo && <span className="staffapp-photo-ok"><FiCheck /> Selected: {photo.name}</span>}
-                <label>COD cash collected (₱)<input type="number" min="0" step="1" value={cash} onChange={(e) => setCash(e.target.value)} placeholder="Enter actual cash" /></label>
+                <label>
+                  COD cash collected (₱)
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={cash}
+                    onChange={(e) => {
+                      setProofError('');
+                      setCash(e.target.value);
+                    }}
+                    placeholder="Enter actual cash received"
+                  />
+                </label>
+                {(() => {
+                  const expectedCash = detailOrder.paymentStatus === 'Paid' ? 0 : Number(detailOrder.amount || 0);
+                  const rawBlank = String(cash).trim() === '';
+                  const entered = rawBlank ? NaN : Number(cash);
+                  const diff = Number.isFinite(entered) ? entered - expectedCash : null;
+                  return (
+                    <div className="staffapp-cod-helper" role="status">
+                      <span className="tnum">
+                        {expectedCash === 0
+                          ? `Prepaid (${formatPaymentMethodLabel(detailOrder.paymentMethod || 'Cash')}) · Expected cash: ₱0`
+                          : `Expected: ${formatMoney(expectedCash)}`}
+                      </span>
+                      {rawBlank ? (
+                        <strong className="is-warn">Enter 0 if no cash was collected</strong>
+                      ) : !Number.isFinite(entered) || entered < 0 ? (
+                        <strong className="is-warn">Amount cannot be negative</strong>
+                      ) : diff === 0 ? (
+                        <strong className="is-exact">Exact amount</strong>
+                      ) : diff > 0 ? (
+                        <strong className="is-over tnum">Tip / Overpayment: +{formatMoney(diff)}</strong>
+                      ) : (
+                        <strong className="is-short tnum">Short / Uncollected: -{formatMoney(Math.abs(diff))}</strong>
+                      )}
+                    </div>
+                  );
+                })()}
                 <label>Remarks (optional)<textarea value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Delivery notes" /></label>
                 {proofError && <p className="staffapp-collection-error" role="alert">{proofError}</p>}
                 <button type="button" className="staffapp-primary" onClick={saveDelivery} disabled={!photo || proofSaving}>

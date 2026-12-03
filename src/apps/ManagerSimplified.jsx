@@ -1029,6 +1029,31 @@ export default function ManagerSimplified({
                   <span>Actual COD cash collected (₱)</span>
                   <input type="number" min="0" step="1" inputMode="decimal" value={ownerDeliveryCash} onChange={(e) => { setOwnerDeliveryCash(e.target.value); setOwnerActionError(''); }} placeholder="0" />
                 </label>
+                {(() => {
+                  const target = queue.find((x) => x.id === ownerAction.id);
+                  const expected = target?.paymentStatus === 'Paid' ? 0 : Number(target?.amount || 0);
+                  const rawBlank = String(ownerDeliveryCash).trim() === '';
+                  const entered = rawBlank ? NaN : Number(ownerDeliveryCash);
+                  const diff = Number.isFinite(entered) ? entered - expected : null;
+                  return (
+                    <div className="staffapp-cod-helper" role="status">
+                      <span className="tnum">
+                        {expected === 0 ? 'Prepaid · Expected cash: ₱0' : `Expected: ${formatMoney(expected)}`}
+                      </span>
+                      {rawBlank ? (
+                        <strong className="is-warn">Enter 0 if no cash collected</strong>
+                      ) : !Number.isFinite(entered) || entered < 0 ? (
+                        <strong className="is-warn">Amount cannot be negative</strong>
+                      ) : diff === 0 ? (
+                        <strong className="is-exact">Exact amount</strong>
+                      ) : diff > 0 ? (
+                        <strong className="is-over tnum">Tip / Overpayment: +{formatMoney(diff)}</strong>
+                      ) : (
+                        <strong className="is-short tnum">Short / Uncollected: -{formatMoney(Math.abs(diff))}</strong>
+                      )}
+                    </div>
+                  );
+                })()}
                 <label className="manager-control-field">
                   <span>Delivery note (optional)</span>
                   <textarea value={ownerDeliveryRemarks} onChange={(e) => setOwnerDeliveryRemarks(e.target.value)} placeholder="Customer handover or delivery note" />

@@ -87,6 +87,23 @@ test('Walk-in resolves to Completed only and is excluded from active Operations 
   assert.equal(isActiveQueueOrder(walkin), false);
 });
 
+test('Walk-in Leave Container at Counter for Later Delivery routes into active delivery workflow', () => {
+  const dropoffDelivery = {
+    id: 'AB-3050',
+    source: 'Walk-in',
+    service: 'Drop-off for Delivery',
+    status: 'Confirmed'
+  };
+  assert.equal(getOrderWorkflowType(dropoffDelivery), 'delivery');
+  assert.equal(isActiveQueueOrder(dropoffDelivery), true);
+  assert.deepEqual(getOrderStatusOptions(dropoffDelivery), [
+    'Refilling',
+    'Ready for Delivery',
+    'Out for Delivery',
+    'Delivered'
+  ]);
+});
+
 test('Needs Attention is included only when an order is flagged with an issue', () => {
   const flagged = {
     id: 'AB-3099',

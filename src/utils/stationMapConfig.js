@@ -9,8 +9,76 @@ export const AQUABEST_STATION = Object.freeze({
   longitude: 121.0598
 });
 
+export const STATION_LOCATION_STORAGE_KEY = 'aquabest-station-location-v1';
+export const STATION_LOCATION_EVENT = 'aquabest-station-location-changed';
 export const GEOCODE_CACHE_KEY = 'aquabest-nominatim-geocode-cache-v1';
 const memoryGeocodeCache = new Map();
+
+export function normalizeStationLocation(input = {}) {
+  const coords = normalizeCoordinate(input?.latitude, input?.longitude);
+  const address = String(input?.address || '').trim() || AQUABEST_STATION.address;
+  const name = String(input?.name || '').trim() || AQUABEST_STATION.name;
+  const subtitle = String(input?.subtitle || '').trim() || address;
+  return {
+    name,
+    subtitle,
+    address,
+    latitude: coords ? coords.latitude : AQUABEST_STATION.latitude,
+    longitude: coords ? coords.longitude : AQUABEST_STATION.longitude
+  };
+}
+
+export function getActiveStationLocation() {
+  const storage = typeof globalThis !== 'undefined' ? globalThis.localStorage : null;
+  if (!storage || typeof storage.getItem !== 'function') return { ...AQUABEST_STATION };
+  try {
+    const raw = storage.getItem(STATION_LOCATION_STORAGE_KEY);
+    if (!raw) return { ...AQUABEST_STATION };
+    const parsed = JSON.parse(raw);
+    return normalizeStationLocation(parsed);
+  } catch {
+    return { ...AQUABEST_STATION };
+  }
+}
+
+export function saveLocalStationLocation(location) {
+  const normalized = normalizeStationLocation(location);
+  const storage = typeof globalThis !== 'undefined' ? globalThis.localStorage : null;
+  if (storage && typeof storage.setItem === 'function') {
+    try {
+      storage.setItem(STATION_LOCATION_STORAGE_KEY, JSON.stringify(normalized));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    try {
+      window.dispatchEvent(new CustomEvent(STATION_LOCATION_EVENT, { detail: normalized }));
+    } catch {
+      // Ignore event errors
+    }
+  }
+  return normalized;
+}
+
+export function clearLocalStationLocation() {
+  const storage = typeof globalThis !== 'undefined' ? globalThis.localStorage : null;
+  if (storage && typeof storage.removeItem === 'function') {
+    try {
+      storage.removeItem(STATION_LOCATION_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    try {
+      window.dispatchEvent(new CustomEvent(STATION_LOCATION_EVENT, { detail: { ...AQUABEST_STATION } }));
+    } catch {
+      // Ignore event errors
+    }
+  }
+  return { ...AQUABEST_STATION };
+}
 
 export function normalizeCoordinate(latitude, longitude) {
   if (
@@ -78,11 +146,12 @@ export function formatDistanceLabel(distanceKm) {
 
 export function buildGoogleMapsDirectionsUrl({
   destination = null,
-  origin = AQUABEST_STATION,
+  origin = null,
   address = ''
 } = {}) {
+  const activeStation = getActiveStationLocation();
   const dest = normalizeCoordinate(destination?.latitude, destination?.longitude);
-  const orig = normalizeCoordinate(origin?.latitude, origin?.longitude) || AQUABEST_STATION;
+  const orig = normalizeCoordinate(origin?.latitude, origin?.longitude) || activeStation;
   if (dest) {
     return `https://www.google.com/maps/dir/?api=1&origin=${orig.latitude},${orig.longitude}&destination=${dest.latitude},${dest.longitude}&travelmode=driving`;
   }
@@ -228,7 +297,7 @@ export async function geocodeAddressNominatim(address, { signal, timeoutMs = 550
 }
 
 export async function fetchOsrmDrivingRoute(origin, destination, { signal, timeoutMs = 6000 } = {}) {
-  const orig = normalizeCoordinate(origin?.latitude, origin?.longitude) || AQUABEST_STATION;
+  const orig = normalizeCoordinate(origin?.latitude, origin?.longitude) || getActiveStationLocation();
   const dest = normalizeCoordinate(destination?.latitude, destination?.longitude);
   if (!dest) return null;
 

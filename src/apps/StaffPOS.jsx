@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FiCheckCircle, FiCloudOff, FiMinus, FiPlus, FiSave } from 'react-icons/fi';
+import { FiArrowRight, FiCheckCircle, FiCloudOff, FiMinus, FiPlus, FiSave, FiTruck, FiX } from 'react-icons/fi';
 import { BOTTLE_OWNERSHIP_CHOICES, bottleOptions, getUnitPrice } from './Component_Customer/orderData.js';
 import { formatMoney } from '../data/managerDemo.js';
 import PaymentMethodSelector from '../components/PaymentMethodSelector.jsx';
@@ -56,6 +56,7 @@ export const initialStaffSale = () => ({
   service: 'Walk-in',
   phone: '',
   address: '',
+  deliveryWindow: 'Afternoon (1 PM–5 PM)',
   deliveryFee: 0,
   quantities: {
     purified_round5: 0,
@@ -69,33 +70,73 @@ export const initialStaffSale = () => ({
   notes: ''
 });
 
-export default function StaffPOS({ sale, onChange, onSave, onClear, saving = false, online = true }) {
-  const isWalkIn = sale.source === 'Walk-in';
+export default function StaffPOS({
+  sale,
+  onChange,
+  onSave,
+  onClear,
+  saving = false,
+  online = true,
+  lastCompletedSale = null,
+  onOpenDestination,
+  onDismissLastSale
+}) {
+  const isWalkInSource = sale.source === 'Walk-in';
+  const isInstantWalkIn = isWalkInSource && (!sale.service || sale.service === 'Walk-in');
+  const isCounterDropoffDelivery = isWalkInSource && sale.service === 'Drop-off for Delivery';
+  const isCounterDropoffPickup = isWalkInSource && sale.service === 'Drop-off for Later Pickup';
+  const needsDeliveryFields = !isInstantWalkIn && sale.service !== 'Drop-off for Later Pickup';
   const isDigital = isDigitalPaymentMethod(sale.paymentMethod);
 
   const handleSourceChange = (nextSource) => {
-    onChange((prev) => ({
-      ...prev,
-      source: nextSource,
-      service: nextSource === 'Walk-in' ? 'Walk-in' : (prev.service === 'Walk-in' ? 'Delivery' : prev.service),
-      paymentStatus: isDigitalPaymentMethod(prev.paymentMethod)
-        ? 'Pending Verification'
-        : nextSource === 'Walk-in'
-          ? 'Paid'
-          : 'Unpaid',
-      deliveryFee: nextSource === 'Walk-in' ? 0 : prev.deliveryFee
-    }));
+    onChange((prev) => {
+      const nextService =
+        nextSource === 'Walk-in'
+          ? 'Walk-in'
+          : (prev.service === 'Walk-in' || prev.service === 'Drop-off for Delivery' ? 'Delivery' : prev.service);
+      const instant = nextSource === 'Walk-in' && nextService === 'Walk-in';
+      return {
+        ...prev,
+        source: nextSource,
+        service: nextService,
+        paymentStatus: isDigitalPaymentMethod(prev.paymentMethod)
+          ? 'Pending Verification'
+          : instant
+            ? 'Paid'
+            : 'Unpaid',
+        deliveryFee: instant ? 0 : prev.deliveryFee
+      };
+    });
+  };
+
+  const handleServiceChange = (nextService) => {
+    onChange((prev) => {
+      const instant = prev.source === 'Walk-in' && nextService === 'Walk-in';
+      return {
+        ...prev,
+        service: nextService,
+        paymentStatus: isDigitalPaymentMethod(prev.paymentMethod)
+          ? 'Pending Verification'
+          : instant
+            ? 'Paid'
+            : prev.paymentStatus,
+        deliveryFee: instant || nextService === 'Drop-off for Later Pickup' ? 0 : prev.deliveryFee
+      };
+    });
   };
 
   const handlePaymentMethodChange = (methodLabel) => {
     const digital = isDigitalPaymentMethod(methodLabel);
-    onChange((prev) => ({
-      ...prev,
-      paymentMethod: methodLabel,
-      // Strict Payment Status Rule: Digital methods NEVER auto-mark Paid
-      paymentStatus: digital ? 'Pending Verification' : (prev.source === 'Walk-in' ? 'Paid' : 'Unpaid'),
-      reference: digital ? prev.reference : ''
-    }));
+    onChange((prev) => {
+      const instant = prev.source === 'Walk-in' && (!prev.service || prev.service === 'Walk-in');
+      return {
+        ...prev,
+        paymentMethod: methodLabel,
+        // Strict Payment Status Rule: Digital methods NEVER auto-mark Paid
+        paymentStatus: digital ? 'Pending Verification' : (instant ? 'Paid' : 'Unpaid'),
+        reference: digital ? prev.reference : ''
+      };
+    });
   };
 
   const change = (key, value) => onChange((prev) => ({ ...prev, [key]: value }));
@@ -116,11 +157,56 @@ export default function StaffPOS({ sale, onChange, onSave, onClear, saving = fal
     (sum, p) => sum + (Number(sale.quantities[p.id]) || 0) * getUnitPrice(p.id, sale.ownership, arrangement),
     0
   );
-  const deliveryFee = isWalkIn ? 0 : Math.max(0, Number(sale.deliveryFee) || 0);
+  const deliveryFee = !needsDeliveryFields ? 0 : Math.max(0, Number(sale.deliveryFee) || 0);
   const total = itemsSubtotal + (qty > 0 ? deliveryFee : 0);
 
   return (
     <div className="staffapp-pos">
+      {lastCompletedSale && (
+        <section className="ab-pos-receipt-card" role="status" aria-live="polite">
+          <div className="ab-pos-receipt-head">
+            <div className="ab-pos-receipt-title">
+              <FiCheckCircle size={18} aria-hidden="true" />
+              <div>
+                <strong>{lastCompletedSale.headline}</strong>
+                <small>
+                  Order <span className="tnum">{lastCompletedSale.id}</span> · {lastCompletedSale.customer} ·{' '}
+                  <span className="tnum">{formatMoney(lastCompletedSale.amount)}</span> ({lastCompletedSale.paymentMethod})
+                </small>
+              </div>
+            </div>
+            {onDismissLastSale && (
+              <button type="button" className="ab-pos-receipt-close" aria-label="Dismiss confirmation" onClick={onDismissLastSale}>
+                <FiX size={16} />
+              </button>
+            )}
+          </div>
+          <p className="ab-pos-receipt-dest">
+            Saved under: <strong>{lastCompletedSale.destinationLabel}</strong>
+          </p>
+          <div className="ab-pos-receipt-actions">
+            {onOpenDestination && (
+              <button
+                type="button"
+                className="mgmt-btn"
+                onClick={() => onOpenDestination(lastCompletedSale.primaryTarget)}
+              >
+                {lastCompletedSale.primaryButtonLabel} <FiArrowRight size={14} aria-hidden="true" />
+              </button>
+            )}
+            {onOpenDestination && lastCompletedSale.secondaryTarget && (
+              <button
+                type="button"
+                className="mgmt-btn secondary"
+                onClick={() => onOpenDestination(lastCompletedSale.secondaryTarget)}
+              >
+                {lastCompletedSale.secondaryButtonLabel} <FiArrowRight size={14} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
       <div className="mgmt-card">
         <Section title="1. Transaction &amp; Customer" />
         <div className="mgmt-formgrid">
@@ -136,7 +222,7 @@ export default function StaffPOS({ sale, onChange, onSave, onClear, saving = fal
               aria-label="Customer Name"
               value={sale.customer}
               onChange={(e) => change('customer', e.target.value)}
-              placeholder={isWalkIn ? 'Optional for walk-in counter' : 'Customer / commercial contact name'}
+              placeholder={isInstantWalkIn ? 'Optional for instant counter sale' : 'Customer / commercial contact name'}
             />
           </Field>
           <Field label="Gallon Label / Unit Tag">
@@ -155,9 +241,21 @@ export default function StaffPOS({ sale, onChange, onSave, onClear, saving = fal
             </select>
           </Field>
 
-          {!isWalkIn && (
+          {isWalkInSource ? (
+            <Field label="Counter Fulfillment Option">
+              <select
+                aria-label="Counter Fulfillment Option"
+                value={sale.service || 'Walk-in'}
+                onChange={(e) => handleServiceChange(e.target.value)}
+              >
+                <option value="Walk-in">Instant Counter Sale (Customer takes water now)</option>
+                <option value="Drop-off for Delivery">Leave Container at Counter → Deliver Later</option>
+                <option value="Drop-off for Later Pickup">Leave Container at Counter → Pick Up Later</option>
+              </select>
+            </Field>
+          ) : (
             <Field label="Fulfillment Workflow">
-              <select aria-label="Fulfillment Workflow" value={sale.service} onChange={(e) => change('service', e.target.value)}>
+              <select aria-label="Fulfillment Workflow" value={sale.service} onChange={(e) => handleServiceChange(e.target.value)}>
                 <option value="Delivery">Delivery</option>
                 <option value="Collect & Return (Same Bottles)">Collect &amp; Return (Same Bottles)</option>
                 <option value="Drop-off for Later Pickup">Drop-off for Later Pickup</option>
@@ -166,24 +264,63 @@ export default function StaffPOS({ sale, onChange, onSave, onClear, saving = fal
           )}
         </div>
 
-        {isWalkIn ? (
+        {isInstantWalkIn ? (
           <div className="walkin-instant-pill" role="status">
             <FiCheckCircle aria-hidden="true" />
             <span>
-              <strong>Instant Counter Sale:</strong> Walk-in orders complete immediately at the counter — no pickup or refill queue needed, and sales update live.
+              <strong>Instant Counter Sale:</strong> Completes immediately and goes straight to <strong>Completed History</strong> (skips Pending Refill queue). Need to refill and deliver later? Switch <em>Counter Fulfillment Option</em> above to <strong>Leave Container at Counter → Deliver Later</strong>.
+            </span>
+          </div>
+        ) : isCounterDropoffDelivery ? (
+          <div className="walkin-queue-pill" role="status">
+            <FiTruck aria-hidden="true" />
+            <span>
+              <strong>Counter Drop-off → Later Delivery:</strong> Container stays at the station and routes into <strong>Pending Refill → Ready for Delivery → Delivery Trip</strong>.
+            </span>
+          </div>
+        ) : isCounterDropoffPickup ? (
+          <div className="walkin-queue-pill" role="status">
+            <FiCheckCircle aria-hidden="true" />
+            <span>
+              <strong>Counter Drop-off → Later Pickup:</strong> Container stays at the station and routes into <strong>Pending Refill → Ready for Pickup</strong>.
             </span>
           </div>
         ) : (
+          <div className="walkin-queue-pill" role="status">
+            <FiTruck aria-hidden="true" />
+            <span>
+              <strong>Fulfillment Queue Order:</strong> Routes into{' '}
+              <strong>
+                {sale.service === 'Collect & Return (Same Bottles)'
+                  ? 'Pending Collection → Refill → Delivery'
+                  : sale.service === 'Drop-off for Later Pickup'
+                    ? 'Pending Refill → Ready for Pickup'
+                    : 'Pending Refill → Ready for Delivery'}
+              </strong>.
+            </span>
+          </div>
+        )}
+
+        {!isInstantWalkIn && (
           <div className="mgmt-formgrid" style={{ marginTop: 10 }}>
             <Field label={sale.service === 'Collect & Return (Same Bottles)' ? 'Customer Phone (required)' : 'Customer Phone'}>
               <input value={sale.phone || ''} onChange={(e) => change('phone', e.target.value)} placeholder="09XXXXXXXXX" />
             </Field>
-            {sale.service !== 'Drop-off for Later Pickup' && (
-              <Field label={sale.service === 'Collect & Return (Same Bottles)' ? 'Delivery / Collection Address (required)' : 'Delivery Address'}>
-                <input value={sale.address || ''} onChange={(e) => change('address', e.target.value)} placeholder="Milan Residenze / Trees Residences / Ayala address" />
+            {needsDeliveryFields && (
+              <Field label={isCounterDropoffDelivery || sale.service === 'Collect & Return (Same Bottles)' ? 'Delivery Address (required)' : 'Delivery Address'}>
+                <input value={sale.address || ''} onChange={(e) => change('address', e.target.value)} placeholder="Tower/Unit, Milan Residenze / Trees Residences / Subdivision" />
               </Field>
             )}
-            {sale.service !== 'Drop-off for Later Pickup' && (
+            {isCounterDropoffDelivery && (
+              <Field label="Preferred Delivery Window">
+                <select value={sale.deliveryWindow || 'Afternoon (1 PM–5 PM)'} onChange={(e) => change('deliveryWindow', e.target.value)}>
+                  <option value="Morning (9 AM–12 PM)">Morning (9 AM–12 PM)</option>
+                  <option value="Afternoon (1 PM–5 PM)">Afternoon (1 PM–5 PM)</option>
+                  <option value="Next Open Business Day">Next Open Business Day</option>
+                </select>
+              </Field>
+            )}
+            {needsDeliveryFields && (
               <Field label="Optional Delivery Fee (₱ · Distant Subdivision)">
                 <input
                   type="number"
@@ -298,7 +435,7 @@ export default function StaffPOS({ sale, onChange, onSave, onClear, saving = fal
           {!online ? (
             <><FiCloudOff aria-hidden="true" /> Offline (POS Disabled)</>
           ) : (
-            <><FiSave aria-hidden="true" /> {saving ? 'Saving…' : isWalkIn ? 'Complete Walk-in Sale' : 'Submit to Queue'}</>
+            <><FiSave aria-hidden="true" /> {saving ? 'Saving…' : isInstantWalkIn ? 'Complete Walk-in Sale' : isCounterDropoffDelivery ? 'Queue Drop-off for Delivery' : 'Submit to Queue'}</>
           )}
         </button>
       </div>

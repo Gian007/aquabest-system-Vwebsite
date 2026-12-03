@@ -32,6 +32,7 @@ import {
 import DateRangeSelector from './DateRangeSelector.jsx';
 import EmployeeDirectory from './EmployeeDirectory.jsx';
 import ProductCatalog from './ProductCatalog.jsx';
+import AdminStationPinEditor from '../components/AdminStationPinEditor.jsx';
 import SalesReports from './SalesReports.jsx';
 
 // Only Owner-specific pages. POS, Orders, Delivery, Inventory and Payments reuse Manager pages.
@@ -913,7 +914,9 @@ export default function OwnerOperations({
     <button type="button" className="mgmt-btn secondary" onClick={()=>go('payment-settings')}>Payment Settings</button>
    </div>
    <p className="mgmt-sub">Active Schedule: <strong>{scheduleSummary.fullSummary}</strong> · Default delivery fee: {formatMoney(schedule.deliveryFee)}</p>
-  </div>{demo}
+  </div>
+  <AdminStationPinEditor actorName="Owner / Super Admin" onSaved={(saved)=>onNotice(`Station map pin updated to ${saved.name} (${saved.latitude.toFixed(5)}, ${saved.longitude.toFixed(5)}).`)} />
+  {demo}
  </>}
  {page==='audit'&&(()=>{
   const q=auditSearch.trim().toLowerCase();

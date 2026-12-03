@@ -29,11 +29,22 @@ export default function StaffTripWorkspace({
   onCloseTrip,
   onIssue,
   onSubmitRemittance,
-  onOpenMap
+  onOpenMap,
+  requestedTab = null,
+  unseenCompletedCount = 0,
+  recentCompletedId = '',
+  onViewedCompleted
 }) {
   const [selected, setSelected] = useState([]);
   const [tab, setTab] = useState('active');
   const [tripDetails, setTripDetails] = useState(null);
+
+  useEffect(() => {
+    if (requestedTab === 'completed' || requestedTab === 'active') {
+      setTab(requestedTab);
+      if (requestedTab === 'completed') onViewedCompleted?.();
+    }
+  }, [requestedTab, onViewedCompleted]);
   const allActiveTrips = trips.filter((t) => t.status !== 'closed');
   const activeTrip = allActiveTrips[0];
   const tripOrders = activeTrip ? [...assigned, ...completed].filter((o) => o.tripId === activeTrip.id) : [];
@@ -60,8 +71,18 @@ export default function StaffTripWorkspace({
         <button type="button" className={tab === 'active' ? 'active' : ''} onClick={() => setTab('active')}>
           Active ({assigned.length})
         </button>
-        <button type="button" className={tab === 'completed' ? 'active' : ''} onClick={() => setTab('completed')}>
-          Completed ({completedOrders.length})
+        <button
+          type="button"
+          className={(tab === 'completed' ? 'active' : '') + (unseenCompletedCount > 0 ? ' has-new' : '')}
+          onClick={() => {
+            setTab('completed');
+            onViewedCompleted?.();
+          }}
+        >
+          <span>Completed ({completedOrders.length})</span>
+          {unseenCompletedCount > 0 && (
+            <em className="staffapp-completed-new-pill">+{unseenCompletedCount} new</em>
+          )}
         </button>
       </div>
       {tab === 'active' ? (
@@ -221,12 +242,16 @@ export default function StaffTripWorkspace({
             <h2>Completed Orders &amp; COD Remittance</h2>
             {completedOrders.map((o) => {
               const needsRemit = o.stage === 'delivered' && Number(o.cashCollected || 0) > 0 && !['Submitted to Manager', 'Verified'].includes(o.remittance);
+              const isJustCompleted = Boolean(recentCompletedId && o.id === recentCompletedId);
               return (
-                <article className="staffapp-task-mini" key={o.id}>
+                <article className={'staffapp-task-mini' + (isJustCompleted ? ' is-just-completed' : '')} key={o.id}>
                   <div>
-                    <strong className="ab-order-title" title={`${o.id} · ${o.customer}`}>
-                      {formatOrderTitle(o.customer, o.id)}
-                    </strong>
+                    <div className="staffapp-completed-title-row">
+                      <strong className="ab-order-title" title={`${o.id} · ${o.customer}`}>
+                        {formatOrderTitle(o.customer, o.id)}
+                      </strong>
+                      {isJustCompleted && <span className="staffapp-just-done-badge">Just Completed</span>}
+                    </div>
                     {o.gallonLabel && (
                       <div className="gallon-tag-row">
                         <span className="gallon-tag">{o.gallonLabel}</span>

@@ -12,22 +12,34 @@ import {
 } from 'react-icons/fi';
 import { L, OSM_ATTRIBUTION, OSM_TILE_URL, createCustomerDivIcon, createStationDivIcon } from './leafletSetup.js';
 import {
-  AQUABEST_STATION,
+  STATION_LOCATION_EVENT,
   buildGoogleMapsDirectionsUrl,
   extractOrderCoordinates,
   fetchOsrmDrivingRoute,
   formatCoordsLabel,
   formatDistanceLabel,
-  geocodeAddressNominatim
+  geocodeAddressNominatim,
+  getActiveStationLocation
 } from '../utils/stationMapConfig.js';
 import { formatMoney, formatOrderTitle, orderSummary } from '../data/managerDemo.js';
 import { formatPaymentMethodLabel } from './PaymentMethodIcons.jsx';
 
 export default function OrderLocationMapModal({ order, onClose }) {
   const mapContainerRef = useRef(null);
+  const [station, setStation] = useState(() => getActiveStationLocation());
   const [lookupResult, setLookupResult] = useState(null);
   const [routeResult, setRouteResult] = useState(null);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const syncStation = () => setStation(getActiveStationLocation());
+    window.addEventListener(STATION_LOCATION_EVENT, syncStation);
+    window.addEventListener('storage', syncStation);
+    return () => {
+      window.removeEventListener(STATION_LOCATION_EVENT, syncStation);
+      window.removeEventListener('storage', syncStation);
+    };
+  }, []);
 
   const savedCoords = useMemo(() => extractOrderCoordinates(order), [order]);
   const resolvedAddress = useMemo(() => {
@@ -49,7 +61,7 @@ export default function OrderLocationMapModal({ order, onClose }) {
   const lookupFailed = Boolean(lookupKey && geocodedMatch && !geocodedMatch.coords);
 
   const routeKey = order && activeCoords
-    ? `${order.id || ''}:${activeCoords.latitude},${activeCoords.longitude}`
+    ? `${order.id || ''}:${station.latitude},${station.longitude}->${activeCoords.latitude},${activeCoords.longitude}`
     : '';
   const activeRoute = routeKey && routeResult?.key === routeKey ? routeResult.route : null;
   const routeLoading = Boolean(routeKey && routeResult?.key !== routeKey);
@@ -58,10 +70,10 @@ export default function OrderLocationMapModal({ order, onClose }) {
     () =>
       buildGoogleMapsDirectionsUrl({
         destination: activeCoords,
-        origin: AQUABEST_STATION,
+        origin: station,
         address: resolvedAddress
       }),
-    [activeCoords, resolvedAddress]
+    [activeCoords, station, resolvedAddress]
   );
 
   // Close on Escape key
@@ -98,7 +110,7 @@ export default function OrderLocationMapModal({ order, onClose }) {
     const map = L.map(mapContainerRef.current, {
       center: activeCoords
         ? [activeCoords.latitude, activeCoords.longitude]
-        : [AQUABEST_STATION.latitude, AQUABEST_STATION.longitude],
+        : [station.latitude, station.longitude],
       zoom: 15,
       zoomControl: true
     });
@@ -108,13 +120,13 @@ export default function OrderLocationMapModal({ order, onClose }) {
       maxZoom: 19
     }).addTo(map);
 
-    // AquaBest Station pin (Milan Residenze Fairview, QC 1118)
-    L.marker([AQUABEST_STATION.latitude, AQUABEST_STATION.longitude], {
+    // AquaBest Station pin (default: Milan Residenze Fairview, editable by Admin)
+    L.marker([station.latitude, station.longitude], {
       icon: createStationDivIcon(),
-      title: AQUABEST_STATION.name
+      title: station.name
     })
       .addTo(map)
-      .bindPopup(`<strong>${AQUABEST_STATION.name}</strong><br/><span>${AQUABEST_STATION.subtitle}</span>`);
+      .bindPopup(`<strong>${station.name}</strong><br/><span>${station.subtitle}</span>`);
 
     let routeLayer = null;
 
@@ -131,12 +143,12 @@ export default function OrderLocationMapModal({ order, onClose }) {
       custMarker.bindPopup(`<strong>${order.customer || 'Customer'}</strong><br/><span>${pinNote}</span>`);
 
       const initialBounds = L.latLngBounds([
-        [AQUABEST_STATION.latitude, AQUABEST_STATION.longitude],
+        [station.latitude, station.longitude],
         [activeCoords.latitude, activeCoords.longitude]
       ]);
       map.fitBounds(initialBounds, { padding: [44, 44], maxZoom: 16 });
 
-      fetchOsrmDrivingRoute(AQUABEST_STATION, activeCoords, { signal: controller.signal }).then((route) => {
+      fetchOsrmDrivingRoute(station, activeCoords, { signal: controller.signal }).then((route) => {
         if (controller.signal.aborted || !route) return;
         setRouteResult({ key: routeKey, route });
         if (routeLayer) map.removeLayer(routeLayer);
@@ -162,7 +174,7 @@ export default function OrderLocationMapModal({ order, onClose }) {
       controller.abort();
       map.remove();
     };
-  }, [order, activeCoords, resolvedAddress, routeKey, isAutoLocated]);
+  }, [order, activeCoords, resolvedAddress, routeKey, isAutoLocated, station]);
 
   if (!order) return null;
 

@@ -32,7 +32,11 @@ export function getOrderWorkflowType(order) {
   const service = String(order.service || '').trim();
   const stage = String(order.stage || '').trim();
 
-  if (source === 'Walk-in' || service === 'Walk-in' || stage === 'walkin_completed') {
+  if (
+    service === 'Walk-in' ||
+    stage === 'walkin_completed' ||
+    (source === 'Walk-in' && !service)
+  ) {
     return 'walkin';
   }
   if (

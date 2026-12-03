@@ -129,12 +129,26 @@ const getSidebarGroups = (isOwner) => [
   }
 ];
 
+const MGMT_ACTIVITY_NOTICES_KEY = 'aquabest-mgmt-activity-notices-v1';
+const loadActivityNotices = () => {
+  try {
+    const raw = window.localStorage.getItem(MGMT_ACTIVITY_NOTICES_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
 const initialSale = () => ({
   source: 'Walk-in',
   customer: '',
   gallonLabel: '',
   ownership: 'own',
   service: 'Walk-in',
+  phone: '',
+  address: '',
+  deliveryWindow: 'Afternoon (1 PM–5 PM)',
   deliveryFee: 0,
   quantities: {
     purified_round5: 0,
@@ -222,7 +236,29 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
   const [savingSale, setSavingSale] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [readNoticeIds, setReadNoticeIds] = useState([]);
+  const [activityNotices, setActivityNotices] = useState(loadActivityNotices);
+  const [lastPosOrder, setLastPosOrder] = useState(null);
   const [mapOrder, setMapOrder] = useState(null);
+
+  const pushActivityNotice = ({ title, description, target = 'queue', iconKind = 'order' }) => {
+    const entry = {
+      id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      description,
+      target,
+      iconKind,
+      createdAt: new Date().toISOString()
+    };
+    setActivityNotices((prev) => {
+      const next = [entry, ...prev].slice(0, 25);
+      try {
+        window.localStorage.setItem(MGMT_ACTIVITY_NOTICES_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const setTrips = (updater) => {
     setTripsState((prev) => {
@@ -346,7 +382,11 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
   const revenue = payments.reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
   const unpaid = orders.filter((o) => o.paymentStatus !== 'Paid' && o.status !== 'Cancelled').reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
 
-  const isWalkInSale = sale.source === 'Walk-in';
+  const isWalkInSource = sale.source === 'Walk-in';
+  const isWalkInSale = isWalkInSource && (!sale.service || sale.service === 'Walk-in');
+  const isCounterDropoffDelivery = isWalkInSource && sale.service === 'Drop-off for Delivery';
+  const isCounterDropoffPickup = isWalkInSource && sale.service === 'Drop-off for Later Pickup';
+  const needsSaleDeliveryFields = !isWalkInSale && sale.service !== 'Drop-off for Later Pickup';
   const saleArrangement = sale.ownership === 'sold' ? 'purchase' : sale.ownership === 'lent' ? 'returnable' : 'refill';
   const selectedQty = Object.values(sale.quantities).reduce((a, b) => a + (Number(b) || 0), 0);
   const selectedSubtotal = useMemo(
@@ -357,28 +397,55 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
       ),
     [sale.quantities, sale.ownership, saleArrangement]
   );
-  const saleDeliveryFee = isWalkInSale || sale.service === 'Drop-off for Later Pickup' ? 0 : Math.max(0, Number(sale.deliveryFee) || 0);
+  const saleDeliveryFee = !needsSaleDeliveryFields ? 0 : Math.max(0, Number(sale.deliveryFee) || 0);
   const selectedTotal = selectedSubtotal + (selectedQty > 0 ? saleDeliveryFee : 0);
 
   const setSaleProp = (key, val) => setSale((p) => ({ ...p, [key]: val }));
   const handleSaleSourceChange = (nextSource) => {
-    setSale((prev) => ({
-      ...prev,
-      source: nextSource,
-      service: nextSource === 'Walk-in' ? 'Walk-in' : (prev.service === 'Walk-in' ? 'Delivery' : prev.service),
-      paymentStatus: nextSource === 'Walk-in' ? 'Paid' : 'Unpaid',
-      deliveryFee: nextSource === 'Walk-in' ? 0 : prev.deliveryFee
-    }));
+    setSale((prev) => {
+      const nextService =
+        nextSource === 'Walk-in'
+          ? 'Walk-in'
+          : (prev.service === 'Walk-in' || prev.service === 'Drop-off for Delivery' ? 'Delivery' : prev.service);
+      const instant = nextSource === 'Walk-in' && nextService === 'Walk-in';
+      return {
+        ...prev,
+        source: nextSource,
+        service: nextService,
+        paymentStatus: isDigitalPaymentMethod(prev.paymentMethod)
+          ? 'Pending Verification'
+          : (instant ? 'Paid' : 'Unpaid'),
+        deliveryFee: instant ? 0 : prev.deliveryFee
+      };
+    });
+  };
+  const handleSaleServiceChange = (nextService) => {
+    setSale((prev) => {
+      const instant = prev.source === 'Walk-in' && nextService === 'Walk-in';
+      return {
+        ...prev,
+        service: nextService,
+        paymentStatus: isDigitalPaymentMethod(prev.paymentMethod)
+          ? 'Pending Verification'
+          : (instant ? 'Paid' : prev.paymentStatus),
+        deliveryFee: instant || nextService === 'Drop-off for Later Pickup' ? 0 : prev.deliveryFee
+      };
+    });
   };
   const updateQty = (id, delta) =>
     setSale((p) => ({ ...p, quantities: { ...p.quantities, [id]: Math.max(0, Math.min(99, (p.quantities[id] || 0) + delta)) } }));
   const startSale = () => {
     setSale(initialSale());
+    setLastPosOrder(null);
     go('pos');
   };
 
   const saveSale = async () => {
     if (!selectedQty || savingSale) return;
+    if (isCounterDropoffDelivery && !String(sale.address || '').trim()) {
+      setNotification('Enter a delivery address when a customer leaves containers for later delivery.');
+      return;
+    }
     const isStoreStock = sale.ownership === 'lent' || sale.ownership === 'sold';
     if (isStoreStock && Object.entries(sale.quantities).some(([id, q]) => q > (stock.find((x) => x.id === id)?.quantity || 0))) {
       setNotification('Insufficient AquaBest bottle stock for selected items.');
@@ -386,15 +453,22 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
     }
     setSavingSale(true);
     try {
+      const combinedNotes = [
+        isCounterDropoffDelivery ? `Counter Drop-off for Delivery · Window: ${sale.deliveryWindow || 'Afternoon (1 PM–5 PM)'}` : '',
+        sale.notes?.trim() || ''
+      ].filter(Boolean).join(' | ');
+
       const payload = {
-        customer: sale.customer.trim() || 'Walk-in Customer',
+        customer: sale.customer.trim() || (isWalkInSale ? 'Walk-in Customer' : 'Station Customer'),
+        phone: String(sale.phone || '').trim(),
+        address: isWalkInSale ? '' : String(sale.address || '').trim(),
         gallonLabel: (sale.gallonLabel || '').trim() || (isWalkInSale ? 'Walk-in Counter' : ''),
         source: sale.source,
         service: isWalkInSale ? 'Walk-in' : sale.service,
         paymentMethod: sale.paymentMethod,
         paymentStatus: isWalkInSale ? (sale.paymentStatus || 'Paid') : sale.paymentStatus,
         reference: sale.reference,
-        notes: sale.notes,
+        notes: combinedNotes,
         ownership: sale.ownership,
         arrangement: saleArrangement,
         deliveryFee: saleDeliveryFee,
@@ -409,15 +483,40 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
       } else {
         await syncFromBackend();
       }
+      const orderId = res.order?.id || `AB-${String(Date.now()).slice(-6)}`;
+      const destTarget = isWalkInSale ? 'orders' : 'queue';
+      const destLabel = isWalkInSale
+        ? 'Orders (Completed Walk-in Counter)'
+        : isCounterDropoffDelivery
+          ? 'Operations Queue — Pending Refill (Deliver Later)'
+          : `Operations Queue (${sale.service})`;
+
+      pushActivityNotice({
+        title: isWalkInSale ? 'Walk-in sale completed' : isCounterDropoffDelivery ? 'Counter drop-off queued for delivery' : 'New POS order queued',
+        description: `${formatOrderTitle(payload.customer, orderId)} · ${formatMoney(selectedTotal)} (${formatPaymentMethodLabel(sale.paymentMethod)}) → ${destLabel}`,
+        target: destTarget,
+        iconKind: isWalkInSale ? 'completed' : 'order'
+      });
+
+      setLastPosOrder({
+        id: orderId,
+        customer: payload.customer,
+        amount: selectedTotal,
+        paymentMethod: formatPaymentMethodLabel(sale.paymentMethod),
+        headline: isWalkInSale ? 'Walk-in Sale Completed Instantly' : isCounterDropoffDelivery ? 'Counter Drop-off Queued for Delivery' : 'Order Saved to Operations Queue',
+        destinationLabel: destLabel,
+        target: destTarget,
+        buttonLabel: isWalkInSale ? 'Open Orders (Completed)' : 'Open Operations Queue'
+      });
+
       setNotification(
         isWalkInSale
-          ? `Walk-in sale ${res.order?.id || ''} completed (${formatMoney(selectedTotal)}) — sales dashboard updated immediately.`
-          : `Order ${res.order?.id || ''} saved and queued for ${sale.service}.`
+          ? `Walk-in sale ${orderId} completed (${formatMoney(selectedTotal)}) — saved to Completed Orders.`
+          : `Order ${orderId} added to ${destLabel} (${formatMoney(selectedTotal)}).`
       );
       triggerHaptic('success');
       setSale(initialSale());
-      setFilter('All');
-      go('orders');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       setNotification('Failed to save order: ' + err.message);
     } finally {
@@ -461,6 +560,12 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
       actorRole: isOwner ? 'owner' : 'manager'
     });
     setSelected(null);
+    pushActivityNotice({
+      title: `Order ${order.id} updated`,
+      description: `${formatOrderTitle(order.customer, order.id)} → ${unifiedStatus} · Assigned: ${nextAssigned}`,
+      target: 'queue',
+      iconKind: unifiedStatus === 'Delivered' || unifiedStatus === 'Picked Up' || unifiedStatus === 'Completed' ? 'completed' : 'order'
+    });
     setNotification(`Order ${order.id} updated to ${unifiedStatus} (${nextAssigned}).`);
   };
 
@@ -555,7 +660,14 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
   const filtered = orders.filter((o) => filter === 'All' || (filter === 'Unpaid' ? o.paymentStatus !== 'Paid' && o.status !== 'Cancelled' : o.status === filter));
 
   const popupNotices = useMemo(() => {
-    const list = [];
+    const list = activityNotices.map((a) => ({
+      id: a.id,
+      title: a.title,
+      description: a.description,
+      target: a.target || 'queue',
+      icon: a.iconKind === 'completed' ? FiCheckCircle : FiClipboard,
+      read: readNoticeIds.includes(a.id)
+    }));
     orders
       .filter((o) => o.source === 'Online' && o.status === 'Pending Confirmation')
       .forEach((o) => {
@@ -606,7 +718,7 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
         });
       });
     return list;
-  }, [orders, stock, readNoticeIds, isOwner]);
+  }, [activityNotices, orders, stock, readNoticeIds, isOwner]);
 
   const unreadAlertsCount = popupNotices.filter((n) => !n.read).length;
   const bottomNavVisible = useSmartScrollNav(Boolean(current || stockOpen || assetOpen || notifOpen), page);
@@ -786,8 +898,44 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
               <Heading
                 kicker="Sales & Order Encoding Module"
                 title="New POS Sale"
-                subtitle="Walk-in counter sales complete immediately; Messenger and Phone orders route into operations."
+                subtitle="Instant counter sales complete immediately; counter drop-offs for later delivery and phone/Messenger orders enter the fulfillment queue."
               />
+              {lastPosOrder && (
+                <section className="ab-pos-receipt-card" role="status" aria-live="polite" style={{ marginBottom: 14 }}>
+                  <div className="ab-pos-receipt-head">
+                    <div className="ab-pos-receipt-title">
+                      <FiCheckCircle size={18} aria-hidden="true" />
+                      <div>
+                        <strong>{lastPosOrder.headline}</strong>
+                        <small>
+                          Order <span className="tnum">{lastPosOrder.id}</span> · {lastPosOrder.customer} ·{' '}
+                          <span className="tnum">{formatMoney(lastPosOrder.amount)}</span> ({lastPosOrder.paymentMethod})
+                        </small>
+                      </div>
+                    </div>
+                    <button type="button" className="ab-pos-receipt-close" aria-label="Dismiss confirmation" onClick={() => setLastPosOrder(null)}>
+                      <FiX size={16} />
+                    </button>
+                  </div>
+                  <p className="ab-pos-receipt-dest">
+                    Saved under: <strong>{lastPosOrder.destinationLabel}</strong>
+                  </p>
+                  <div className="ab-pos-receipt-actions">
+                    <button
+                      type="button"
+                      className="mgmt-btn"
+                      onClick={() => {
+                        const target = lastPosOrder.target;
+                        setLastPosOrder(null);
+                        if (target === 'orders') setFilter('Completed');
+                        go(target);
+                      }}
+                    >
+                      {lastPosOrder.buttonLabel} <FiArrowRight size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                </section>
+              )}
               <div className="mgmt-card">
                 <Section title="1. Transaction &amp; Customer" />
                 <div className="mgmt-formgrid">
@@ -797,7 +945,7 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
                     </select>
                   </Field>
                   <Field label="Customer Name">
-                    <input value={sale.customer} onChange={(e) => setSaleProp('customer', e.target.value)} placeholder={isWalkInSale ? 'Optional for walk-in' : 'Customer / commercial account name'} />
+                    <input value={sale.customer} onChange={(e) => setSaleProp('customer', e.target.value)} placeholder={isWalkInSale ? 'Optional for instant walk-in' : 'Customer / commercial account name'} />
                   </Field>
                   <Field label="Gallon Label / Unit Tag">
                     <input value={sale.gallonLabel} onChange={(e) => setSaleProp('gallonLabel', e.target.value)} placeholder="e.g. T9-111, Blk 4 Lot 12 Milan, Ayala — BDO" />
@@ -807,25 +955,60 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
                       {BOTTLE_OWNERSHIP_CHOICES.map((opt) => <option key={opt.id} value={opt.id}>{opt.label}</option>)}
                     </select>
                   </Field>
-                  {!isWalkInSale && (
+                  {isWalkInSource ? (
+                    <Field label="Counter Fulfillment Option">
+                      <select value={sale.service || 'Walk-in'} onChange={(e) => handleSaleServiceChange(e.target.value)}>
+                        <option value="Walk-in">Instant Counter Sale (Customer takes water now)</option>
+                        <option value="Drop-off for Delivery">Leave Container at Counter → Deliver Later</option>
+                        <option value="Drop-off for Later Pickup">Leave Container at Counter → Pick Up Later</option>
+                      </select>
+                    </Field>
+                  ) : (
                     <Field label="Fulfillment Workflow">
-                      <select value={sale.service} onChange={(e) => setSaleProp('service', e.target.value)}>
+                      <select value={sale.service} onChange={(e) => handleSaleServiceChange(e.target.value)}>
                         <option value="Delivery">Delivery</option>
                         <option value="Collect & Return (Same Bottles)">Collect &amp; Return (Same Bottles)</option>
                         <option value="Drop-off for Later Pickup">Drop-off for Later Pickup</option>
                       </select>
                     </Field>
                   )}
-                  {!isWalkInSale && sale.service !== 'Drop-off for Later Pickup' && (
+                  {!isWalkInSale && (
+                    <Field label="Customer Phone">
+                      <input value={sale.phone || ''} onChange={(e) => setSaleProp('phone', e.target.value)} placeholder="09XXXXXXXXX" />
+                    </Field>
+                  )}
+                  {needsSaleDeliveryFields && (
+                    <Field label={isCounterDropoffDelivery ? 'Delivery Address (required)' : 'Delivery Address'}>
+                      <input value={sale.address || ''} onChange={(e) => setSaleProp('address', e.target.value)} placeholder="Tower/Unit, Milan Residenze / Trees Residences / Subdivision" />
+                    </Field>
+                  )}
+                  {isCounterDropoffDelivery && (
+                    <Field label="Preferred Delivery Window">
+                      <select value={sale.deliveryWindow || 'Afternoon (1 PM–5 PM)'} onChange={(e) => setSaleProp('deliveryWindow', e.target.value)}>
+                        <option value="Morning (9 AM–12 PM)">Morning (9 AM–12 PM)</option>
+                        <option value="Afternoon (1 PM–5 PM)">Afternoon (1 PM–5 PM)</option>
+                        <option value="Next Open Business Day">Next Open Business Day</option>
+                      </select>
+                    </Field>
+                  )}
+                  {needsSaleDeliveryFields && (
                     <Field label="Optional Delivery Fee (₱ · Distant Subdivision)">
                       <input type="number" min="0" step="5" value={sale.deliveryFee} onChange={(e) => setSaleProp('deliveryFee', Math.max(0, Number(e.target.value) || 0))} />
                     </Field>
                   )}
                 </div>
-                {isWalkInSale && (
+                {isWalkInSale ? (
                   <div className="walkin-instant-pill" role="status">
                     <FiCheckCircle aria-hidden="true" />
-                    <span><strong>Instant Counter Sale:</strong> Walk-in completes immediately (no pickup/refill queue) and updates Sales &amp; Stock live.</span>
+                    <span><strong>Instant Counter Sale:</strong> Completes immediately (skips Pending Refill queue) and updates Sales &amp; Stock live. Leaving a bottle for later delivery? Select <em>Leave Container at Counter → Deliver Later</em> above.</span>
+                  </div>
+                ) : (
+                  <div className="walkin-queue-pill" role="status">
+                    <FiTruck aria-hidden="true" />
+                    <span>
+                      <strong>{isCounterDropoffDelivery ? 'Counter Drop-off → Later Delivery:' : isCounterDropoffPickup ? 'Counter Drop-off → Later Pickup:' : 'Fulfillment Queue Order:'}</strong>{' '}
+                      Routes into <strong>Operations Queue</strong> so staff can refill and complete handover.
+                    </span>
                   </div>
                 )}
               </div>
@@ -921,7 +1104,7 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
               <div style={{ display: 'flex', gap: 9, marginTop: 14 }}>
                 <button type="button" className="mgmt-btn secondary" onClick={() => setSale(initialSale())}>Clear</button>
                 <button type="button" className="mgmt-btn" style={{ flex: 1 }} disabled={!selectedQty || savingSale} onClick={saveSale}>
-                  <FiSave /> {savingSale ? 'Saving…' : isWalkInSale ? 'Complete Walk-in Sale' : 'Save & Queue Order'}
+                  <FiSave /> {savingSale ? 'Saving…' : isWalkInSale ? 'Complete Walk-in Sale' : isCounterDropoffDelivery ? 'Queue Drop-off for Delivery' : 'Save & Queue Order'}
                 </button>
               </div>
             </>
