@@ -1,29 +1,26 @@
 import { useState } from 'react';
 import logo from '../assets/AquaBest logo.png';
-import { DEMO_BUSINESS_ACCOUNTS } from '../services/demoBusinessAuth.js';
 import ThemeToggle from '../components/ThemeToggle.jsx';
 import './businessLogin.css';
 
-export default function BusinessLogin({ onLogin }) {
-  const [username, setUsername] = useState('');
+export default function BusinessLogin({ onLogin, notice = '' }) {
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [error, setError] = useState('');
-  const [showDemoAccounts, setShowDemoAccounts] = useState(false);
   const [submitting,setSubmitting] = useState(false);
 
   const submit = async (event) => {
     event.preventDefault();
     if(submitting)return;
     setError('');
-    const identity=username.trim();
+    const identity=email.trim();
     if (!identity || !password) {
-      setError('Enter your email (or demo username) and password.');
+      setError('Enter your employee email and password.');
       return;
     }
-    // Backend-ready format check, NOT server-side identity verification.
-    if(identity.includes('@')&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identity)){
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identity)){
       setError('Enter a valid email address.');
       return;
     }
@@ -74,7 +71,7 @@ export default function BusinessLogin({ onLogin }) {
                 </div>
                 <div className="business-auth-help">
                   <strong>How to regain access</strong>
-                  <p>Contact your Owner / Admin to request an account reset. Online password recovery is unavailable in this temporary demo.</p>
+                  <p>Contact your Owner / Admin to reset your Supabase employee account.</p>
                 </div>
                 <button type="button" className="business-auth-button" onClick={() => { setRecovering(false); setError(''); }}>Back to sign in</button>
               </>
@@ -85,10 +82,11 @@ export default function BusinessLogin({ onLogin }) {
                   <h2>Sign in to your workspace</h2>
                   <p>Enter your employee credentials to continue.</p>
                 </div>
+                {notice && <p className="business-auth-success" role="status">{notice}</p>}
                 <form noValidate onSubmit={submit}>
-                  <label htmlFor="business-username">Email address or demo username</label>
+                  <label htmlFor="business-email">Employee email address</label>
                   <div className="business-auth-input">
-                    <input id="business-username" type="text" inputMode="email" autoComplete="username" placeholder="Email or demo username" value={username} onChange={e => { setUsername(e.target.value); setError(''); }} required />
+                    <input id="business-email" type="email" inputMode="email" autoComplete="username" placeholder="you@aquabest.com" value={email} onChange={e => { setEmail(e.target.value); setError(''); }} required />
                   </div>
                   <div className="business-auth-password-label">
                     <label htmlFor="business-password">Password</label>
@@ -103,26 +101,6 @@ export default function BusinessLogin({ onLogin }) {
                 </form>
               </>
             )}
-            <div className="business-auth-demo">
-              <strong>Temporary demo login</strong>
-              <p>Email/password verification is not connected yet. Existing demo usernames are still available for testing; the server will verify real employee email and password later.</p>
-              {!recovering && (
-                <>
-                  <button type="button" className="business-auth-demo-toggle" aria-expanded={showDemoAccounts} onClick={() => setShowDemoAccounts(v => !v)}>
-                    {showDemoAccounts ? 'Hide demo accounts' : 'View demo accounts'}
-                  </button>
-                  {showDemoAccounts && (
-                    <div className="business-auth-demo-accounts">
-                      {DEMO_BUSINESS_ACCOUNTS.map(a => (
-                        <button key={a.username} type="button" onClick={() => { setUsername(a.username); setPassword(a.password); setError(''); }}>
-                          <span>{a.label}</span><code>{a.username} / {a.password}</code>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
           </div>
           <div className="business-auth-bottom">
             For AquaBest Milan Residenze personnel <span aria-hidden="true">·</span> <a href="./">Customer website</a>

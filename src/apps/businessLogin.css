@@ -55,9 +55,12 @@
 .business-auth-button:hover{background:#183c84}
 .business-auth-button:focus-visible,.business-auth-eye:focus-visible,.business-auth-text-button:focus-visible,.business-auth-demo button:focus-visible{outline:3px solid var(--a-aqua);outline-offset:3px}
 .business-auth-error{font-size:12px;color:#ab2b22;background:#fff1ef;border:1px solid #f9c5c1;padding:11px 13px;border-radius:10px;margin:13px 0 0}
+.business-auth-success{font-size:12px;color:#17633a;background:#eaf8ef;border:1px solid #b8e4c7;padding:11px 13px;border-radius:10px;margin:-18px 0 18px}
 .business-auth-help{padding:18px;background:#eff5ff;border:1px solid #dbe5f5;border-radius:12px;font-size:13px;line-height:1.7;color:#576b87}
 .business-auth-help strong{color:var(--a-navy)}
 .business-auth-help p{margin:7px 0 0}
+.business-auth-reset-hint{font-size:12px;color:var(--a-muted);line-height:1.5;margin:9px 0 0}
+.business-auth-reset-logout{display:block;margin:14px auto 0}
 .business-auth-demo{border-top:1px solid var(--a-border);margin-top:36px;padding-top:23px}
 .business-auth-demo>strong{font-size:12px;font-weight:800;color:var(--a-navy)}
 .business-auth-demo p{font-size:12px;color:var(--a-muted);line-height:1.6;margin:8px 0}

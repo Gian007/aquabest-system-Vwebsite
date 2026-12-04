@@ -3,7 +3,7 @@
 // and explicit error surfacing (never silently masks live backend or RLS failures).
 
 import { formatSupabaseError, supabase, supabaseConfigured } from './supabaseClient.js';
-import { getCatalogUnitPrice } from '../data/managerDemo.js';
+import { getCatalogUnitPrice } from '../data/stationData.js';
 import {
   buildPaymentSnapshot,
   getPaymentMethodMeta,
@@ -164,18 +164,115 @@ async function fetchAllRows(table, { orderBy = null, ascending = false, pageSize
 export const supabaseDataAdapter = {
   isConfigured: supabaseConfigured,
 
-  async loadWorkspace(fallbackDataset = {}) {
+  async inviteEmployee(employee) {
+    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    const { data, error } = await supabase.functions.invoke('invite-employee', { body: employee });
+    if (error) {
+      const context = error.context;
+      if (error.name === 'FunctionsFetchError') {
+        const cause = context?.message ? ` Browser detail: ${context.message}` : '';
+        throw new Error(`[invite-employee] Could not reach the Supabase Edge Function.${cause} Check that it is deployed to this project and that its OPTIONS response allows the Supabase request headers.`);
+      }
+      if (context instanceof Response) {
+        const body = await context.clone().json().catch(() => null);
+        const detail = body?.message || body?.error || body?.msg || '';
+        throw new Error(`[invite-employee] HTTP ${context.status}${detail ? `: ${detail}` : ''}`);
+      }
+      throw new Error(formatSupabaseError(error, 'invite-employee'));
+    }
+    if (data?.error) throw new Error(data.error);
+    return data;
+  },
+
+  async updateEmployee(id, patch) {
+    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    const dbPatch = { updated_at: new Date().toISOString() };
+    if (patch.fullName !== undefined) dbPatch.full_name = String(patch.fullName).trim();
+    if (patch.email !== undefined) dbPatch.email = String(patch.email).trim().toLowerCase();
+    if (patch.phone !== undefined) dbPatch.phone = String(patch.phone || '').trim() || null;
+    if (patch.role !== undefined) {
+      dbPatch.role = patch.role;
+      dbPatch.primary_role = patch.role;
+    }
+    if (patch.active !== undefined) {
+      dbPatch.status = patch.active ? 'active' : 'inactive';
+      dbPatch.active = Boolean(patch.active);
+    }
+    const { data, error } = await supabase.from('employees').update(dbPatch).eq('id', id).select('*').maybeSingle();
+    if (error) throw new Error(formatSupabaseError(error, 'employees'));
+    if (!data) throw new Error('Employee update was blocked or the employee row was not found.');
+    return data;
+  },
+
+  async saveProduct(product) {
+    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    const price = Number(product.price);
+    const purchasePrice = product.purchasePrice === '' || product.purchasePrice == null ? 0 : Number(product.purchasePrice);
+    if (!product.name?.trim() || !Number.isFinite(price) || price < 0 || !Number.isFinite(purchasePrice) || purchasePrice < 0) {
+      throw new Error('Enter a product name and valid prices.');
+    }
+    const id = String(product.id || product.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')).slice(0, 80);
+    const row = {
+      id,
+      name: product.name.trim(),
+      container_type: product.containerType || product.category || 'Water Refill',
+      refill_price_cents: Math.round(price * 100),
+      purchase_price_cents: Math.round(purchasePrice * 100),
+      category: product.category || 'Water Refill',
+      description: product.description || '',
+      image_url: product.image || '',
+      availability: product.availability || 'Walk-in & Online',
+      active: product.active !== false,
+      updated_at: new Date().toISOString()
+    };
+    const { data, error } = await supabase.from('products').upsert(row).select('*').single();
+    if (error) throw new Error(formatSupabaseError(error, 'products'));
+    return {
+      id: data.id, name: data.name, category: data.category, description: data.description,
+      price: data.refill_price_cents / 100, purchasePrice: data.purchase_price_cents / 100,
+      active: Boolean(data.active), image: data.image_url || '', availability: data.availability
+    };
+  },
+
+  async updateProduct(id, patch) {
+    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    const row = { updated_at: new Date().toISOString() };
+    if (patch.active !== undefined) row.active = Boolean(patch.active);
+    const { data, error } = await supabase.from('products').update(row).eq('id', id).select('id, active').single();
+    if (error) throw new Error(formatSupabaseError(error, 'products'));
+    return data;
+  },
+
+  async loadProducts({ activeOnly = false } = {}) {
+    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    let query = supabase.from('products').select('*').order('name');
+    if (activeOnly) query = query.eq('active', true);
+    const { data, error } = await query;
+    if (error) throw new Error(formatSupabaseError(error, 'products'));
+    return (data || []).map((p) => ({
+      id: p.id,
+      name: p.name,
+      category: p.category || 'Water Refill',
+      description: p.description || '',
+      price: Number(p.refill_price_cents || 0) / 100,
+      purchasePrice: Number(p.purchase_price_cents || 0) / 100,
+      active: p.active !== false,
+      image: p.image_url || '',
+      availability: p.availability || 'Walk-in & Online'
+    }));
+  },
+
+  async loadWorkspace() {
     if (!supabaseConfigured || !supabase) {
       throw new Error('Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in .env.');
     }
 
-    // Local/demo business accounts do not create a Supabase Auth session.
-    // Never query the protected employee roster as `anon` for those sessions.
+    // Never query the protected employee roster as `anon`.
     const { data: authState, error: authStateError } = await supabase.auth.getSession();
     if (authStateError) throw new Error(formatSupabaseError(authStateError, 'auth-session'));
     const hasAuthenticatedUser = Boolean(authState.session?.user);
     const employeesRequest = hasAuthenticatedUser
-      ? supabase.from('employees').select('id, employee_code, full_name, email, phone, role, status')
+      ? supabase.from('employees').select('id, employee_code, auth_user_id, full_name, first_name, last_name, suffix, email, phone, role, primary_role, status, active')
       : Promise.resolve({ data: [], error: null });
 
     const [
@@ -187,6 +284,7 @@ export const supabaseDataAdapter = {
       assetsRes,
       tripsRes,
       employeesRes,
+      productsRes,
       paymentCfgStatus
     ] = await Promise.all([
       fetchAllRows('orders', { orderBy: 'created_at', ascending: false, maxRows: 5000 }),
@@ -197,6 +295,7 @@ export const supabaseDataAdapter = {
       fetchAllRows('lent_assets', { orderBy: 'updated_at', ascending: false, maxRows: 1000 }),
       supabase.from('delivery_trips').select('*').order('started_at', { ascending: false }).limit(200),
       employeesRequest,
+      supabase.from('products').select('*').order('name'),
       loadPaymentConfigsWithStatus()
     ]);
 
@@ -212,7 +311,8 @@ export const supabaseDataAdapter = {
       ['inventory_movements', movementsRes.error],
       ['lent_assets', assetsRes.error],
       ['delivery_trips', tripsRes.error],
-      ['employees', employeesRes.error]
+      ['employees', employeesRes.error],
+      ['products', productsRes.error]
     ];
     for (const [table, err] of secondaryChecks) {
       if (err) tableErrors.push(formatSupabaseError(err, table));
@@ -252,13 +352,13 @@ export const supabaseDataAdapter = {
     const trips = (tripsRes.data || []).map((t) => ({
       id: t.id,
       orderId: t.id,
-      customer: 'Delivery Batch',
-      address: 'Milan Residenze delivery route',
+      customer: `Trip ${String(t.id).slice(0, 8)}`,
+      address: '',
       items: `${t.bottles_loaded || 0} bottle(s)`,
       status: t.trip_status || 'Active',
       paymentStatus: t.remittance_status === 'Verified' ? 'Paid' : 'Unpaid',
       amount: Math.round((Number(t.collected_cash_cents) || 0) / 100),
-      driver: t.assigned_staff_name || 'Staff A',
+      driver: t.assigned_staff_name || 'Unassigned',
       expectedBottles: Number(t.expected_bottles) || 0,
       bottlesLoaded: Number(t.bottles_loaded) || 0,
       emptiesCollected: Number(t.empties_collected) || 0,
@@ -266,12 +366,31 @@ export const supabaseDataAdapter = {
       remittance: t.remittance_status || 'Pending'
     }));
     const employees = (employeesRes.data || []).map((e) => ({
-      id: e.employee_code || e.id,
+      id: e.id,
+      employeeCode: e.employee_code || '',
+      authUserId: e.auth_user_id || null,
       name: e.full_name,
+      fullName: e.full_name,
+      firstName: e.first_name || '',
+      lastName: e.last_name || '',
+      suffix: e.suffix || '',
       role: e.role || e.primary_role || 'staff',
+      active: e.status === 'active' || e.active === true,
       status: e.status === 'active' || e.active === true ? 'Active' : 'Inactive',
       phone: e.phone || '',
-      email: e.email || ''
+      email: e.email || '',
+      contact: e.phone || e.email || ''
+    }));
+    const products = (productsRes.data || []).map((p) => ({
+      id: p.id,
+      name: p.name,
+      category: p.category || 'Water Refill',
+      description: p.description || '',
+      price: Number(p.refill_price_cents || 0) / 100,
+      purchasePrice: Number(p.purchase_price_cents || 0) / 100,
+      active: p.active !== false,
+      image: p.image_url || '',
+      availability: p.availability || 'Walk-in & Online'
     }));
 
     return {
@@ -280,10 +399,11 @@ export const supabaseDataAdapter = {
       backendError: tableErrors.join(' | '),
       tableErrors,
       metadata: { name: 'AquaBest Supabase BaaS', synthetic: false },
-      demoAsOf: new Date().toLocaleDateString('en-CA'),
-      operationalSettings: fallbackDataset.operational_settings,
+      refreshedAt: new Date().toISOString(),
+      operationalSettings: null,
       employees,
-      supplies: fallbackDataset.supplies || [],
+      products,
+      supplies: [],
       orders,
       expenses,
       stock,

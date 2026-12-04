@@ -1,48 +1,164 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { FiUserPlus, FiUser, FiCheckCircle, FiActivity, FiBriefcase, FiEdit2 } from 'react-icons/fi';
-const defaultTeam=[
- {id:'emp-owner',name:'Super Admin',fullName:'Elena Morales',role:'Super Admin',contact:'+63 917-000-0101 (Demo)',active:true,pos:true},
- {id:'emp-manager',name:'Manager',fullName:'Marco Villanueva',role:'Manager',contact:'+63 917-000-0102 (Demo)',active:true,pos:true},
- {id:'emp-staffa',name:'Staff A',fullName:'Carlo Mendoza',role:'Staff / Operations',contact:'+63 917-000-0103 (Demo)',active:true,pos:false},
- {id:'emp-staffb',name:'Staff B',fullName:'Rina Bautista',role:'Staff / Operations',contact:'+63 917-000-0104 (Demo)',active:true,pos:true},
- {id:'emp-drivera',name:'Driver A',fullName:'Jomar Castillo',role:'Staff / Operations',contact:'+63 917-000-0105 (Demo)',active:true,pos:false},
- {id:'emp-driverb',name:'Driver B',fullName:'Paolo Navarro',role:'Staff / Operations',contact:'+63 917-000-0106 (Demo)',active:true,pos:false}
-];
-const blank={name:'',fullName:'',role:'Staff / Operations',contact:'',pos:false};
-export default function EmployeeDirectory({initialEmployees,orders,onEvent}){
- const [people,setPeople]=useState(()=>Array.isArray(initialEmployees)&&initialEmployees.length?initialEmployees:defaultTeam);
- const [selected,setSelected]=useState(null);
- const [adding,setAdding]=useState(false);
- const [draft,setDraft]=useState(blank);
- const [advanced,setAdvanced]=useState(false);
- const picked=people.find(e=>e.id===selected);
- const assigned=orders.filter(o=>o.assigned===picked?.name);
- const finished=assigned.filter(o=>['Completed','Ready','Delivered'].includes(o.status)).length;
- const update=(id,field,value)=>{setPeople(old=>old.map(e=>e.id===id?{...e,[field]:value}:e));onEvent('Employee '+people.find(e=>e.id===id)?.name+': '+field+' updated')};
- const save=()=>{
-  if(!draft.name.trim()){onEvent('Please enter employee full name.');return}
-  const id='employee-'+Date.now();
-  setPeople(old=>[...old,{...draft,fullName:draft.name.trim(),id,active:true}]);setAdding(false);setDraft(blank);setSelected(id);onEvent('Created demo employee profile for '+draft.name);
- };
- return <>
-  <div className="mgmt-heading"><div className="overline">Team directory</div><h1>Employee Management</h1><p>Three-role team directory (Super Admin, Manager, Staff / Operations) with task workload visibility.</p></div>
-  <div className="owner-actions" style={{justifyContent:'space-between',alignItems:'center'}}><span className="mgmt-sub">{people.filter(p=>p.active).length} active · {people.length} sample profiles</span><button className="mgmt-btn" onClick={()=>{setAdding(!adding);setSelected(null)}}><FiUserPlus/> Add Employee</button></div>
-  {adding&&<div className="mgmt-card owner-form"><h2 className="owner-subtitle">New Employee Account (Demo)</h2>
-   <div className="mgmt-formgrid"><div className="mgmt-field"><label>Full Name</label><input value={draft.name} onChange={e=>setDraft(v=>({...v,name:e.target.value}))} placeholder="Employee full name"/></div>
-   <div className="mgmt-field"><label>Mobile or Email</label><input value={draft.contact} onChange={e=>setDraft(v=>({...v,contact:e.target.value}))} placeholder="Contact (optional demo)"/></div>
-   <div className="mgmt-field"><label>Primary Role</label><select value={draft.role} onChange={e=>setDraft(v=>({...v,role:e.target.value}))}><option>Manager</option><option>Staff / Operations</option></select></div></div>
-   <p className="mgmt-sub">This creates a sample profile only. Production accounts will use a secure invitation and authentication.</p>
-   <div className="owner-actions"><button className="mgmt-btn" onClick={save}>Create Demo Profile</button><button className="mgmt-btn secondary" onClick={()=>setAdding(false)}>Cancel</button></div>
-  </div>}
-  <div className="mgmt-card owner-directory">{people.map(e=><button key={e.id} className={'owner-person '+(selected===e.id?'selected':'')} onClick={()=>{setSelected(selected===e.id?null:e.id);setAdding(false);setAdvanced(false)}}><span className="owner-avatar"><FiUser/></span><span className="owner-person-name"><strong>{e.fullName?`${e.fullName} (${e.name})`:e.name}</strong><small>{e.role}</small></span><span className={'owner-state '+(e.active?'active':'')}>{e.active?'Active':'Inactive'}</span><FiEdit2/></button>)}</div>
-  {picked&&<div className="mgmt-card owner-profile">
-   <div className="mgmt-section-title"><h2>{picked.fullName?`${picked.fullName} (${picked.name})`:picked.name}</h2><span className={'owner-state '+(picked.active?'active':'')}>{picked.active?'Active':'Inactive'}</span></div>
-   <p className="mgmt-sub">{picked.role} · {picked.contact||'No contact information entered'}</p>
-   <div className="mgmt-stats"><div className="mgmt-stat"><div className="mgmt-stat-top"><span>Assigned Orders</span><FiBriefcase/></div><strong>{assigned.length}</strong></div><div className="mgmt-stat"><div className="mgmt-stat-top"><span>Finished / Ready</span><FiCheckCircle/></div><strong>{finished}</strong></div></div>
-   <div className="mgmt-section-title"><h2><FiActivity/> Operational Workload</h2></div><p className="mgmt-sub">{assigned.length} assigned order(s); {finished} ready or completed across station refills and deliveries.</p>
-   <div className="owner-actions"><button className="mgmt-btn secondary" onClick={()=>update(picked.id,'active',!picked.active)}>{picked.active?'Deactivate Account':'Reactivate Account'}</button><button className="mgmt-btn secondary" onClick={()=>setAdvanced(!advanced)}>{advanced?'Hide':'Edit'} Role & Permissions</button></div>
-   {advanced&&<div className="mgmt-formgrid" style={{marginTop:12}}><div className="mgmt-field"><label>Role</label><select value={picked.role} onChange={e=>update(picked.id,'role',e.target.value)}><option>Super Admin</option><option>Manager</option><option>Staff / Operations</option></select></div><div className="mgmt-field"><label>POS Access</label><select value={picked.pos?'yes':'no'} onChange={e=>update(picked.id,'pos',e.target.value==='yes')}><option value="no">No</option><option value="yes">Yes</option></select></div></div>}
-   <p className="mgmt-demo">Three-role station roster (Super Admin, Manager, Staff / Operations). Role updates apply locally in demo mode.</p>
-  </div>}
- </>;
+import { managementDataAdapter } from '../services/managementDataAdapter.js';
+
+const emptyEmployee = { lastName: '', firstName: '', email: '', phone: '', role: 'staff' };
+const roleLabel = (role) => role === 'owner' ? 'Owner / Admin' : role === 'manager' ? 'Manager' : 'Staff / Operations';
+const isEmployeeActive = (employee) => typeof employee.active === 'boolean'
+  ? employee.active
+  : employee.status === 'active' || employee.status === 'Active';
+
+export default function EmployeeDirectory({ initialEmployees = [], orders = [], onEvent, onRefresh }) {
+  const [people, setPeople] = useState(initialEmployees);
+  const [selected, setSelected] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState(emptyEmployee);
+  const [advanced, setAdvanced] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => setPeople(Array.isArray(initialEmployees) ? initialEmployees : []), [initialEmployees]);
+
+  const picked = people.find((employee) => employee.id === selected);
+  const assigned = useMemo(() => orders.filter((order) => order.assigned === picked?.name), [orders, picked?.name]);
+  const finished = assigned.filter((order) => ['Completed', 'Ready', 'Delivered'].includes(order.status)).length;
+
+  const refresh = async () => {
+    if (onRefresh) await onRefresh();
+  };
+
+  const invite = async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const fullName = [draft.firstName.trim(), draft.lastName.trim()].filter(Boolean).join(' ');
+      const created = await managementDataAdapter.inviteEmployee({
+        firstName: draft.firstName.trim(),
+        lastName: draft.lastName.trim(),
+        fullName,
+        email: draft.email.trim().toLowerCase(),
+        phone: draft.phone.trim(),
+        role: draft.role
+      });
+      onEvent?.(created?.invited && created?.emailSent
+        ? `Temporary password sent to ${draft.email.trim().toLowerCase()}. They must replace it on their first sign-in.`
+        : `The existing account for ${draft.email.trim().toLowerCase()} was linked to this employee record. No new setup email was sent.`);
+      setAdding(false);
+      setDraft(emptyEmployee);
+      await refresh();
+      if (created?.employee?.id) setSelected(created.employee.id);
+    } catch (err) {
+      setError(err?.message || 'Could not create the employee account.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const updateEmployee = async (id, patch, description) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await managementDataAdapter.updateEmployee(id, patch);
+      onEvent?.(description);
+      await refresh();
+    } catch (err) {
+      setError(err?.message || 'Could not update this employee.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return <>
+    <div className="mgmt-heading">
+      <div className="overline">Team directory</div>
+      <h1>Employee Management</h1>
+      <p>Manage employee access and review workload from Supabase.</p>
+    </div>
+    <div className="owner-actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+      <span className="mgmt-sub">{people.filter(isEmployeeActive).length} active · {people.length} employee accounts</span>
+      <button className="mgmt-btn" type="button" onClick={() => { setAdding((value) => !value); setSelected(null); setError(''); }}>
+        <FiUserPlus /> Add Employee
+      </button>
+    </div>
+    {error && <p className="mgmt-notice" role="alert">{error}</p>}
+    {adding && <form className="mgmt-card owner-form" onSubmit={invite}>
+        <h2 className="owner-subtitle">Create Employee Account</h2>
+      <div className="mgmt-formgrid">
+        <div className="mgmt-field">
+          <label htmlFor="employee-last-name">Last Name</label>
+          <input id="employee-last-name" value={draft.lastName} onChange={(event) => setDraft((value) => ({ ...value, lastName: event.target.value }))} placeholder="Last name" autoComplete="family-name" required />
+        </div>
+        <div className="mgmt-field">
+          <label htmlFor="employee-first-name">First Name</label>
+          <input id="employee-first-name" value={draft.firstName} onChange={(event) => setDraft((value) => ({ ...value, firstName: event.target.value }))} placeholder="First name" autoComplete="given-name" required />
+        </div>
+        <div className="mgmt-field">
+          <label htmlFor="employee-email">Work Email Address</label>
+          <input id="employee-email" type="email" value={draft.email} onChange={(event) => setDraft((value) => ({ ...value, email: event.target.value }))} placeholder="employee@example.com" autoComplete="email" required />
+        </div>
+        <div className="mgmt-field">
+          <label htmlFor="employee-phone">Mobile Number</label>
+          <input id="employee-phone" type="tel" value={draft.phone} onChange={(event) => setDraft((value) => ({ ...value, phone: event.target.value }))} placeholder="09XX XXX XXXX" autoComplete="tel" required />
+        </div>
+        <div className="mgmt-field">
+          <label htmlFor="employee-role">Role</label>
+          <select id="employee-role" value={draft.role} onChange={(event) => setDraft((value) => ({ ...value, role: event.target.value }))}>
+            <option value="staff">Staff / Operations</option>
+            <option value="manager">Manager</option>
+            <option value="owner">Owner / Admin</option>
+          </select>
+        </div>
+      </div>
+      <p className="mgmt-sub">A randomly generated temporary password will be emailed to the employee. Their workspace stays locked until they replace it on first sign-in.</p>
+      <div className="owner-actions">
+        <button className="mgmt-btn" type="submit" disabled={busy || !managementDataAdapter.isSupabase}>{busy ? 'Creating…' : 'Create Account & Send Temporary Password'}</button>
+        <button className="mgmt-btn secondary" type="button" onClick={() => { setAdding(false); setError(''); }}>Cancel</button>
+      </div>
+      {!managementDataAdapter.isSupabase && <p className="mgmt-notice" role="status">Employee accounts require the Supabase backend.</p>}
+    </form>}
+    <div className="mgmt-card owner-directory">
+      {people.length ? people.map((employee) => {
+        const active = isEmployeeActive(employee);
+        const name = employee.fullName || employee.name || employee.email || 'Employee';
+        return <button key={employee.id} type="button" className={'owner-person ' + (selected === employee.id ? 'selected' : '')} onClick={() => { setSelected(selected === employee.id ? null : employee.id); setAdding(false); setAdvanced(false); }}>
+          <span className="owner-avatar"><FiUser /></span>
+          <span className="owner-person-name"><strong>{name}</strong><small>{roleLabel(employee.role)}</small></span>
+          <span className={'owner-state ' + (active ? 'active' : '')}>{active ? 'Active' : 'Inactive'}</span>
+          <FiEdit2 />
+        </button>;
+      }) : <div className="owner-empty"><FiUser /><strong>No employee accounts yet</strong><p>Use Add Employee to invite the first team member.</p></div>}
+    </div>
+    {picked && <div className="mgmt-card owner-profile">
+      <div className="mgmt-section-title">
+        <h2>{picked.fullName || picked.name || picked.email}</h2>
+        <span className={'owner-state ' + (isEmployeeActive(picked) ? 'active' : '')}>{isEmployeeActive(picked) ? 'Active' : 'Inactive'}</span>
+      </div>
+      <p className="mgmt-sub">{roleLabel(picked.role)} · {picked.email || picked.phone || 'No contact information'}</p>
+      <div className="mgmt-stats">
+        <div className="mgmt-stat"><div className="mgmt-stat-top"><span>Assigned Orders</span><FiBriefcase /></div><strong>{assigned.length}</strong></div>
+        <div className="mgmt-stat"><div className="mgmt-stat-top"><span>Finished / Ready</span><FiCheckCircle /></div><strong>{finished}</strong></div>
+      </div>
+      <div className="mgmt-section-title"><h2><FiActivity /> Operational Workload</h2></div>
+      <p className="mgmt-sub">{assigned.length} assigned order(s); {finished} ready or completed across station refills and deliveries.</p>
+      <div className="owner-actions">
+        <button className="mgmt-btn secondary" type="button" disabled={busy} onClick={() => updateEmployee(picked.id, { active: !isEmployeeActive(picked) }, `Employee ${picked.fullName || picked.name} ${isEmployeeActive(picked) ? 'deactivated' : 'reactivated'}.`)}>
+          {isEmployeeActive(picked) ? 'Deactivate Account' : 'Reactivate Account'}
+        </button>
+        <button className="mgmt-btn secondary" type="button" disabled={busy} onClick={() => setAdvanced((value) => !value)}>{advanced ? 'Hide' : 'Edit'} Role</button>
+      </div>
+      {advanced && <div className="mgmt-formgrid" style={{ marginTop: 12 }}>
+        <div className="mgmt-field">
+          <label htmlFor="employee-edit-role">Role</label>
+          <select id="employee-edit-role" value={picked.role} disabled={busy} onChange={(event) => updateEmployee(picked.id, { role: event.target.value }, `Employee ${picked.fullName || picked.name} role updated to ${roleLabel(event.target.value)}.`)}>
+            <option value="owner">Owner / Admin</option>
+            <option value="manager">Manager</option>
+            <option value="staff">Staff / Operations</option>
+          </select>
+        </div>
+      </div>}
+    </div>}
+  </>;
 }

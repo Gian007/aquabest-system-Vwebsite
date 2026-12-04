@@ -1,7 +1,6 @@
 // Official Supabase BaaS client for AquaBest (React 19 + Vite 8 Web App).
 // Supports both Supabase publishable keys (sb_publishable_...) and legacy anon JWT keys (eyJ...).
-// Automatically activates when VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are configured in .env;
-// returns null cleanly when unconfigured so Demo mode can still run without crashing.
+// Requires VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to load shared application data.
 
 import { createClient } from '@supabase/supabase-js';
 
@@ -85,7 +84,7 @@ export async function testSupabaseConnection() {
       authOk: false,
       schemaReady: false,
       keyType: supabaseKeyType,
-      message: 'Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY in .env (running in local Demo mode).'
+      message: 'Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY in .env. Shared data is unavailable until Supabase is configured.'
     };
   }
   try {

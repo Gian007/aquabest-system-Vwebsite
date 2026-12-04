@@ -1,0 +1,5 @@
+[functions.invite-employee]
+verify_jwt = true
+
+[functions.complete-employee-password-change]
+verify_jwt = true
