@@ -253,13 +253,14 @@ async function syncSupabaseCustomerProfile(user, fallbackProfile) {
 
     return {
       ...fallbackProfile,
-      firstName: fallbackProfile.firstName || existing?.first_name || '',
-      lastName: fallbackProfile.lastName || existing?.last_name || '',
-      suffix: fallbackProfile.suffix || existing?.suffix || '',
+      firstName: existing?.first_name || fallbackProfile.firstName || '',
+      lastName: existing?.last_name || fallbackProfile.lastName || '',
+      suffix: existing?.suffix || fallbackProfile.suffix || '',
+      phone: existing?.phone || fallbackProfile.phone || '',
       fullName: [
-        fallbackProfile.firstName || existing?.first_name,
-        fallbackProfile.lastName || existing?.last_name,
-        fallbackProfile.suffix || existing?.suffix
+        existing?.first_name || fallbackProfile.firstName,
+        existing?.last_name || fallbackProfile.lastName,
+        existing?.suffix || fallbackProfile.suffix
       ].filter(Boolean).join(' '),
       ...(customerRecordId ? { customerRecordId } : {})
     };
@@ -323,6 +324,11 @@ export async function signUpCustomer(
       }
     });
     if (error) throw new Error(friendlyError(error, 'signup'));
+    // With email confirmation enabled, Supabase may return an obfuscated user
+    // rather than an error for an address that is already registered.
+    if (Array.isArray(data.user?.identities) && data.user.identities.length === 0) {
+      throw new Error('An account with this email is already registered. Sign in instead.');
+    }
     const verified = Boolean(data.user?.email_confirmed_at);
     let profile = {
       id: data.user?.id || `cust-${Date.now()}`,
@@ -606,6 +612,62 @@ export async function updateCustomerAddress(
 
   writeLocalSession(nextProfile, storage);
   return nextProfile;
+}
+
+export async function updateCustomerProfile(
+  customer,
+  { firstName, lastName, suffix = '', phone } = {},
+  { storage, forceLocal = false } = {}
+) {
+  if (!customer?.email) throw new Error('Sign in to update your account.');
+  const cleanFirstName = String(firstName ?? '').trim();
+  const cleanLastName = String(lastName ?? '').trim();
+  const cleanSuffix = String(suffix ?? '').trim();
+  const cleanPhone = normalizePhonePH(phone);
+  if (!cleanFirstName || !cleanLastName) throw new Error('Enter your first and last name.');
+  if (!cleanPhone) throw new Error('Enter a valid Philippine mobile number.');
+
+  let id = customer.customerRecordId || null;
+  if (supabaseConfigured && supabase && !forceLocal) {
+    const { data: userResult, error: userError } = await supabase.auth.getUser();
+    if (userError || !userResult?.user?.id) throw new Error('Sign in again before updating your account.');
+    const { data, error } = await supabase
+      .from('customers')
+      .update({
+        first_name: cleanFirstName,
+        last_name: cleanLastName,
+        suffix: cleanSuffix || null,
+        phone: cleanPhone,
+        updated_at: new Date().toISOString()
+      })
+      .eq('auth_user_id', userResult.user.id)
+      .select('id')
+      .maybeSingle();
+    if (error) throw new Error(formatSupabaseError(error, 'customers'));
+    if (!data?.id) throw new Error('Your customer profile was not found. Sign out and sign in again, then retry.');
+    id = data.id;
+  } else {
+    const accounts = readLocalAccounts(storage);
+    const index = accounts.findIndex((account) => normalizeEmail(account.email) === normalizeEmail(customer.email));
+    if (index < 0) throw new Error('Your account was not found in this browser.');
+    const nextAccounts = accounts.map((account, accountIndex) => accountIndex === index
+      ? { ...account, firstName: cleanFirstName, lastName: cleanLastName, suffix: cleanSuffix, fullName: [cleanFirstName, cleanLastName, cleanSuffix].filter(Boolean).join(' '), phone: cleanPhone }
+      : account);
+    writeLocalAccounts(nextAccounts, storage);
+  }
+
+  const updated = {
+    ...customer,
+    id: customer.id,
+    customerRecordId: id || customer.customerRecordId,
+    firstName: cleanFirstName,
+    lastName: cleanLastName,
+    suffix: cleanSuffix,
+    fullName: [cleanFirstName, cleanLastName, cleanSuffix].filter(Boolean).join(' '),
+    phone: cleanPhone
+  };
+  writeLocalSession(updated, storage);
+  return updated;
 }
 
 export const DEMO_VERIFIED_CUSTOMER = Object.freeze({

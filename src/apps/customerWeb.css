@@ -80,3 +80,18 @@ button, a { -webkit-tap-highlight-color: transparent; }
 }
 @media (max-width: 360px) { .hero-content { width: 66%; padding: 24px 12px; } .hero-content h1 { font-size: 18px; } .hero-model { max-width: 48%; } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+.customer-account-page { max-width: 820px; margin: 0 auto; }
+.customer-account-back { display: inline-flex; align-items: center; gap: 7px; border: 0; background: transparent; color: #244ea3; font-weight: 700; margin-bottom: 18px; padding: 4px 0; }
+.customer-account-form h2 { font-size: 17px; font-weight: 750; margin: 0 0 16px; }
+.customer-account-form .customer-field-group { min-width: 0; }
+.customer-account-email { grid-column: 1 / -1; }
+.customer-account-email small { display: block; color: #667788; font-size: 12px; margin-top: 5px; }
+.customer-account-actions { display: grid; gap: 10px; margin-top: 20px; }
+.customer-account-actions .order-primary { width: 100%; }
+.customer-account-address { min-height: 44px; border: 1px solid #cbd8e8; border-radius: 10px; color: #244ea3; font-weight: 700; background: #fff; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.customer-account-success { margin: 0; color: #08784e; font-size: 13px; font-weight: 650; }
+html[data-theme="dark"] .customer-account-back { color: #7eb8ff; }
+html[data-theme="dark"] .customer-account-address { color: #a6cbff; background: #151c27; border-color: #364458; }
+html[data-theme="dark"] .customer-account-success { color: #66d4a5; }
+@media (min-width: 768px) { .customer-account-actions { grid-template-columns: 1fr 1fr; } }

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { FiArrowRight, FiDroplet, FiShield, FiActivity, FiMapPin, FiAlertTriangle, FiSave, FiX } from 'react-icons/fi';
 import NavBarCustomer from './Component_Customer/navBarCustomer.jsx';
+import CustomerAccountManagement from './Component_Customer/CustomerAccountManagement.jsx';
 import CustomerOnboarding from './Component_Customer/CustomerOnboarding.jsx';
 import OrderWaterStep1 from './Component_Customer/OrderWaterStep1.jsx';
 import OrderDetailsStep2 from './Component_Customer/OrderDetailsStep2.jsx';
 import ReviewOrderStep3 from './Component_Customer/ReviewOrderStep3.jsx';
 import MyOrders from './Component_Customer/MyOrders.jsx';
 import { calculateOrderTotal, isDelivery } from './Component_Customer/orderData.js';
-import { canCustomerPlaceOrder, getCustomerSession, signOutCustomer, updateCustomerAddress } from '../services/customerAuth.js';
+import { canCustomerPlaceOrder, getCustomerSession, signOutCustomer, updateCustomerAddress, updateCustomerProfile } from '../services/customerAuth.js';
 import CustomerLocationPinPicker from '../components/CustomerLocationPinPicker.jsx';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
@@ -29,6 +30,10 @@ import './orderFlow.css';
 import './onboarding.css';
 
 const CUSTOMER_ORDERS_KEY = 'aquabest-customer-orders-v2';
+const getCustomerOrdersKey = (customer) => {
+  const ownerKey = customer?.customerRecordId || customer?.id || customer?.email?.trim().toLowerCase();
+  return ownerKey ? `${CUSTOMER_ORDERS_KEY}:${String(ownerKey).replace(/[^a-zA-Z0-9@._-]/g, '_')}` : null;
+};
 const tips = [
   'Keep drinking water within reach throughout your day.',
   'Wash reusable 5-gallon containers regularly and keep caps sealed.',
@@ -65,9 +70,14 @@ const makeDraft = (customer, quantities = emptyQuantities()) => ({
   }
 });
 
-const readSavedOrders = () => {
+const readSavedOrders = (customer) => {
+  // Supabase is the source of truth in live mode. Never hydrate another
+  // account's orders from the old, browser-wide cache.
+  if (!managementDataAdapter.isDemo) return [];
   try {
-    const raw = window.localStorage.getItem(CUSTOMER_ORDERS_KEY);
+    const key = getCustomerOrdersKey(customer);
+    if (!key) return [];
+    const raw = window.localStorage.getItem(key);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
@@ -80,7 +90,9 @@ const readSavedOrders = () => {
   } catch {
     // Fallback to sampleData in demo mode
   }
-  return managementDataAdapter.isDemo ? sampleData.orders : [];
+  return managementDataAdapter.isDemo ? sampleData.orders.filter((o) =>
+    String(o.customerId || '') === String(customer?.customerRecordId || customer?.id || '')
+  ) : [];
 };
 
 export default function CustomerWeb() {
@@ -100,14 +112,15 @@ export default function CustomerWeb() {
   const [page, setPage] = useState('home');
   const [step, setStep] = useState(1);
   const [draft, setDraft] = useState(() => makeDraft(getCustomerSession()));
-  const [orders, setOrders] = useState(readSavedOrders);
+  const [orders, setOrders] = useState(() => readSavedOrders(getCustomerSession()));
   const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const prevStatusesRef = useRef(new Map());
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(CUSTOMER_ORDERS_KEY, JSON.stringify(orders));
+      const key = getCustomerOrdersKey(customer);
+      if (key) window.localStorage.setItem(key, JSON.stringify(orders));
     } catch {
       // Ignore quota issues
     }
@@ -126,7 +139,7 @@ export default function CustomerWeb() {
         ? `${active.status}${active.gallonLabel ? ` · ${active.gallonLabel}` : ''}`
         : 'Tap Reorder for fast water delivery'
     });
-  }, [orders]);
+  }, [orders, customer]);
 
   // Handle Customer Home Screen Widget deep links (Reorder / My Orders)
   useEffect(() => {
@@ -165,19 +178,16 @@ export default function CustomerWeb() {
 
   // Sync live orders & status updates from Supabase/adapter into Customer My Orders
   useEffect(() => {
+    let cancelled = false;
     const syncStatuses = async () => {
       try {
         const serverOrders = await managementDataAdapter.loadCustomerOrders();
+        if (cancelled) return;
         if (!Array.isArray(serverOrders)) return;
-        const mapById = new Map(serverOrders.map((o) => [o.id, o]));
         const matchingFromServer = !managementDataAdapter.isDemo && customer
           ? serverOrders
               .filter(
-                (o) =>
-                  (customer.customerRecordId && o.customerId === customer.customerRecordId) ||
-                  (customer.id && o.customerId === customer.id) ||
-                  (customer.fullName && String(o.customer || '').toLowerCase() === customer.fullName.toLowerCase()) ||
-                  (customer.gallonLabel && o.gallonLabel && o.gallonLabel.toLowerCase() === customer.gallonLabel.toLowerCase())
+                (o) => Boolean(customer.customerRecordId) && o.customerId === customer.customerRecordId
               )
               .map((o) => ({
                 id: o.id,
@@ -196,22 +206,9 @@ export default function CustomerWeb() {
                 items: o.items || []
               }))
           : [];
-        setOrders((prev) => {
-          const updated = prev.map((o) => {
-            const match = mapById.get(o.id);
-            if (!match) return o;
-            return {
-              ...o,
-              status: match.status || o.status,
-              paymentStatus: match.paymentStatus || o.paymentStatus,
-              paymentMethod: formatPaymentMethodLabel(match.paymentMethod || o.paymentMethod || 'Cash'),
-              paymentReference: match.reference || o.paymentReference || ''
-            };
-          });
-          const seenIds = new Set(updated.map((o) => o.id));
-          const merged = [...matchingFromServer.filter((o) => !seenIds.has(o.id)), ...updated];
-          return merged;
-        });
+        if (!managementDataAdapter.isDemo) {
+          setOrders(matchingFromServer);
+        }
       } catch (err) {
         if (!managementDataAdapter.isDemo && err?.message) {
           setNotice((prev) => prev || `Live order sync error: ${err.message}`);
@@ -227,6 +224,7 @@ export default function CustomerWeb() {
         }, 5000)
       : null;
     return () => {
+      cancelled = true;
       window.removeEventListener('focus', syncStatuses);
       window.removeEventListener('storage', syncStatuses);
       if (pollId) clearInterval(pollId);
@@ -237,6 +235,8 @@ export default function CustomerWeb() {
 
   const onOnboard = (next) => {
     setCustomer(next);
+    setOrders(readSavedOrders(next));
+    prevStatusesRef.current.clear();
     setShowAuthGate(false);
     setDraft(makeDraft(next));
     setPage('home');
@@ -258,6 +258,7 @@ export default function CustomerWeb() {
 
   const goHome = () => { setPage('home'); setNotice(''); scrollTop(); };
   const goOrders = () => { setPage('orders'); setNotice(''); scrollTop(); };
+  const goAccount = () => { setPage('account'); setNotice(''); scrollTop(); };
 
   const startOrder = (ownership = 'own', quantities) => {
     const resolvedOwnership = ownership === 'store' ? 'sold' : ownership;
@@ -429,6 +430,20 @@ export default function CustomerWeb() {
     }
   };
 
+  const handleSaveAccount = async (profile) => {
+    const updated = await updateCustomerProfile(customer, profile);
+    setCustomer(updated);
+    setDraft((prev) => ({
+      ...prev,
+      details: {
+        ...prev.details,
+        name: updated.fullName,
+        phone: updated.phone
+      }
+    }));
+    return updated;
+  };
+
   return (
     <div id="home" className="customer-site">
       <NavBarCustomer
@@ -439,6 +454,7 @@ export default function CustomerWeb() {
         onOrder={() => startOrder()}
         onOrders={goOrders}
         onOpenAddress={openAddressModal}
+        onAccount={goAccount}
         onVerifyEmail={openVerificationGate}
         onSignOut={handleSignOut}
       />
@@ -580,6 +596,14 @@ export default function CustomerWeb() {
         )}
 
         {page === 'orders' && <MyOrders orders={orders} onBack={goHome} onNewOrder={() => startOrder()} onReorder={onReorder} />}
+        {page === 'account' && (
+          <CustomerAccountManagement
+            customer={customer}
+            onSave={handleSaveAccount}
+            onEditAddress={openAddressModal}
+            onBack={goHome}
+          />
+        )}
       </main>
 
       {addressModalOpen && (

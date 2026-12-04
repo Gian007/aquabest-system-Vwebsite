@@ -82,6 +82,8 @@ export default function CustomerOnboarding({
     setStatusMsg('');
   };
 
+  const isDuplicateEmailError = /already (registered|exists)/i.test(error);
+
   const setSignupField = (key, val) => {
     setSignup((prev) => ({ ...prev, [key]: val }));
     setError('');
@@ -148,7 +150,8 @@ export default function CustomerOnboarding({
         onComplete(res.customer);
       }
     } catch (err) {
-      setError(err?.message || 'Could not create account.');
+      const message = err?.message || 'Could not create account.';
+      setError(message);
     } finally {
       setBusy(false);
     }
@@ -564,6 +567,18 @@ export default function CustomerOnboarding({
                   </div>
 
                   {error && <p className="onboarding-error" role="alert">{error}</p>}
+                  {isDuplicateEmailError && (
+                    <button
+                      type="button"
+                      className="onboarding-back"
+                      onClick={() => {
+                        setLoginEmail(signup.email.trim());
+                        switchStage('signin');
+                      }}
+                    >
+                      <FiArrowLeft /> Go to Sign In
+                    </button>
+                  )}
                   <button type="submit" className="btn order-primary" disabled={busy}>
                     {busy ? 'Creating account…' : 'Create Account & Send Verification'} <FiArrowRight />
                   </button>

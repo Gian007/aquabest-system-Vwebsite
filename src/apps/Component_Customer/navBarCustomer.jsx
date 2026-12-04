@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { RxHamburgerMenu, RxCross2 } from 'react-icons/rx';
-import { FiCheckCircle, FiLogOut, FiMapPin, FiShield, FiShoppingCart } from 'react-icons/fi';
+import { FiCheckCircle, FiLogOut, FiMapPin, FiShield, FiShoppingCart, FiUser } from 'react-icons/fi';
 import logo from '../../assets/AquaBest logo.png';
 import { useSmartScrollNav } from '../../hooks/useSmartScrollNav.js';
 import ThemeToggle from '../../components/ThemeToggle.jsx';
@@ -11,6 +11,7 @@ export default function NavBarCustomer({
   onOrder,
   onOrders,
   onOpenAddress,
+  onAccount,
   onVerifyEmail,
   onSignOut,
   page = 'home',
@@ -76,11 +77,15 @@ export default function NavBarCustomer({
               <FiMapPin aria-hidden="true" /> Saved Address &amp; Map Pin
             </button>
           )}
+          {customer && onAccount && (
+            <button type="button" onClick={() => go(onAccount)}>
+              <FiUser aria-hidden="true" /> Account Management
+            </button>
+          )}
           {customer && !customer.emailVerified && onVerifyEmail && (
             <button type="button" onClick={() => go(onVerifyEmail)}>Verify Email Address</button>
           )}
           <a href="tel:09994544981" onClick={() => setIsOpen(false)}>Call AquaBest Milan Residenze</a>
-          <a href="?view=business" onClick={() => setIsOpen(false)}>Station Staff / Business Portal</a>
           {onSignOut && (
             <button type="button" className="customer-menu-signout" onClick={() => go(onSignOut)}>
               <FiLogOut /> Sign Out

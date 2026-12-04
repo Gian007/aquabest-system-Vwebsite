@@ -122,18 +122,29 @@ function dataUrlToBlob(dataUrl) {
   return new Blob([bytes], { type: mime });
 }
 
-async function resolveAuthenticatedCustomerId(explicitId = null) {
-  if (isUuid(explicitId)) return explicitId;
-  if (!supabase) return null;
+async function resolveAuthenticatedCustomerId(explicitId = null, { requireOwn = false } = {}) {
+  if (!supabase) {
+    if (requireOwn) throw new Error('A signed-in Supabase customer account is required to place this order.');
+    return isUuid(explicitId) ? explicitId : null;
+  }
   const { data: sessionData } = await supabase.auth.getSession();
   const userId = sessionData?.session?.user?.id;
-  if (!userId) return null;
-  const { data } = await supabase
+  if (!userId) {
+    if (requireOwn) throw new Error('Sign in to your verified customer account before placing an order.');
+    return isUuid(explicitId) ? explicitId : null;
+  }
+  const { data, error } = await supabase
     .from('customers')
     .select('id')
     .eq('auth_user_id', userId)
     .maybeSingle();
-  return data?.id && isUuid(data.id) ? data.id : null;
+  if (error) throw new Error(formatSupabaseError(error, 'customers'));
+  const ownCustomerId = data?.id && isUuid(data.id) ? data.id : null;
+  if (requireOwn) {
+    if (!ownCustomerId) throw new Error('This signed-in account does not have a linked customer profile. Sign out and sign in with the correct customer account.');
+    return ownCustomerId;
+  }
+  return isUuid(explicitId) ? explicitId : ownCustomerId;
 }
 
 async function fetchAllRows(table, { orderBy = null, ascending = false, pageSize = 1000, maxRows = 5000 } = {}) {
@@ -289,13 +300,21 @@ export const supabaseDataAdapter = {
     if (!supabaseConfigured || !supabase) {
       throw new Error('Supabase is not configured.');
     }
-    const [ordersRes, itemsRes] = await Promise.all([
-      supabase.from('orders').select('*').order('created_at', { ascending: false }).limit(200),
-      supabase.from('order_items').select('*').limit(1000)
-    ]);
+    const customerId = await resolveAuthenticatedCustomerId();
+    if (!customerId) return [];
+
+    const ordersRes = await supabase
+      .from('orders')
+      .select('*')
+      .eq('customer_id', customerId)
+      .order('created_at', { ascending: false })
+      .limit(200);
     if (ordersRes.error) {
       throw new Error(formatSupabaseError(ordersRes.error, 'orders'));
     }
+    const orderIds = (ordersRes.data || []).map((row) => row.id);
+    if (!orderIds.length) return [];
+    const itemsRes = await supabase.from('order_items').select('*').in('order_id', orderIds);
     if (itemsRes.error) {
       throw new Error(formatSupabaseError(itemsRes.error, 'order_items'));
     }
@@ -336,7 +355,10 @@ export const supabaseDataAdapter = {
     const status = isInstantWalkIn ? 'Completed' : (payload.status || (source === 'Walk-in' ? 'Confirmed' : 'Pending Confirmation'));
     const deliveryFee = isInstantWalkIn || service === 'Drop-off for Later Pickup' ? 0 : Math.max(0, Number(payload.deliveryFee || 0) || 0);
     const businessDate = payload.date || new Date().toLocaleDateString('en-CA');
-    const customerId = await resolveAuthenticatedCustomerId(payload.customerId || payload.customer_id);
+    const customerId = await resolveAuthenticatedCustomerId(
+      payload.customerId || payload.customer_id,
+      { requireOwn: source === 'Online' }
+    );
 
     const items = (payload.items || []).map((it) => {
       const unitPrice = getCatalogUnitPrice(it.sizeId, ownership, arrangement);

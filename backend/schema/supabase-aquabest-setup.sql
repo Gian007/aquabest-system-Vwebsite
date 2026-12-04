@@ -500,11 +500,10 @@ RETURNS TEXT
 LANGUAGE SQL
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
   SELECT COALESCE(
     (SELECT e.role FROM public.employees e WHERE e.auth_user_id = auth.uid() AND e.status = 'active' LIMIT 1),
-    NULLIF(auth.jwt() -> 'user_metadata' ->> 'role', ''),
     'customer'
   );
 $$;
