@@ -161,10 +161,19 @@ CREATE TABLE IF NOT EXISTS public.products (
   refill_price_cents INTEGER NOT NULL CHECK (refill_price_cents >= 0),
   purchase_price_cents INTEGER NOT NULL CHECK (purchase_price_cents >= 0),
   unit_cost_cents INTEGER NOT NULL DEFAULT 0 CHECK (unit_cost_cents >= 0),
+  category TEXT NOT NULL DEFAULT 'Water Refill',
+  description TEXT NOT NULL DEFAULT '',
+  image_url TEXT NOT NULL DEFAULT '',
+  availability TEXT NOT NULL DEFAULT 'Walk-in & Online',
   active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'Water Refill';
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS availability TEXT NOT NULL DEFAULT 'Walk-in & Online';
 
 CREATE TABLE IF NOT EXISTS public.inventory (
   id TEXT PRIMARY KEY REFERENCES public.products(id) ON DELETE CASCADE,
@@ -242,12 +251,21 @@ CREATE TABLE IF NOT EXISTS public.orders (
   actual_delivered_qty INTEGER,
   actual_empties_collected INTEGER,
   actual_cash_collected_cents INTEGER DEFAULT 0,
+  cancel_reason TEXT DEFAULT '',
+  cancelled_by TEXT DEFAULT '',
+  cancelled_at TIMESTAMPTZ,
+  process_steps TEXT[] NOT NULL DEFAULT '{}'::TEXT[],
   client_event_id TEXT UNIQUE,
   business_date DATE NOT NULL DEFAULT CURRENT_DATE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   completed_at TIMESTAMPTZ
 );
+
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT DEFAULT '';
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS cancelled_by TEXT DEFAULT '';
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS process_steps TEXT[] NOT NULL DEFAULT '{}'::TEXT[];
 
 CREATE TABLE IF NOT EXISTS public.order_items (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -629,6 +647,108 @@ CREATE POLICY orders_update_ops ON public.orders
   USING (public.aquabest_role() IN ('staff', 'manager', 'owner'))
   WITH CHECK (public.aquabest_role() IN ('staff', 'manager', 'owner'));
 
+-- Customer self-cancellation is strictly allowed ONLY while an order is still in
+-- early pre-fulfillment stages (Pending Confirmation / Confirmed, before collection/refill starts).
+DROP POLICY IF EXISTS orders_customer_cancel_early ON public.orders;
+CREATE POLICY orders_customer_cancel_early ON public.orders
+  FOR UPDATE TO authenticated
+  USING (
+    EXISTS (SELECT 1 FROM public.customers c WHERE c.id = customer_id AND c.auth_user_id = auth.uid())
+    AND status IN ('Pending Confirmation', 'Confirmed')
+    AND COALESCE(actual_empties_collected, 0) = 0
+  )
+  WITH CHECK (
+    EXISTS (SELECT 1 FROM public.customers c WHERE c.id = customer_id AND c.auth_user_id = auth.uid())
+    AND status = 'Cancelled'
+  );
+
+CREATE OR REPLACE FUNCTION public.cancel_my_order(
+  p_order_id TEXT,
+  p_reason TEXT DEFAULT 'Changed mind / Ordered by mistake',
+  p_note TEXT DEFAULT ''
+)
+RETURNS public.orders
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_customer_id UUID;
+  v_order public.orders%ROWTYPE;
+  v_reason TEXT := COALESCE(NULLIF(TRIM(p_reason), ''), 'Cancelled by customer');
+  v_detail TEXT := TRIM(COALESCE(p_note, ''));
+  v_tag TEXT;
+  v_next_notes TEXT;
+  v_now TIMESTAMPTZ := NOW();
+BEGIN
+  SELECT c.id INTO v_customer_id
+  FROM public.customers c
+  WHERE c.auth_user_id = auth.uid()
+  LIMIT 1;
+
+  IF v_customer_id IS NULL THEN
+    RAISE EXCEPTION 'Customer profile not found for signed-in user.';
+  END IF;
+
+  SELECT * INTO v_order
+  FROM public.orders
+  WHERE id = p_order_id AND customer_id = v_customer_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Order % not found for this customer.', p_order_id;
+  END IF;
+
+  IF v_order.status = 'Cancelled' THEN
+    RETURN v_order;
+  END IF;
+
+  IF v_order.status NOT IN ('Pending Confirmation', 'Confirmed')
+     OR COALESCE(v_order.actual_empties_collected, 0) > 0 THEN
+    RAISE EXCEPTION 'Order is already in progress — contact station staff or manager for changes.';
+  END IF;
+
+  v_tag := CASE
+    WHEN v_detail <> '' THEN format('Cancelled by Customer (%s): %s', v_reason, v_detail)
+    ELSE format('Cancelled by Customer (%s)', v_reason)
+  END;
+  v_next_notes := CASE
+    WHEN COALESCE(TRIM(v_order.notes), '') <> '' THEN v_order.notes || ' | ' || v_tag
+    ELSE v_tag
+  END;
+
+  UPDATE public.orders
+  SET
+    status = 'Cancelled',
+    actual_cash_collected_cents = 0,
+    cancel_reason = v_reason,
+    cancelled_by = 'Customer',
+    cancelled_at = v_now,
+    notes = v_next_notes,
+    process_steps = CASE
+      WHEN 'Cancelled' = ANY(COALESCE(process_steps, '{}'::TEXT[])) THEN COALESCE(process_steps, '{}'::TEXT[])
+      ELSE array_append(COALESCE(process_steps, '{}'::TEXT[]), 'Cancelled')
+    END,
+    updated_at = v_now
+  WHERE id = p_order_id
+  RETURNING * INTO v_order;
+
+  INSERT INTO public.audit_logs (actor_name, actor_role, entity_type, entity_id, action, details)
+  VALUES (
+    COALESCE(NULLIF(v_order.customer_name, ''), 'Customer'),
+    'customer',
+    'order',
+    p_order_id,
+    'customer_order_cancelled',
+    jsonb_build_object('reason', v_reason, 'note', v_detail, 'cancelled_at', v_now)
+  );
+
+  RETURN v_order;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.cancel_my_order(TEXT, TEXT, TEXT) TO authenticated;
+
 DROP POLICY IF EXISTS order_items_access ON public.order_items;
 CREATE POLICY order_items_access ON public.order_items
   FOR ALL TO authenticated
@@ -750,10 +870,33 @@ CREATE POLICY audit_logs_insert_ops ON public.audit_logs
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES
   ('delivery-proofs', 'delivery-proofs', FALSE, 5242880, ARRAY['image/png', 'image/jpeg', 'image/webp']),
-  ('payment-qrs', 'payment-qrs', FALSE, 5242880, ARRAY['image/png', 'image/jpeg', 'image/webp'])
+  ('payment-qrs', 'payment-qrs', FALSE, 5242880, ARRAY['image/png', 'image/jpeg', 'image/webp']),
+  ('product-images', 'product-images', TRUE, 2097152, ARRAY['image/png', 'image/jpeg', 'image/webp'])
 ON CONFLICT (id) DO UPDATE SET
+  public = EXCLUDED.public,
   file_size_limit = EXCLUDED.file_size_limit,
   allowed_mime_types = EXCLUDED.allowed_mime_types;
+
+DROP POLICY IF EXISTS storage_product_images_read ON storage.objects;
+CREATE POLICY storage_product_images_read ON storage.objects
+  FOR SELECT TO public
+  USING (bucket_id = 'product-images');
+
+DROP POLICY IF EXISTS storage_product_images_write ON storage.objects;
+CREATE POLICY storage_product_images_write ON storage.objects
+  FOR INSERT TO authenticated
+  WITH CHECK (bucket_id = 'product-images' AND public.aquabest_role() IN ('owner', 'manager'));
+
+DROP POLICY IF EXISTS storage_product_images_update ON storage.objects;
+CREATE POLICY storage_product_images_update ON storage.objects
+  FOR UPDATE TO authenticated
+  USING (bucket_id = 'product-images' AND public.aquabest_role() IN ('owner', 'manager'))
+  WITH CHECK (bucket_id = 'product-images' AND public.aquabest_role() IN ('owner', 'manager'));
+
+DROP POLICY IF EXISTS storage_product_images_delete ON storage.objects;
+CREATE POLICY storage_product_images_delete ON storage.objects
+  FOR DELETE TO authenticated
+  USING (bucket_id = 'product-images' AND public.aquabest_role() IN ('owner', 'manager'));
 
 DROP POLICY IF EXISTS storage_delivery_proofs_read ON storage.objects;
 CREATE POLICY storage_delivery_proofs_read ON storage.objects

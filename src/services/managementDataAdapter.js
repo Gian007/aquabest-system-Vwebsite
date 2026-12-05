@@ -1,4 +1,6 @@
-// Shared management data access. Operational records always come from Supabase.
+// Shared management data access. Operational records come from Supabase by default;
+// explicit `mode: 'demo'` is retained for offline verification and unit test suites.
+import bundledDemoDataset from '../data/demo/aquabest-demo-2026.json' with { type: 'json' };
 import { supabaseDataAdapter } from './supabaseDataAdapter.js';
 import {
   enqueueOfflineTaskEvent,
@@ -8,10 +10,140 @@ import {
 import { loadAuditHistory, recordAuditEvent } from './auditLogService.js';
 import { loadOperatingSchedule, saveOperatingSchedule } from './operatingScheduleService.js';
 
-export function createManagementDataAdapter() {
+export const DEMO_WORKSPACE_STORAGE_KEY = 'aquabest-demo-workspace-2026-v2';
+
+function cloneDemoDataset() {
+  return JSON.parse(JSON.stringify(bundledDemoDataset));
+}
+
+function resolveStorage(customStorage) {
+  if (customStorage) return customStorage;
+  return typeof window !== 'undefined' ? window.localStorage : null;
+}
+
+export function loadDemoWorkspace(customStorage) {
+  const storage = resolveStorage(customStorage);
+  if (storage && typeof storage.getItem === 'function') {
+    try {
+      const raw = storage.getItem(DEMO_WORKSPACE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.orders)) return { mode: 'demo', ...parsed };
+      }
+    } catch {
+      // Fall through to fresh bundled clone
+    }
+  }
+  const fresh = { mode: 'demo', ...cloneDemoDataset() };
+  if (storage && typeof storage.setItem === 'function') {
+    try {
+      storage.setItem(DEMO_WORKSPACE_STORAGE_KEY, JSON.stringify(fresh));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+  return fresh;
+}
+
+function saveDemoWorkspace(state, customStorage) {
+  const storage = resolveStorage(customStorage);
+  if (storage && typeof storage.setItem === 'function') {
+    try {
+      storage.setItem(DEMO_WORKSPACE_STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+  return state;
+}
+
+export function createManagementDataAdapter({ mode = 'supabase', storage } = {}) {
+  const isDemo = mode === 'demo';
+  if (isDemo) {
+    return {
+      mode: 'demo',
+      isSupabase: false,
+      isDemo: true,
+
+      loadWorkspace: async () => loadDemoWorkspace(storage),
+      loadCustomerOrders: async () => loadDemoWorkspace(storage).orders || [],
+      loadProducts: async () => loadDemoWorkspace(storage).products || [],
+      saveProduct: async (product) => product,
+      updateProduct: async (id, patch) => ({ id, ...patch }),
+      createOrder: async (payload) => {
+        const ws = loadDemoWorkspace(storage);
+        const order = { id: payload.id || `AB-${String(Date.now()).slice(-6)}`, ...payload };
+        ws.orders = [order, ...(ws.orders || [])];
+        saveDemoWorkspace(ws, storage);
+        return { order };
+      },
+      updateOrder: async (id, patch) => {
+        const ws = loadDemoWorkspace(storage);
+        let updated = null;
+        ws.orders = (ws.orders || []).map((o) => {
+          if (o.id !== id) return o;
+          updated = { ...o, ...patch };
+          return updated;
+        });
+        saveDemoWorkspace(ws, storage);
+        return { order: updated };
+      },
+      cancelCustomerOrder: async (id, { reason = 'Changed mind / Ordered by mistake', note = '' } = {}) => {
+        const ws = loadDemoWorkspace(storage);
+        let updated = null;
+        const nowIso = new Date().toISOString();
+        ws.orders = (ws.orders || []).map((o) => {
+          if (o.id !== id) return o;
+          const tag = note ? `Cancelled by Customer (${reason}): ${note}` : `Cancelled by Customer (${reason})`;
+          updated = {
+            ...o,
+            status: 'Cancelled',
+            cancelReason: reason,
+            cancelledBy: 'Customer',
+            cancelledAt: nowIso,
+            notes: o.notes ? `${o.notes} | ${tag}` : tag
+          };
+          return updated;
+        });
+        saveDemoWorkspace(ws, storage);
+        return { order: updated };
+      },
+      createExpense: async (payload) => {
+        const ws = loadDemoWorkspace(storage);
+        const expense = { id: payload.id || `EXP-${Date.now()}`, ...payload };
+        ws.expenses = [expense, ...(ws.expenses || [])];
+        saveDemoWorkspace(ws, storage);
+        return { expense };
+      },
+      updateExpense: async (id, patch) => {
+        const ws = loadDemoWorkspace(storage);
+        let updated = null;
+        ws.expenses = (ws.expenses || []).map((e) => {
+          if (e.id !== id) return e;
+          updated = { ...e, ...patch };
+          return updated;
+        });
+        saveDemoWorkspace(ws, storage);
+        return { expense: updated };
+      },
+      resetDemoData: () => {
+        const fresh = { mode: 'demo', ...cloneDemoDataset() };
+        saveDemoWorkspace(fresh, storage);
+        return fresh;
+      },
+      completeMyTaskWithOfflineSupport: async () => ({ synced: true, queued: false, error: '' }),
+      flushOutbox: async () => ({ synced: 0, remaining: 0 }),
+      loadAuditLogs: (context) => loadAuditHistory(context),
+      recordAuditEvent: (payload) => recordAuditEvent(payload),
+      loadOperatingSchedule: () => loadOperatingSchedule(),
+      saveOperatingSchedule: (schedule, actorName) => saveOperatingSchedule(schedule, actorName)
+    };
+  }
+
   return {
     mode: 'supabase',
     isSupabase: true,
+    isDemo: false,
 
     loadWorkspace: () => supabaseDataAdapter.loadWorkspace(),
     loadCustomerOrders: () => supabaseDataAdapter.loadCustomerOrders(),
@@ -22,6 +154,7 @@ export function createManagementDataAdapter() {
     updateProduct: (id, patch) => supabaseDataAdapter.updateProduct(id, patch),
     createOrder: (payload) => supabaseDataAdapter.createOrder(payload),
     updateOrder: (id, patch) => supabaseDataAdapter.updateOrder(id, patch),
+    cancelCustomerOrder: (id, opts) => supabaseDataAdapter.cancelCustomerOrder(id, opts),
     recordInventoryMovement: (input) => supabaseDataAdapter.recordInventoryMovement(input),
     createLentAsset: (payload) => supabaseDataAdapter.createLentAsset(payload),
     updateLentAsset: (id, patch) => supabaseDataAdapter.updateLentAsset(id, patch),

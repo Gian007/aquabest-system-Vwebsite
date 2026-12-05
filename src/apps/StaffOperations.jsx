@@ -3,17 +3,25 @@ import {
   FiActivity, FiBell, FiCamera, FiCheck, FiCheckCircle, FiChevronDown, FiChevronRight, FiClipboard,
   FiDroplet, FiHome, FiLogOut, FiMapPin, FiSearch, FiShoppingCart, FiTruck, FiX,
   FiSettings, FiMenu, FiArrowLeft, FiArrowUp, FiArrowDown, FiPlus, FiPackage, FiArrowRight,
-  FiTarget, FiFilter, FiTrash2, FiList, FiCheckSquare, FiUsers, FiShare2
+  FiTarget, FiFilter, FiTrash2, FiList, FiCheckSquare, FiUsers, FiShare2, FiXCircle, FiFileText
 } from 'react-icons/fi';
 import logo from '../assets/AquaBest logo.png';
 import ManagementHeaderActions from './ManagementHeaderActions.jsx';
 import StaffPOS, { initialStaffSale } from './StaffPOS.jsx';
 import StaffTripWorkspace from './StaffTripWorkspace.jsx';
 import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
+import DigitalReceiptModal from '../components/DigitalReceiptModal.jsx';
+import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
 import CustomerDirectory from './CustomerDirectory.jsx';
 import { saveLocalProof, getLocalProof } from './staffProofStorage.js';
-import { bottleOptions, getUnitPrice } from './Component_Customer/orderData.js';
 import { AQUABEST_PRODUCTS, INITIAL_LENT_ASSETS, formatMoney, formatOrderTitle, formatShortTimestamp, resolveProduct } from '../data/managerDemo.js';
+import {
+  fetchLiveProducts,
+  getCachedProducts,
+  getDynamicUnitPrice,
+  resolveDynamicProduct,
+  subscribeProductCatalog
+} from '../services/productCatalogService.js';
 import { STAFF_DEMO_KEYS, loadStaffDemo, saveStaffDemo } from '../services/staffDemoAdapter.js';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { useSmartScrollNav } from '../hooks/useSmartScrollNav.js';
@@ -30,6 +38,18 @@ import {
 import { formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import OfflineStatusBanner from '../components/OfflineStatusBanner.jsx';
 import { makeClientEventId } from '../services/offlineOutbox.js';
+import {
+  CANCEL_DELIVERY_REASONS,
+  DEFAULT_CANCEL_REASON,
+  HISTORY_PROCESS_FILTERS,
+  buildCancellationNote,
+  consolidateOrderHistory,
+  getExactCodAmount,
+  getOrderProcessSteps,
+  isOrderCancelled,
+  matchesHistoryProcessFilter,
+  matchesOrderSearch
+} from '../utils/orderStatusWorkflow.js';
 import './managementWeb.css';
 import './staffOperations.css';
 
@@ -134,7 +154,10 @@ const orderItems = (o) =>
       return `${item.quantity} × ${p ? p.label : item.sizeId}`;
     })
     .join(' · ');
-const quickProductImage = (id) => bottleOptions.find((p) => p.id === id)?.image;
+const quickProductImage = (id, products = null) => {
+  const found = resolveDynamicProduct(id, products);
+  return found?.displayImage || found?.image || '';
+};
 const activeType = (o) =>
   ['collectionClaimed', 'collectionTransit'].includes(o.stage) ? 'collection' : o.stage === 'refilling' ? 'refill' : ['delivery', 'out'].includes(o.stage) ? 'delivery' : 'pickup';
 const activeTypeLabel = (o) =>
@@ -211,6 +234,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
   const [requestedTasksTab, setRequestedTasksTab] = useState(null);
   const [tab, setTab] = useState('all');
   const [taskFilter, setTaskFilter] = useState('all');
+  const [historyFilter, setHistoryFilter] = useState('All');
   const [search, setSearch] = useState('');
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -222,13 +246,35 @@ export default function StaffOperations({ onLogout, staffSession }) {
   const [selectedCollection, setSelectedCollection] = useState([]);
   const [detail, setDetail] = useState(null);
   const [notice, setNotice] = useState('');
-  const [cash, setCash] = useState('');
   const [photo, setPhoto] = useState(null);
   const [proofSaving, setProofSaving] = useState(false);
   const [proofPreview, setProofPreview] = useState(null);
   const [proofError, setProofError] = useState('');
   const [remarks, setRemarks] = useState('');
   const [cameraOrder, setCameraOrder] = useState(null);
+  const [cancelTargetId, setCancelTargetId] = useState(null);
+  const [cancelReason, setCancelReason] = useState(DEFAULT_CANCEL_REASON);
+  const [cancelNote, setCancelNote] = useState('');
+  const [cancellingOrder, setCancellingOrder] = useState(false);
+  const [receiptOrder, setReceiptOrder] = useState(null);
+  const [liveProducts, setLiveProducts] = useState(() => getCachedProducts({ activeOnly: true }));
+
+  useEffect(() => {
+    let active = true;
+    fetchLiveProducts({ activeOnly: true }).then((rows) => {
+      if (active && Array.isArray(rows) && rows.length) setLiveProducts(rows);
+    });
+    const unsub = subscribeProductCatalog(
+      (rows) => {
+        if (active && Array.isArray(rows) && rows.length) setLiveProducts(rows);
+      },
+      { activeOnly: true }
+    );
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
   const cameraRef = useRef(null);
   const galleryRef = useRef(null);
   const touchStart = useRef(null);
@@ -514,9 +560,13 @@ export default function StaffOperations({ onLogout, staffSession }) {
     }
 
     const arrangement = sale.ownership === 'sold' ? 'purchase' : sale.ownership === 'lent' ? 'returnable' : 'refill';
-    const itemList = entries.map(([sizeId, quantity]) => ({ sizeId, quantity: Number(quantity) }));
+    const itemList = entries.map(([sizeId, quantity]) => ({
+      sizeId,
+      quantity: Number(quantity),
+      unitPrice: getDynamicUnitPrice(sizeId, sale.ownership, arrangement, liveProducts)
+    }));
     const totalQty = itemList.reduce((sum, it) => sum + it.quantity, 0);
-    const itemsSubtotal = itemList.reduce((sum, it) => sum + it.quantity * getUnitPrice(it.sizeId, sale.ownership, arrangement), 0);
+    const itemsSubtotal = itemList.reduce((sum, it) => sum + it.quantity * it.unitPrice, 0);
     const deliveryFee = isInstantWalkIn || isCounterDropoffPickup || sale.service === 'Drop-off for Later Pickup' ? 0 : Math.max(0, Number(sale.deliveryFee) || 0);
     const amount = itemsSubtotal + deliveryFee;
     const createdAtISO = new Date().toISOString();
@@ -585,6 +635,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
           customer: walkInRecord.customer,
           amount,
           paymentMethod: sale.paymentMethod,
+          order: walkInRecord,
           headline: 'Walk-in Sale Completed Instantly',
           destinationLabel: 'Completed History & My Tasks → Completed Orders',
           primaryTarget: 'history',
@@ -636,6 +687,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
           customer: queuedRecord.customer,
           amount,
           paymentMethod: sale.paymentMethod,
+          order: queuedRecord,
           headline: isCounterDropoffDelivery ? 'Counter Drop-off Queued for Delivery' : 'Order Added to Operations Queue',
           destinationLabel: targetQueueLabel,
           primaryTarget: collectionRequired ? 'queue:collection' : 'queue:refill',
@@ -655,10 +707,21 @@ export default function StaffOperations({ onLogout, staffSession }) {
     }
   };
 
-  const completedStaff = orders.filter(
-    (o) =>
-      (o.deliveredBy === currentStaffId || o.tripId || o.releasedBy === currentStaffId || o.stage === 'walkin_completed') &&
-      ['delivered', 'picked', 'walkin_completed', 'failed'].includes(o.stage)
+  const completedStaff = useMemo(
+    () =>
+      consolidateOrderHistory(
+        orders.filter(
+          (o) =>
+            (o.deliveredBy === currentStaffId ||
+              o.tripId ||
+              o.releasedBy === currentStaffId ||
+              o.cancelledBy === (staffSession?.label || currentStaffId) ||
+              o.stage === 'walkin_completed' ||
+              isOrderCancelled(o)) &&
+            (['delivered', 'picked', 'walkin_completed', 'failed'].includes(o.stage) || isOrderCancelled(o))
+        )
+      ),
+    [orders, currentStaffId, staffSession?.label]
   );
   const mine = orders.filter(
     (o) => o.claimedBy === currentStaffId && ['collectionClaimed', 'collectionTransit', 'refilling', 'delivery', 'out'].includes(o.stage)
@@ -913,6 +976,76 @@ export default function StaffOperations({ onLogout, staffSession }) {
     if (reason === null || !reason.trim()) return;
     update([id], { stage: 'failed', issueReason: reason.trim(), failedAt: now() }, `Delivery issue recorded for ${id}.`);
   };
+  const openCancelOrder = (id) => {
+    setCancelTargetId(id);
+    setCancelReason(DEFAULT_CANCEL_REASON);
+    setCancelNote('');
+  };
+  const confirmCancelDelivery = async () => {
+    if (!cancelTargetId || cancellingOrder) return;
+    const targetOrd = orders.find((o) => o.id === cancelTargetId);
+    if (!targetOrd) {
+      setCancelTargetId(null);
+      return;
+    }
+    const cleanReason = String(cancelReason || DEFAULT_CANCEL_REASON).trim() || DEFAULT_CANCEL_REASON;
+    const actorLabel = staffSession?.label || currentStaffId;
+    const nowIso = new Date().toISOString();
+    const mergedNotes = buildCancellationNote(targetOrd.notes, cleanReason, cancelNote, actorLabel);
+    const nextSteps = [...new Set([...getOrderProcessSteps(targetOrd), 'Cancelled'])];
+    setCancellingOrder(true);
+    try {
+      const syncResult = await managementDataAdapter.completeMyTaskWithOfflineSupport({
+        client_event_id: makeClientEventId('cancel', cancelTargetId),
+        type: 'delivery_cancel',
+        orderId: cancelTargetId,
+        actorName: actorLabel,
+        action: 'order_cancelled',
+        patch: {
+          status: 'Cancelled',
+          assigned: currentStaffId,
+          actualCashCollected: 0,
+          cancelReason: cleanReason,
+          cancelledBy: actorLabel,
+          cancelledAt: nowIso,
+          processSteps: nextSteps,
+          notes: mergedNotes
+        }
+      });
+      update(
+        [cancelTargetId],
+        {
+          stage: 'failed',
+          status: 'Cancelled',
+          issueReason: cleanReason,
+          cancelReason: cleanReason,
+          cancelledBy: actorLabel,
+          cancelledAt: now(),
+          failedAt: now(),
+          cashCollected: 0,
+          remittance: 'Cancelled / No Cash',
+          processSteps: nextSteps,
+          notes: mergedNotes
+        },
+        syncResult?.queued
+          ? `Order ${cancelTargetId} cancelled (${cleanReason}) — queued for sync on reconnect.`
+          : `Order ${cancelTargetId} cancelled (${cleanReason}).`
+      );
+      if (cameraOrder === cancelTargetId) {
+        setCameraOrder(null);
+        setPhoto(null);
+      }
+      if (detail === cancelTargetId) {
+        setDetail(null);
+      }
+      setCancelTargetId(null);
+      setCancelNote('');
+    } catch (err) {
+      setNotice(err?.message || `Could not cancel order ${cancelTargetId}.`);
+    } finally {
+      setCancellingOrder(false);
+    }
+  };
   const closeTrip = (id) => {
     const trip = trips.find((t) => t.id === id);
     if (!trip || trip.orderIds.some((orderId) => orders.some((o) => o.id === orderId && o.stage === 'out'))) {
@@ -923,9 +1056,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
     notify('Delivery trip finished. Submit COD cash remittance under Completed Orders.');
   };
   const startProof = (id) => {
-    const ord = orders.find((o) => o.id === id);
     setCameraOrder(id);
-    setCash(ord?.paymentStatus === 'Paid' ? '0' : String(ord?.amount || ''));
     setRemarks('');
     setPhoto(null);
     setProofError('');
@@ -937,16 +1068,12 @@ export default function StaffOperations({ onLogout, staffSession }) {
       setProofError('Choose a delivery proof photo before completion.');
       return;
     }
-    const parsed = Number(cash);
-    if (String(cash).trim() === '' || !Number.isFinite(parsed) || parsed < 0) {
-      setProofError('Enter actual COD cash collected (0 if prepaid; negative values are not allowed).');
-      return;
-    }
+    const targetOrd = orders.find((o) => o.id === cameraOrder);
+    const exactCash = getExactCodAmount(targetOrd);
     setProofSaving(true);
     setProofError('');
     try {
       await saveLocalProof(cameraOrder, photo);
-      const targetOrd = orders.find((o) => o.id === cameraOrder);
       const deliveredQty = getOrderQuantity(targetOrd);
       const proofDataUrl = await blobToDataUrl(photo);
       const syncResult = await managementDataAdapter.completeMyTaskWithOfflineSupport({
@@ -958,10 +1085,10 @@ export default function StaffOperations({ onLogout, staffSession }) {
         proofDataUrl,
         patch: {
           status: 'Delivered',
-          paymentStatus: parsed > 0 ? 'Paid' : targetOrd?.paymentStatus,
+          paymentStatus: exactCash > 0 ? 'Paid' : targetOrd?.paymentStatus,
           assigned: currentStaffId,
           actualDeliveredQty: deliveredQty,
-          actualCashCollected: parsed,
+          actualCashCollected: exactCash,
           notes: remarks ? `${targetOrd?.notes ? `${targetOrd.notes} | ` : ''}POD: ${remarks}` : targetOrd?.notes
         }
       });
@@ -969,25 +1096,26 @@ export default function StaffOperations({ onLogout, staffSession }) {
         [cameraOrder],
         {
           stage: 'delivered',
+          status: 'Delivered',
           deliveredBy: currentStaffId,
           deliveredAt: now(),
-          cashCollected: parsed,
+          cashCollected: exactCash,
           podRecorded: true,
           proofStorage: 'indexeddb',
           proofSavedAt: new Date().toISOString(),
           remarks,
-          remittance: parsed > 0 ? 'Awaiting Remittance' : 'Prepaid / No Cash'
+          remittance: exactCash > 0 ? 'Awaiting Remittance' : 'Prepaid / No Cash'
         },
         syncResult?.queued
-          ? `Delivered · ${cameraOrder} moved to Completed Orders (${formatMoney(parsed)} COD) — queued for sync on reconnect.`
-          : `Delivered · ${cameraOrder} moved to Completed Orders & COD Remittance (${formatMoney(parsed)} collected).`
+          ? `Delivered · ${cameraOrder} moved to Completed Orders (${formatMoney(exactCash)} COD) — queued for sync on reconnect.`
+          : `Delivered · ${cameraOrder} moved to Completed Orders & COD Remittance (${formatMoney(exactCash)} collected).`
       );
       setUnseenCompletedCount((n) => n + 1);
       setRecentDelivered({
         id: cameraOrder,
         customer: targetOrd?.customer || 'Customer',
         amount: targetOrd?.amount || 0,
-        cashCollected: parsed
+        cashCollected: exactCash
       });
       triggerHaptic('success');
       setCameraOrder(null);
@@ -1016,6 +1144,16 @@ export default function StaffOperations({ onLogout, staffSession }) {
     }
   };
 
+  const historyConsolidated = useMemo(
+    () =>
+      consolidateOrderHistory(
+        orders.filter(
+          (o) => ['delivered', 'picked', 'walkin_completed', 'failed'].includes(o.stage) || isOrderCancelled(o)
+        )
+      ),
+    [orders]
+  );
+
   const detailOrder = orders.find((o) => o.id === detail);
   const list =
     page === 'tasks'
@@ -1029,7 +1167,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
               : ['delivery', 'out'].includes(o.stage)
       )
       : page === 'history'
-        ? orders.filter((o) => ['delivered', 'picked', 'walkin_completed', 'failed'].includes(o.stage))
+        ? historyConsolidated.filter((o) => matchesHistoryProcessFilter(o, historyFilter))
         : page === 'queue'
           ? tab === 'all'
             ? [...collection, ...pending, ...ready, ...pickup]
@@ -1050,12 +1188,14 @@ export default function StaffOperations({ onLogout, staffSession }) {
       list
         .filter(
           (o) =>
-            `${o.id} ${o.customer} ${o.gallonLabel || ''} ${o.address || ''} ${o.source}`.toLowerCase().includes(search.toLowerCase()) &&
-            (stageFilter === 'all' || (stageFilter === 'overdue' ? elapsed(o, clock).mins > 15 : stageGroup(o) === stageFilter))
+            matchesOrderSearch(o, search) &&
+            (page === 'history' ||
+              stageFilter === 'all' ||
+              (stageFilter === 'overdue' ? elapsed(o, clock).mins > 15 : stageGroup(o) === stageFilter))
         )
         .slice()
         .sort((a, b) => (sortOrder === 'oldest' ? elapsed(b, clock).mins - elapsed(a, clock).mins : elapsed(a, clock).mins - elapsed(b, clock).mins)),
-    [list, search, clock, sortOrder, stageFilter]
+    [list, search, clock, sortOrder, stageFilter, page]
   );
 
   const title =
@@ -1434,10 +1574,10 @@ export default function StaffOperations({ onLogout, staffSession }) {
                                 aria-label={`Add ${item.quantity || 1} ${item.label || prod?.label} to POS`}
                               >
                                 <span className="staffapp-quick-pos-content">
-                                  {quickProductImage(item.id) && <img className="staffapp-quick-pos-image" src={quickProductImage(item.id)} alt="" loading="lazy" />}
+                                  {quickProductImage(item.id, liveProducts) && <img className="staffapp-quick-pos-image" src={quickProductImage(item.id, liveProducts)} alt="" loading="lazy" />}
                                   <span className="staffapp-quick-pos-copy">
-                                    <strong><FiPlus aria-hidden="true" /> {item.label || prod?.label}</strong>
-                                    <small className="tnum">{formatMoney(getUnitPrice(item.id, 'own', 'refill'))} × {item.quantity}</small>
+                                    <strong><FiPlus aria-hidden="true" /> {item.label || resolveDynamicProduct(item.id, liveProducts)?.name || prod?.label}</strong>
+                                    <small className="tnum">{formatMoney(getDynamicUnitPrice(item.id, 'own', 'refill', liveProducts))} × {item.quantity}</small>
                                   </span>
                                 </span>
                               </button>
@@ -1545,8 +1685,25 @@ export default function StaffOperations({ onLogout, staffSession }) {
               )}
               <label className="staffapp-search">
                 <FiSearch />
-                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search order, customer, gallon label or address" aria-label="Search orders" />
+                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search Order Ref (e.g. AB-411086), customer, gallon label or address" aria-label="Search orders" />
               </label>
+              {page === 'history' && (
+                <div className="ab-history-filter-bar" role="group" aria-label="Filter completed history by process">
+                  {HISTORY_PROCESS_FILTERS.map((chip) => {
+                    const count = historyConsolidated.filter((o) => matchesHistoryProcessFilter(o, chip)).length;
+                    return (
+                      <button
+                        key={chip}
+                        type="button"
+                        className={'ab-history-chip' + (historyFilter === chip ? ' is-active' : '')}
+                        onClick={() => setHistoryFilter(chip)}
+                      >
+                        {chip} <span className="tnum">({count})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               {page === 'tasks' && (
                 <StaffTripWorkspace
                   assigned={mine}
@@ -1560,8 +1717,10 @@ export default function StaffOperations({ onLogout, staffSession }) {
                   onDetails={setDetail}
                   onCloseTrip={closeTrip}
                   onIssue={reportDeliveryIssue}
+                  onCancelOrder={openCancelOrder}
                   onSubmitRemittance={submitRemittance}
                   onOpenMap={setMapOrder}
+                  onViewReceipt={setReceiptOrder}
                   requestedTab={requestedTasksTab}
                   unseenCompletedCount={unseenCompletedCount}
                   recentCompletedId={recentDelivered?.id || ''}
@@ -1625,14 +1784,18 @@ export default function StaffOperations({ onLogout, staffSession }) {
                           <span className="gallon-tag">{o.gallonLabel}</span>
                         </div>
                       )}
+                      <OrderMetaStrip order={o} compact />
                       <div className="staffapp-compact-row staffapp-compact-meta">
                         <span>{orderItems(o)} · <b className="tnum">{formatMoney(o.amount)}</b></span>
-                        <span className={elapsed(o, clock).mins > 15 && !['delivered', 'picked', 'walkin_completed'].includes(o.stage) ? 'staffapp-overdue' : ''}>
+                        <span className={elapsed(o, clock).mins > 15 && !['delivered', 'picked', 'walkin_completed', 'failed'].includes(o.stage) ? 'staffapp-overdue' : ''}>
                           {formatShortTimestamp(o.createdAtISO || o.createdAt)} · {elapsed(o, clock).label}
                         </span>
                       </div>
                       <div className="staffapp-compact-row staffapp-compact-actions">
                         <button type="button" className="staffapp-secondary" onClick={() => setDetail(o.id)}>Details <FiChevronDown /></button>
+                        <button type="button" className="staffapp-secondary" onClick={() => setReceiptOrder(o)}>
+                          <FiFileText /> Receipt
+                        </button>
                         {(o.address || o.latitude != null || o.service === 'Delivery') && (
                           <button type="button" className="staffapp-secondary ab-map-trigger-btn" onClick={() => setMapOrder(o)} title="View route, address & contact info">
                             <FiMapPin /> Map
@@ -1673,6 +1836,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
           {page === 'pos' && (
             <StaffPOS
               sale={sale}
+              products={liveProducts}
               onChange={setSale}
               onSave={saveSale}
               onClear={() => setSale(initialStaffSale())}
@@ -1680,6 +1844,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
               online={online}
               lastCompletedSale={lastCompletedSale}
               onOpenDestination={jumpToPosDestination}
+              onViewReceipt={setReceiptOrder}
               onDismissLastSale={() => setLastCompletedSale(null)}
             />
           )}
@@ -1932,6 +2097,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
               <button type="button" aria-label="Close" onClick={() => { setDetail(null); setCameraOrder(null); setPhoto(null); }}><FiX /></button>
             </div>
             <div className="staffapp-sheet-row"><b>Customer</b><span>{detailOrder.customer}</span></div>
+            <OrderMetaStrip order={detailOrder} />
             {detailOrder.gallonLabel && <div className="staffapp-sheet-row"><b>Gallon Label</b><span className="gallon-tag">{detailOrder.gallonLabel}</span></div>}
             <div className="staffapp-sheet-row"><b>Contact</b><span>{detailOrder.phone || 'Not provided'}</span></div>
             <div className="staffapp-sheet-row"><b>Items</b><span>{orderItems(detailOrder)}</span></div>
@@ -1954,7 +2120,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
             {cameraOrder && (
               <div className="staffapp-proof">
                 <h3>Proof of Delivery</h3>
-                <p>Capture or choose a handover photo, then confirm actual COD cash received.</p>
+                <p>Capture or choose a handover photo to confirm delivery with the exact order amount.</p>
                 <div className="staffapp-proof-choices">
                   <button type="button" className="staffapp-secondary" onClick={() => cameraRef.current?.click()}><FiCamera /> Take Photo</button>
                   <button type="button" className="staffapp-secondary" onClick={() => galleryRef.current?.click()}><FiPackage /> Choose from Gallery</button>
@@ -1962,43 +2128,16 @@ export default function StaffOperations({ onLogout, staffSession }) {
                 <input ref={cameraRef} hidden type="file" accept="image/*" capture="environment" onChange={(e) => { setProofError(''); setPhoto(e.target.files?.[0] || null); e.target.value = ''; }} aria-label="Capture proof with camera" />
                 <input ref={galleryRef} hidden type="file" accept="image/*" onChange={(e) => { setProofError(''); setPhoto(e.target.files?.[0] || null); e.target.value = ''; }} aria-label="Select proof from gallery" />
                 {photo && <span className="staffapp-photo-ok"><FiCheck /> Selected: {photo.name}</span>}
-                <label>
-                  COD cash collected (₱)
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={cash}
-                    onChange={(e) => {
-                      setProofError('');
-                      setCash(e.target.value);
-                    }}
-                    placeholder="Enter actual cash received"
-                  />
-                </label>
                 {(() => {
-                  const expectedCash = detailOrder.paymentStatus === 'Paid' ? 0 : Number(detailOrder.amount || 0);
-                  const rawBlank = String(cash).trim() === '';
-                  const entered = rawBlank ? NaN : Number(cash);
-                  const diff = Number.isFinite(entered) ? entered - expectedCash : null;
+                  const exactCash = getExactCodAmount(detailOrder);
                   return (
                     <div className="staffapp-cod-helper" role="status">
-                      <span className="tnum">
-                        {expectedCash === 0
-                          ? `Prepaid (${formatPaymentMethodLabel(detailOrder.paymentMethod || 'Cash')}) · Expected cash: ₱0`
-                          : `Expected: ${formatMoney(expectedCash)}`}
+                      <span>
+                        {exactCash === 0
+                          ? `Prepaid (${formatPaymentMethodLabel(detailOrder.paymentMethod || 'Cash')})`
+                          : 'COD Cash to Collect (Exact Amount)'}
                       </span>
-                      {rawBlank ? (
-                        <strong className="is-warn">Enter 0 if no cash was collected</strong>
-                      ) : !Number.isFinite(entered) || entered < 0 ? (
-                        <strong className="is-warn">Amount cannot be negative</strong>
-                      ) : diff === 0 ? (
-                        <strong className="is-exact">Exact amount</strong>
-                      ) : diff > 0 ? (
-                        <strong className="is-over tnum">Tip / Overpayment: +{formatMoney(diff)}</strong>
-                      ) : (
-                        <strong className="is-short tnum">Short / Uncollected: -{formatMoney(Math.abs(diff))}</strong>
-                      )}
+                      <strong className="is-exact tnum">{formatMoney(exactCash)}</strong>
                     </div>
                   );
                 })()}
@@ -2007,11 +2146,38 @@ export default function StaffOperations({ onLogout, staffSession }) {
                 <button type="button" className="staffapp-primary" onClick={saveDelivery} disabled={!photo || proofSaving}>
                   {proofSaving ? 'Saving proof…' : 'Confirm Delivered'}
                 </button>
+                <button
+                  type="button"
+                  className="staffapp-secondary"
+                  style={{ width: '100%', color: '#b42318', borderColor: 'rgba(180, 35, 24, 0.35)' }}
+                  disabled={proofSaving}
+                  onClick={() => openCancelOrder(cameraOrder)}
+                >
+                  <FiXCircle /> Cancel Order (No Receiver / Unavailable)
+                </button>
               </div>
+            )}
+            {!cameraOrder && ['out', 'delivery', 'ready', 'collection', 'collectionClaimed', 'collectionTransit'].includes(detailOrder.stage) && (
+              <button
+                type="button"
+                className="staffapp-secondary"
+                style={{ width: '100%', marginTop: 8, color: '#b42318', borderColor: 'rgba(180, 35, 24, 0.35)' }}
+                onClick={() => openCancelOrder(detailOrder.id)}
+              >
+                <FiXCircle /> Cancel Order (No Receiver / Unavailable)
+              </button>
             )}
             {detailOrder.stage === 'delivered' && detailOrder.proofStorage === 'indexeddb' && (
               <button type="button" className="staffapp-secondary" onClick={() => viewLocalProof(detailOrder.id)}>View saved proof photo</button>
             )}
+            <button
+              type="button"
+              className="staffapp-secondary"
+              style={{ width: '100%', marginTop: 8 }}
+              onClick={() => setReceiptOrder(detailOrder)}
+            >
+              <FiFileText /> View &amp; Download Receipt
+            </button>
             <button
               type="button"
               className="staffapp-secondary"
@@ -2038,6 +2204,61 @@ export default function StaffOperations({ onLogout, staffSession }) {
           </section>
         </div>
       )}
+
+      {cancelTargetId && (() => {
+        const cancelOrd = orders.find((o) => o.id === cancelTargetId);
+        return (
+          <div className="staffapp-overlay" onClick={() => { if (!cancellingOrder) setCancelTargetId(null); }}>
+            <section className="staffapp-sheet" role="dialog" aria-modal="true" aria-label="Cancel delivery order" onClick={(e) => e.stopPropagation()}>
+              <div className="staffapp-sheet-head">
+                <h2>Cancel Order</h2>
+                <button type="button" aria-label="Close cancel modal" disabled={cancellingOrder} onClick={() => setCancelTargetId(null)}><FiX /></button>
+              </div>
+              <p>
+                Cancel <strong>{cancelOrd ? formatOrderTitle(cancelOrd.customer, cancelOrd.id) : cancelTargetId}</strong> when no one is available to receive the delivery.
+              </p>
+              <div className="staffapp-proof">
+                <label>
+                  Cancellation Reason
+                  <select value={cancelReason} onChange={(e) => setCancelReason(e.target.value)}>
+                    {CANCEL_DELIVERY_REASONS.map((r) => (
+                      <option key={r} value={r}>{r}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Notes (optional)
+                  <textarea
+                    value={cancelNote}
+                    onChange={(e) => setCancelNote(e.target.value)}
+                    placeholder="e.g., Knocked and called twice, nobody home"
+                  />
+                </label>
+                <div className="staffapp-proof-choices">
+                  <button type="button" className="staffapp-secondary" disabled={cancellingOrder} onClick={() => setCancelTargetId(null)}>
+                    Keep Order
+                  </button>
+                  <button
+                    type="button"
+                    className="staffapp-primary"
+                    style={{ background: '#b42318', borderColor: '#b42318' }}
+                    disabled={cancellingOrder}
+                    onClick={confirmCancelDelivery}
+                  >
+                    <FiXCircle /> {cancellingOrder ? 'Cancelling…' : 'Confirm Cancel Order'}
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+        );
+      })()}
+
+      <DigitalReceiptModal
+        order={receiptOrder}
+        products={liveProducts}
+        onClose={() => setReceiptOrder(null)}
+      />
 
       <OrderLocationMapModal order={mapOrder} onClose={() => setMapOrder(null)} />
     </div>

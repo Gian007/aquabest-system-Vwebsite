@@ -7,7 +7,18 @@ import OrderWaterStep1 from './Component_Customer/OrderWaterStep1.jsx';
 import OrderDetailsStep2 from './Component_Customer/OrderDetailsStep2.jsx';
 import ReviewOrderStep3 from './Component_Customer/ReviewOrderStep3.jsx';
 import MyOrders from './Component_Customer/MyOrders.jsx';
-import { calculateOrderTotal, isDelivery } from './Component_Customer/orderData.js';
+import { isDelivery } from './Component_Customer/orderData.js';
+import {
+  buildCancellationNote,
+  canCustomerSelfCancel,
+  getCustomerCancelLockReason
+} from '../utils/orderStatusWorkflow.js';
+import {
+  fetchLiveProducts,
+  getCachedProducts,
+  getDynamicUnitPrice,
+  subscribeProductCatalog
+} from '../services/productCatalogService.js';
 import { canCustomerPlaceOrder, getCustomerSession, signOutCustomer, updateCustomerAddress, updateCustomerProfile } from '../services/customerAuth.js';
 import CustomerLocationPinPicker from '../components/CustomerLocationPinPicker.jsx';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
@@ -113,9 +124,27 @@ export default function CustomerWeb() {
   const [step, setStep] = useState(1);
   const [draft, setDraft] = useState(() => makeDraft(getCustomerSession()));
   const [orders, setOrders] = useState(() => readSavedOrders(getCustomerSession()));
+  const [liveProducts, setLiveProducts] = useState(() => getCachedProducts({ activeOnly: true }));
   const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const prevStatusesRef = useRef(new Map());
+
+  useEffect(() => {
+    let active = true;
+    fetchLiveProducts({ activeOnly: true }).then((rows) => {
+      if (active && Array.isArray(rows) && rows.length) setLiveProducts(rows);
+    });
+    const unsub = subscribeProductCatalog(
+      (rows) => {
+        if (active && Array.isArray(rows) && rows.length) setLiveProducts(rows);
+      },
+      { activeOnly: true }
+    );
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -191,8 +220,13 @@ export default function CustomerWeb() {
               )
               .map((o) => ({
                 id: o.id,
-                createdAt: o.date || String(o.createdAt || '').slice(0, 10),
+                orderNumber: o.orderNumber || o.id,
+                createdAt: o.created_at || o.createdAt || o.date,
+                date: o.date || String(o.createdAt || '').slice(0, 10),
                 customerId: o.customerId || customer.customerRecordId || customer.id,
+                customer: o.customer || customer.fullName,
+                phone: o.phone || customer.phone || '',
+                address: o.address || '',
                 gallonLabel: o.gallonLabel || customer.gallonLabel || '',
                 status: o.status,
                 paymentStatus: o.paymentStatus,
@@ -202,6 +236,13 @@ export default function CustomerWeb() {
                 arrangement: o.arrangement || 'refill',
                 deliveryFee: o.deliveryFee || 0,
                 totalAmount: o.amount,
+                amount: o.amount,
+                actualEmptiesCollected: o.actualEmptiesCollected,
+                notes: o.notes || '',
+                cancelReason: o.cancelReason || '',
+                cancelledBy: o.cancelledBy || '',
+                cancelledAt: o.cancelledAt || null,
+                processSteps: Array.isArray(o.processSteps) ? o.processSteps : [],
                 service: o.service === 'Collect & Return (Same Bottles)' ? 'pickup-return' : o.service === 'Drop-off for Later Pickup' ? 'dropoff-pickup' : 'delivery',
                 items: o.items || []
               }))
@@ -299,10 +340,15 @@ export default function CustomerWeb() {
       const arrangement = draft.ownership === 'sold' ? 'purchase' : draft.ownership === 'lent' ? 'returnable' : 'refill';
       const delivery = isDelivery(draft.service);
       const deliveryFee = delivery ? Math.max(0, Number(draft.deliveryFee || 0)) : 0;
-      const totalAmount = calculateOrderTotal(draft.quantities, draft.ownership, arrangement, deliveryFee);
       const itemList = Object.entries(draft.quantities)
         .filter(([, quantity]) => Number(quantity) > 0)
-        .map(([sizeId, quantity]) => ({ sizeId, quantity: Number(quantity) }));
+        .map(([sizeId, quantity]) => ({
+          sizeId,
+          quantity: Number(quantity),
+          unitPrice: getDynamicUnitPrice(sizeId, draft.ownership, arrangement, liveProducts)
+        }));
+      const itemsSubtotal = itemList.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
+      const totalAmount = itemsSubtotal + (itemsSubtotal > 0 ? deliveryFee : 0);
 
       const serviceName =
         draft.service === 'pickup-return'
@@ -428,6 +474,44 @@ export default function CustomerWeb() {
     } finally {
       setSavingAddress(false);
     }
+  };
+
+  const handleCancelOrder = async (order, reason, note = '') => {
+    if (!order || !canCustomerSelfCancel(order)) {
+      const msg = getCustomerCancelLockReason(order) || 'Order is already in progress — contact station staff or manager for changes.';
+      setNotice(msg);
+      throw new Error(msg);
+    }
+    const cleanReason = String(reason || 'Changed mind / Ordered by mistake').trim();
+    const nowIso = new Date().toISOString();
+    const mergedNotes = buildCancellationNote(order.notes, cleanReason, note, 'Customer');
+
+    if (!managementDataAdapter.isDemo) {
+      await managementDataAdapter.cancelCustomerOrder(order.id, {
+        reason: cleanReason,
+        note,
+        existingNotes: order.notes || ''
+      });
+    } else {
+      await managementDataAdapter.cancelCustomerOrder(order.id, { reason: cleanReason, note });
+    }
+
+    setOrders((current) =>
+      current.map((o) =>
+        o.id === order.id
+          ? {
+              ...o,
+              status: 'Cancelled',
+              cancelReason: cleanReason,
+              cancelledBy: 'Customer',
+              cancelledAt: nowIso,
+              notes: mergedNotes,
+              processSteps: [...new Set([...(o.processSteps || []), 'Cancelled'])]
+            }
+          : o
+      )
+    );
+    setNotice(`Order ${order.id} was cancelled and moved to Order History.`);
   };
 
   const handleSaveAccount = async (profile) => {
@@ -570,7 +654,7 @@ export default function CustomerWeb() {
                 <button type="button" onClick={goOrders}>My Orders</button>
               </div>
             )}
-            {step === 1 && <OrderWaterStep1 draft={draft} updateDraft={updateDraft} onNext={() => moveStep(2)} />}
+            {step === 1 && <OrderWaterStep1 draft={draft} products={liveProducts} updateDraft={updateDraft} onNext={() => moveStep(2)} />}
             {step === 2 && (
               <OrderDetailsStep2
                 draft={draft}
@@ -583,6 +667,7 @@ export default function CustomerWeb() {
             {step === 3 && (
               <ReviewOrderStep3
                 draft={draft}
+                products={liveProducts}
                 canPlaceOrder={isVerified}
                 submitting={submitting}
                 onVerifyEmail={openVerificationGate}
@@ -595,7 +680,17 @@ export default function CustomerWeb() {
           </>
         )}
 
-        {page === 'orders' && <MyOrders orders={orders} onBack={goHome} onNewOrder={() => startOrder()} onReorder={onReorder} />}
+        {page === 'orders' && (
+          <MyOrders
+            orders={orders}
+            products={liveProducts}
+            customer={customer}
+            onCancelOrder={handleCancelOrder}
+            onBack={goHome}
+            onNewOrder={() => startOrder()}
+            onReorder={onReorder}
+          />
+        )}
         {page === 'account' && (
           <CustomerAccountManagement
             customer={customer}

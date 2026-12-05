@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FiCamera, FiCheckCircle, FiClipboard, FiMapPin, FiTruck, FiWifiOff } from 'react-icons/fi';
+import { FiCamera, FiCheckCircle, FiClipboard, FiFileText, FiMapPin, FiTruck, FiWifiOff, FiXCircle } from 'react-icons/fi';
 import PesoIcon from '../components/PesoIcon.jsx';
+import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
 import { formatMoney, formatOrderTitle } from '../data/managerDemo.js';
+import { consolidateOrderHistory, isOrderCancelled } from '../utils/orderStatusWorkflow.js';
 
 const labelFor = (o) =>
   o.stage === 'collectionClaimed' || o.stage === 'collectionTransit' ? 'Collect' : o.stage === 'refilling' ? 'Refill' : 'Delivery';
@@ -28,8 +30,10 @@ export default function StaffTripWorkspace({
   onDetails,
   onCloseTrip,
   onIssue,
+  onCancelOrder,
   onSubmitRemittance,
   onOpenMap,
+  onViewReceipt,
   requestedTab = null,
   unseenCompletedCount = 0,
   recentCompletedId = '',
@@ -54,7 +58,13 @@ export default function StaffTripWorkspace({
   const available = visibleAssigned.filter((o) => o.stage === 'delivery');
   const selectedValid = available.filter((o) => selected.includes(o.id));
   const otherTasks = visibleAssigned.filter((o) => o.stage !== 'out');
-  const completedOrders = completed.filter((o) => ['delivered', 'picked', 'walkin_completed'].includes(o.stage));
+  const completedOrders = useMemo(
+    () =>
+      consolidateOrderHistory(
+        completed.filter((o) => ['delivered', 'picked', 'walkin_completed', 'failed'].includes(o.stage) || isOrderCancelled(o))
+      ),
+    [completed]
+  );
   const visibleTrips = useMemo(() => trips.slice().reverse(), [trips]);
   const availableKeys = available.map((o) => o.id).join('|');
 
@@ -113,6 +123,7 @@ export default function StaffTripWorkspace({
                         <span className="gallon-tag">{o.gallonLabel}</span>
                       </div>
                     )}
+                    <OrderMetaStrip order={o} compact />
                     <small>{o.quantity || o.items?.reduce((n, i) => n + i.quantity, 0)} containers · {formatMoney(o.amount)}</small>
                     {o.address && <small><FiMapPin /> {o.address}</small>}
                   </div>
@@ -120,6 +131,11 @@ export default function StaffTripWorkspace({
                     <button type="button" className="staffapp-primary" onClick={() => onComplete(o.id)}>
                       <FiCamera /> Confirm Delivered
                     </button>
+                    {onCancelOrder && (
+                      <button type="button" className="staffapp-secondary staffapp-danger-btn" onClick={() => onCancelOrder(o.id)}>
+                        <FiXCircle /> Cancel Order
+                      </button>
+                    )}
                     <button type="button" className="staffapp-secondary" onClick={() => onIssue(o.id)}>
                       Report Issue
                     </button>
@@ -218,9 +234,15 @@ export default function StaffTripWorkspace({
                         <span className="gallon-tag">{o.gallonLabel}</span>
                       </div>
                     )}
+                    <OrderMetaStrip order={o} compact />
                     <small>{stageLabel(o)}</small>
                   </div>
                   <div className="staffapp-mini-actions">
+                    {onViewReceipt && (
+                      <button type="button" className="staffapp-secondary" onClick={() => onViewReceipt(o)}>
+                        <FiFileText /> Receipt
+                      </button>
+                    )}
                     <button type="button" className="staffapp-secondary" onClick={() => onDetails(o.id)}>Details</button>
                     {onOpenMap && (o.address || o.latitude != null) && (
                       <button type="button" className="staffapp-secondary ab-map-trigger-btn" onClick={() => onOpenMap(o)}>
@@ -257,9 +279,10 @@ export default function StaffTripWorkspace({
                         <span className="gallon-tag">{o.gallonLabel}</span>
                       </div>
                     )}
+                    <OrderMetaStrip order={o} compact />
                     <small>
-                      {o.stage === 'delivered' ? 'Delivered' : o.stage === 'walkin_completed' ? 'Walk-in Counter' : 'Picked Up'} ·{' '}
-                      <span className="tnum">{formatMoney(o.stage === 'walkin_completed' ? o.amount : o.cashCollected || 0)}</span>
+                      {isOrderCancelled(o) ? 'Cancelled' : o.stage === 'delivered' ? 'Delivered' : o.stage === 'walkin_completed' ? 'Walk-in Counter' : 'Picked Up'} ·{' '}
+                      <span className="tnum">{formatMoney(isOrderCancelled(o) ? 0 : o.stage === 'walkin_completed' ? o.amount : o.cashCollected || 0)}</span>
                     </small>
                     <small>
                       {o.stage === 'delivered' && Number(o.cashCollected || 0) > 0
@@ -277,6 +300,11 @@ export default function StaffTripWorkspace({
                     )}
                     {o.remittance === 'Submitted to Manager' && (
                       <span className="staffapp-payment-badge"><FiCheckCircle /> Remitted</span>
+                    )}
+                    {onViewReceipt && (
+                      <button type="button" className="staffapp-secondary" onClick={() => onViewReceipt(o)}>
+                        <FiFileText /> Receipt
+                      </button>
                     )}
                     <button type="button" className="staffapp-secondary" onClick={() => onDetails(o.id)}>Details</button>
                   </div>

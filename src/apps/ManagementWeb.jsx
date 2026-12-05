@@ -3,11 +3,17 @@ import {
   FiHome, FiMonitor, FiClipboard, FiMenu, FiDroplet, FiTruck,
   FiPackage, FiCreditCard, FiBarChart2, FiUsers, FiPlus, FiMinus, FiArrowRight,
   FiCheckCircle, FiClock, FiX, FiAlertTriangle, FiActivity,
-  FiEdit3, FiSave, FiLogOut, FiBell, FiChevronDown, FiChevronRight, FiLayers, FiSliders, FiMapPin
+  FiEdit3, FiSave, FiLogOut, FiBell, FiChevronDown, FiChevronRight, FiLayers, FiSliders, FiMapPin, FiFileText, FiSearch
 } from 'react-icons/fi';
 import PesoIcon from '../components/PesoIcon.jsx';
 import logo from '../assets/AquaBest logo.png';
-import { BOTTLE_OWNERSHIP_CHOICES, bottleOptions, getUnitPrice } from './Component_Customer/orderData.js';
+import { BOTTLE_OWNERSHIP_CHOICES } from './Component_Customer/orderData.js';
+import {
+  fetchLiveProducts,
+  getCachedProducts,
+  getDynamicUnitPrice,
+  subscribeProductCatalog
+} from '../services/productCatalogService.js';
 import {
   AQUABEST_PRODUCTS,
   ASSET_LIFECYCLE_STATUSES,
@@ -23,7 +29,7 @@ import {
 import { useSmartScrollNav } from '../hooks/useSmartScrollNav.js';
 import ManagementHeaderActions from './ManagementHeaderActions.jsx';
 import ManagementNotifications from './ManagementNotifications.jsx';
-import { managementDataAdapter, loadDemoWorkspace } from '../services/managementDataAdapter.js';
+import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { consumeLaunchTarget, shareReceipt, syncNativeWidget, triggerHaptic } from '../services/nativeBridge.js';
 import OwnerOperations from './OwnerOperations.jsx';
 import SalesReports from './SalesReports.jsx';
@@ -34,8 +40,18 @@ import CustomerDirectory from './CustomerDirectory.jsx';
 import AdminPaymentSettings from './AdminPaymentSettings.jsx';
 import OfflineStatusBanner from '../components/OfflineStatusBanner.jsx';
 import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
+import DigitalReceiptModal from '../components/DigitalReceiptModal.jsx';
+import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
 import UnifiedOrderDetailModal from '../components/UnifiedOrderDetailModal.jsx';
-import { unifiedStatusToDbStatus } from '../utils/orderStatusWorkflow.js';
+import {
+  HISTORY_PROCESS_FILTERS,
+  buildCancellationNote,
+  consolidateOrderHistory,
+  isOrderCancelled,
+  matchesHistoryProcessFilter,
+  matchesOrderSearch,
+  unifiedStatusToDbStatus
+} from '../utils/orderStatusWorkflow.js';
 import PaymentMethodSelector from '../components/PaymentMethodSelector.jsx';
 import { PaymentMethodIcon, formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
@@ -199,8 +215,8 @@ const today = () => new Date().toLocaleDateString('en-CA');
 export default function ManagementWeb({ role = 'manager', onLogout }) {
   const isOwner = role === 'owner';
   const isManager = !isOwner;
-  const isDemo = managementDataAdapter.isDemo;
-  const initialDemo = useMemo(() => (isDemo ? loadDemoWorkspace() : null), [isDemo]);
+  const isDemo = Boolean(managementDataAdapter.isDemo);
+  const initialDemo = null;
 
   const [page, setPage] = useState('dashboard');
   const [openGroups, setOpenGroups] = useState({
@@ -224,6 +240,8 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
   const [stockError, setStockError] = useState('');
   const [sale, setSale] = useState(initialSale);
   const [filter, setFilter] = useState('All');
+  const [orderProcessFilter, setOrderProcessFilter] = useState('All');
+  const [orderSearch, setOrderSearch] = useState('');
   const [selected, setSelected] = useState(null);
   const [notification, setNotification] = useState('');
   const [newStock, setNewStock] = useState({ id: 'purified_round5', type: 'IN', quantity: 1, reason: '' });
@@ -239,6 +257,25 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
   const [activityNotices, setActivityNotices] = useState(loadActivityNotices);
   const [lastPosOrder, setLastPosOrder] = useState(null);
   const [mapOrder, setMapOrder] = useState(null);
+  const [receiptOrder, setReceiptOrder] = useState(null);
+  const [liveProducts, setLiveProducts] = useState(() => getCachedProducts({ activeOnly: true }));
+
+  useEffect(() => {
+    let active = true;
+    fetchLiveProducts({ activeOnly: true }).then((rows) => {
+      if (active && Array.isArray(rows) && rows.length) setLiveProducts(rows);
+    });
+    const unsub = subscribeProductCatalog(
+      (rows) => {
+        if (active && Array.isArray(rows) && rows.length) setLiveProducts(rows);
+      },
+      { activeOnly: true }
+    );
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
 
   const pushActivityNotice = ({ title, description, target = 'queue', iconKind = 'order' }) => {
     const entry = {
@@ -391,11 +428,11 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
   const selectedQty = Object.values(sale.quantities).reduce((a, b) => a + (Number(b) || 0), 0);
   const selectedSubtotal = useMemo(
     () =>
-      bottleOptions.reduce(
-        (s, p) => s + (Number(sale.quantities[p.id]) || 0) * getUnitPrice(p.id, sale.ownership, saleArrangement),
+      liveProducts.reduce(
+        (s, p) => s + (Number(sale.quantities[p.id]) || 0) * getDynamicUnitPrice(p.id, sale.ownership, saleArrangement, liveProducts),
         0
       ),
-    [sale.quantities, sale.ownership, saleArrangement]
+    [sale.quantities, sale.ownership, saleArrangement, liveProducts]
   );
   const saleDeliveryFee = !needsSaleDeliveryFields ? 0 : Math.max(0, Number(sale.deliveryFee) || 0);
   const selectedTotal = selectedSubtotal + (selectedQty > 0 ? saleDeliveryFee : 0);
@@ -475,7 +512,11 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
         date: today(),
         items: Object.entries(sale.quantities)
           .filter(([, q]) => q > 0)
-          .map(([sizeId, quantity]) => ({ sizeId, quantity }))
+          .map(([sizeId, quantity]) => ({
+            sizeId,
+            quantity,
+            unitPrice: getDynamicUnitPrice(sizeId, sale.ownership, saleArrangement, liveProducts)
+          }))
       };
       const res = await managementDataAdapter.createOrder(payload);
       if (isDemo && res.workspace) {
@@ -503,6 +544,7 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
         customer: payload.customer,
         amount: selectedTotal,
         paymentMethod: formatPaymentMethodLabel(sale.paymentMethod),
+        order: res.order || { id: orderId, ...payload, amount: selectedTotal, status: isWalkInSale ? 'Completed' : 'Confirmed' },
         headline: isWalkInSale ? 'Walk-in Sale Completed Instantly' : isCounterDropoffDelivery ? 'Counter Drop-off Queued for Delivery' : 'Order Saved to Operations Queue',
         destinationLabel: destLabel,
         target: destTarget,
@@ -657,7 +699,25 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
     setTrips((prev) => prev.map((t) => (t.id === tripId ? { ...t, remittance: decision } : t)));
   };
 
-  const filtered = orders.filter((o) => filter === 'All' || (filter === 'Unpaid' ? o.paymentStatus !== 'Paid' && o.status !== 'Cancelled' : o.status === filter));
+  const consolidatedOrders = useMemo(() => consolidateOrderHistory(orders), [orders]);
+  const filtered = useMemo(
+    () =>
+      consolidatedOrders.filter((o) => {
+        const matchesStatus =
+          filter === 'All' ||
+          (filter === 'Unpaid'
+            ? o.paymentStatus !== 'Paid' && !isOrderCancelled(o)
+            : filter === 'Cancelled'
+              ? isOrderCancelled(o)
+              : o.status === filter);
+        return (
+          matchesStatus &&
+          matchesHistoryProcessFilter(o, orderProcessFilter) &&
+          matchesOrderSearch(o, orderSearch)
+        );
+      }),
+    [consolidatedOrders, filter, orderProcessFilter, orderSearch]
+  );
 
   const popupNotices = useMemo(() => {
     const list = activityNotices.map((a) => ({
@@ -933,6 +993,15 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
                     >
                       {lastPosOrder.buttonLabel} <FiArrowRight size={14} aria-hidden="true" />
                     </button>
+                    {lastPosOrder.order && (
+                      <button
+                        type="button"
+                        className="mgmt-btn secondary"
+                        onClick={() => setReceiptOrder(lastPosOrder.order)}
+                      >
+                        <FiFileText size={14} aria-hidden="true" /> View &amp; Download Receipt
+                      </button>
+                    )}
                   </div>
                 </section>
               )}
@@ -1018,14 +1087,14 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
                 <p className="mgmt-sub">
                   Verified Milan Residenze pricing: Purified ₱45, Alkaline ₱65, Ayala Commercial ₱45 (New Bottle + Water: ₱180 / ₱200).
                 </p>
-                {bottleOptions.map((p) => {
-                  const unitPrice = getUnitPrice(p.id, sale.ownership, saleArrangement);
+                {liveProducts.map((p) => {
+                  const unitPrice = getDynamicUnitPrice(p.id, sale.ownership, saleArrangement, liveProducts);
                   return (
                     <div className="mgmt-product" key={p.id}>
-                      <img src={p.image} alt={`${p.name} ${p.shape}`} />
+                      <img src={p.displayImage || p.image} alt={`${p.name} ${p.containerType || p.shape || ''}`} />
                       <div className="mgmt-product-info">
                         <strong>{p.name}</strong>
-                        <small>{p.shape} · <span className="tnum">{formatMoney(unitPrice)}</span></small>
+                        <small>{p.containerType || p.shape} · <span className="tnum">{formatMoney(unitPrice)}</span></small>
                       </div>
                       <div className="mgmt-qty">
                         <button type="button" onClick={() => updateQty(p.id, -1)} disabled={!sale.quantities[p.id]} aria-label={'Remove ' + p.name}><FiMinus /></button>
@@ -1084,13 +1153,13 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
 
               <div className="mgmt-summary" style={{ marginTop: 12 }}>
                 <strong>Transaction Summary</strong>
-                {bottleOptions
+                {liveProducts
                   .filter((p) => (sale.quantities[p.id] || 0) > 0)
                   .map((p) => {
-                    const unitPrice = getUnitPrice(p.id, sale.ownership, saleArrangement);
+                    const unitPrice = getDynamicUnitPrice(p.id, sale.ownership, saleArrangement, liveProducts);
                     return (
                       <div key={p.id}>
-                        <span>{p.name} · {p.shape} × {sale.quantities[p.id]}</span>
+                        <span>{p.name} · {p.containerType || p.shape} × {sale.quantities[p.id]}</span>
                         <b className="tnum">{formatMoney(sale.quantities[p.id] * unitPrice)}</b>
                       </div>
                     );
@@ -1112,30 +1181,61 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
 
           {page === 'orders' && (
             <>
-              <Heading kicker="Centralized order register" title="Orders" subtitle="Online, walk-in, Messenger, and phone orders with gallon label tracking." />
+              <Heading kicker="Centralized order register" title="Orders &amp; History" subtitle="One consolidated card per Order Reference with process trail, payment status, and offline digital receipts." />
+              <div className="mgmt-field" style={{ marginBottom: 10 }}>
+                <label className="staffapp-search" style={{ margin: 0 }}>
+                  <FiSearch aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={orderSearch}
+                    onChange={(e) => setOrderSearch(e.target.value)}
+                    placeholder="Search Order Ref (e.g. AB-411086), customer, gallon label or address"
+                    aria-label="Search orders"
+                  />
+                </label>
+              </div>
               <div className="mgmt-controls">
-                {['All', 'Pending Confirmation', 'Confirmed', 'Preparing', 'Out for Delivery', 'Completed', 'Unpaid'].map((f) => (
+                {['All', 'Pending Confirmation', 'Confirmed', 'Preparing', 'Out for Delivery', 'Completed', 'Cancelled', 'Unpaid'].map((f) => (
                   <button type="button" key={f} className={filter === f ? 'active' : ''} onClick={() => setFilter(f)}>{f}</button>
                 ))}
               </div>
+              <div className="ab-history-filter-bar" role="group" aria-label="Filter orders by process">
+                {HISTORY_PROCESS_FILTERS.map((chip) => {
+                  const count = consolidatedOrders.filter((o) => matchesHistoryProcessFilter(o, chip)).length;
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      className={'ab-history-chip' + (orderProcessFilter === chip ? ' is-active' : '')}
+                      onClick={() => setOrderProcessFilter(chip)}
+                    >
+                      {chip} <span className="tnum">({count})</span>
+                    </button>
+                  );
+                })}
+              </div>
               {filtered.slice(0, 60).map((o) => (
-                <article className="mgmt-card mgmt-order" key={o.id}>
+                <article className="mgmt-card mgmt-order" key={o.orderNumber || o.id}>
                   <div className="mgmt-order-head">
                     <strong className="ab-order-title" title={`${o.id} · ${o.customer}`}>
                       {formatOrderTitle(o.customer, o.id)}
                     </strong>
-                    <Pill>{o.status}</Pill>
+                    <Pill>{isOrderCancelled(o) ? 'Cancelled' : o.status}</Pill>
                   </div>
                   {o.gallonLabel && (
                     <div className="gallon-tag-row">
                       <span className="gallon-tag">{o.gallonLabel}</span>
                     </div>
                   )}
+                  <OrderMetaStrip order={o} />
                   <p>{o.source} · {o.service} · {formatShortTimestamp(o.created_at || o.createdAt || o.date)}</p>
                   <p>{orderSummary(o.items)}</p>
                   <div className="mgmt-order-actions">
                     <strong className="tnum">{formatMoney(o.amount)} <span className="mgmt-sub">({o.paymentStatus} · {formatPaymentMethodLabel(o.paymentMethod || 'Cash')})</span></strong>
                     <div className="mgmt-order-btn-group">
+                      <button type="button" className="mgmt-btn secondary" onClick={() => setReceiptOrder(o)}>
+                        <FiFileText /> Receipt
+                      </button>
                       {(o.service !== 'Walk-in' || o.address || o.latitude != null) && (
                         <button type="button" className="mgmt-btn secondary ab-map-trigger-btn" onClick={() => setMapOrder(o)}>
                           <FiMapPin /> Location &amp; Map
@@ -1378,7 +1478,9 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
               <>
                 <Field label="Container Product">
                   <select value={newStock.id} onChange={(e) => setNewStock((p) => ({ ...p, id: e.target.value }))}>
-                    {AQUABEST_PRODUCTS.map((p) => <option value={p.id} key={p.id}>{p.label} · {p.shape}</option>)}
+                    {(liveProducts.length ? liveProducts : AQUABEST_PRODUCTS).map((p) => (
+                      <option value={p.id} key={p.id}>{p.name || p.label} · {p.containerType || p.shape}</option>
+                    ))}
                   </select>
                 </Field>
                 <Field label="Movement Type">
@@ -1438,11 +1540,32 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
         onClose={() => setSelected(null)}
         onSave={handleSaveOrderDetails}
         onMarkPaid={applyPayment}
+        onCancelOrder={async (ord, reason, note) => {
+          const actorLabel = isOwner ? 'Owner / Admin' : 'Manager';
+          const nowIso = new Date().toISOString();
+          const mergedNotes = buildCancellationNote(ord.notes, reason, note, actorLabel);
+          await updateOrder(ord.id, {
+            status: 'Cancelled',
+            actualCashCollected: 0,
+            cancelReason: reason,
+            cancelledBy: actorLabel,
+            cancelledAt: nowIso,
+            notes: mergedNotes
+          });
+          setSelected(null);
+          setNotification(`Order ${ord.id} cancelled (${reason}).`);
+        }}
         onOpenMap={setMapOrder}
+        onViewReceipt={setReceiptOrder}
         onShareReceipt={async (ord, summaryText) => {
           const shared = await shareReceipt(ord, summaryText);
           setNotification(shared ? `Receipt shared / copied for ${formatOrderTitle(ord.customer, ord.id)}.` : 'Receipt ready.');
         }}
+      />
+      <DigitalReceiptModal
+        order={receiptOrder}
+        products={liveProducts}
+        onClose={() => setReceiptOrder(null)}
       />
       <OrderLocationMapModal order={mapOrder} onClose={() => setMapOrder(null)} />
     </div>

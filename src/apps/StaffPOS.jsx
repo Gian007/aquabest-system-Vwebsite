@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { FiArrowRight, FiCheckCircle, FiCloudOff, FiMinus, FiPlus, FiSave, FiTruck, FiX } from 'react-icons/fi';
-import { BOTTLE_OWNERSHIP_CHOICES, bottleOptions, getUnitPrice } from './Component_Customer/orderData.js';
+import { FiArrowRight, FiCheckCircle, FiCloudOff, FiFileText, FiMinus, FiPlus, FiSave, FiTruck, FiX } from 'react-icons/fi';
+import { BOTTLE_OWNERSHIP_CHOICES, bottleOptions } from './Component_Customer/orderData.js';
 import { formatMoney } from '../data/managerDemo.js';
+import { getDynamicUnitPrice } from '../services/productCatalogService.js';
 import PaymentMethodSelector from '../components/PaymentMethodSelector.jsx';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
 
@@ -72,6 +73,7 @@ export const initialStaffSale = () => ({
 
 export default function StaffPOS({
   sale,
+  products = null,
   onChange,
   onSave,
   onClear,
@@ -79,8 +81,10 @@ export default function StaffPOS({
   online = true,
   lastCompletedSale = null,
   onOpenDestination,
+  onViewReceipt,
   onDismissLastSale
 }) {
+  const catalog = Array.isArray(products) && products.length ? products : bottleOptions;
   const isWalkInSource = sale.source === 'Walk-in';
   const isInstantWalkIn = isWalkInSource && (!sale.service || sale.service === 'Walk-in');
   const isCounterDropoffDelivery = isWalkInSource && sale.service === 'Drop-off for Delivery';
@@ -153,8 +157,8 @@ export default function StaffPOS({
 
   const arrangement = sale.ownership === 'sold' ? 'purchase' : sale.ownership === 'lent' ? 'returnable' : 'refill';
   const qty = Object.values(sale.quantities).reduce((a, b) => a + (Number(b) || 0), 0);
-  const itemsSubtotal = bottleOptions.reduce(
-    (sum, p) => sum + (Number(sale.quantities[p.id]) || 0) * getUnitPrice(p.id, sale.ownership, arrangement),
+  const itemsSubtotal = catalog.reduce(
+    (sum, p) => sum + (Number(sale.quantities[p.id]) || 0) * getDynamicUnitPrice(p.id, sale.ownership, arrangement, catalog),
     0
   );
   const deliveryFee = !needsDeliveryFields ? 0 : Math.max(0, Number(sale.deliveryFee) || 0);
@@ -192,6 +196,15 @@ export default function StaffPOS({
                 onClick={() => onOpenDestination(lastCompletedSale.primaryTarget)}
               >
                 {lastCompletedSale.primaryButtonLabel} <FiArrowRight size={14} aria-hidden="true" />
+              </button>
+            )}
+            {onViewReceipt && lastCompletedSale.order && (
+              <button
+                type="button"
+                className="mgmt-btn secondary"
+                onClick={() => onViewReceipt(lastCompletedSale.order)}
+              >
+                <FiFileText size={14} aria-hidden="true" /> View &amp; Download Receipt
               </button>
             )}
             {onOpenDestination && lastCompletedSale.secondaryTarget && (
@@ -346,14 +359,14 @@ export default function StaffPOS({
               ? 'Store-Owned Lent rates applied (refill price; container logged as With Customer).'
               : 'Customer-Owned Refill rates applied (₱45 Purified / ₱65 Alkaline / ₱45 Ayala Commercial).'}
         </p>
-        {bottleOptions.map((p) => {
-          const unitPrice = getUnitPrice(p.id, sale.ownership, arrangement);
+        {catalog.map((p) => {
+          const unitPrice = getDynamicUnitPrice(p.id, sale.ownership, arrangement, catalog);
           return (
             <div className="mgmt-product" key={p.id}>
-              <img src={p.image} alt={`${p.name} ${p.shape}`} />
+              <img src={p.displayImage || p.image} alt={`${p.name} ${p.containerType || p.shape || ''}`} />
               <div className="mgmt-product-info">
                 <strong>{p.name}</strong>
-                <small>{p.shape} · <span className="tnum">{formatMoney(unitPrice)}</span></small>
+                <small>{p.containerType || p.shape} · <span className="tnum">{formatMoney(unitPrice)}</span></small>
               </div>
               <div className="mgmt-qty">
                 <button type="button" onClick={() => quantity(p.id, -1)} disabled={!sale.quantities[p.id]} aria-label={'Remove ' + p.name}>
@@ -406,13 +419,13 @@ export default function StaffPOS({
 
       <div className="mgmt-summary" style={{ marginTop: 12 }}>
         <strong>Transaction Summary</strong>
-        {bottleOptions
+        {catalog
           .filter((p) => (sale.quantities[p.id] || 0) > 0)
           .map((p) => {
-            const unitPrice = getUnitPrice(p.id, sale.ownership, arrangement);
+            const unitPrice = getDynamicUnitPrice(p.id, sale.ownership, arrangement, catalog);
             return (
               <div key={p.id}>
-                <span>{p.name} · {p.shape} × {sale.quantities[p.id]}</span>
+                <span>{p.name} · {p.containerType || p.shape} × {sale.quantities[p.id]}</span>
                 <b className="tnum">{formatMoney(sale.quantities[p.id] * unitPrice)}</b>
               </div>
             );

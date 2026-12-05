@@ -1,15 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FiAlertCircle, FiArrowRight, FiCamera, FiCheckCircle, FiClipboard, FiDroplet, FiMapPin, FiPackage, FiSearch, FiTruck, FiUsers, FiChevronDown, FiCheck, FiFilter, FiX } from 'react-icons/fi';
+import { FiAlertCircle, FiArrowRight, FiCamera, FiCheckCircle, FiClipboard, FiDroplet, FiFileText, FiMapPin, FiPackage, FiSearch, FiTruck, FiUsers, FiChevronDown, FiCheck, FiFilter, FiX, FiXCircle } from 'react-icons/fi';
 import PesoIcon from '../components/PesoIcon.jsx';
+import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
 import { formatMoney, formatOrderTitle, formatShortTimestamp, orderSummary } from '../data/managerDemo.js';
 import { STAFF_DEMO_KEYS } from '../services/staffDemoAdapter.js';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { saveLocalProof } from './staffProofStorage.js';
 import { formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
+import DigitalReceiptModal from '../components/DigitalReceiptModal.jsx';
 import UnifiedOrderDetailModal from '../components/UnifiedOrderDetailModal.jsx';
 import { shareReceipt } from '../services/nativeBridge.js';
-import { isActiveQueueOrder, unifiedStatusToStaffStage } from '../utils/orderStatusWorkflow.js';
+import {
+  CANCEL_DELIVERY_REASONS,
+  DEFAULT_CANCEL_REASON,
+  buildCancellationNote,
+  getExactCodAmount,
+  isActiveQueueOrder,
+  unifiedStatusToStaffStage
+} from '../utils/orderStatusWorkflow.js';
 import './managerControl.css';
 import './staffOperations.css';
 import './managerSimplified.css';
@@ -153,9 +162,11 @@ export default function ManagerSimplified({
   const [ownerCollectionCondition, setOwnerCollectionCondition] = useState('Good');
   const [ownerActionError, setOwnerActionError] = useState('');
   const [ownerDeliveryPhoto, setOwnerDeliveryPhoto] = useState(null);
-  const [ownerDeliveryCash, setOwnerDeliveryCash] = useState('');
   const [ownerDeliveryRemarks, setOwnerDeliveryRemarks] = useState('');
+  const [ownerCancelReason, setOwnerCancelReason] = useState(DEFAULT_CANCEL_REASON);
+  const [ownerCancelNote, setOwnerCancelNote] = useState('');
   const [ownerDeliverySaving, setOwnerDeliverySaving] = useState(false);
+  const [receiptOrder, setReceiptOrder] = useState(null);
 
   const refresh = () => {
     setStaffOrders(readList(STAFF_DEMO_KEYS.orders));
@@ -448,9 +459,76 @@ export default function ManagerSimplified({
     if (!isOwner || o.sourceWorkspace !== 'staff' || o.stage !== 'out') return;
     setOwnerAction({ id: o.id, type: 'delivery' });
     setOwnerDeliveryPhoto(null);
-    setOwnerDeliveryCash(o.paymentStatus === 'Paid' ? '0' : String(o.amount || ''));
     setOwnerDeliveryRemarks('');
     setOwnerActionError('');
+  };
+  const openOwnerCancel = (o) => {
+    if (!canEditOperations) return;
+    setOwnerAction({ id: o.id, type: 'cancel' });
+    setOwnerCancelReason(DEFAULT_CANCEL_REASON);
+    setOwnerCancelNote('');
+    setOwnerActionError('');
+  };
+  const cancelQueueOrder = async (ord, reason = DEFAULT_CANCEL_REASON, note = '') => {
+    if (!ord) return;
+    const cleanReason = String(reason || DEFAULT_CANCEL_REASON).trim() || DEFAULT_CANCEL_REASON;
+    const nowIso = new Date().toISOString();
+    const mergedNotes = buildCancellationNote(ord.notes, cleanReason, note, actor);
+    if (ord.sourceWorkspace === 'manager' && onChangeOrder) {
+      onChangeOrder(ord.id, {
+        status: 'Cancelled',
+        notes: mergedNotes,
+        actualCashCollected: 0,
+        cancelReason: cleanReason,
+        cancelledBy: actor,
+        cancelledAt: nowIso
+      });
+    } else {
+      try {
+        await managementDataAdapter.updateOrder(ord.id, {
+          status: 'Cancelled',
+          actualCashCollected: 0,
+          cancelReason: cleanReason,
+          cancelledBy: actor,
+          cancelledAt: nowIso,
+          notes: mergedNotes
+        });
+      } catch {
+        // Persist locally even if offline or demo order
+      }
+      saveStaffOrder(
+        ord.id,
+        {
+          stage: 'failed',
+          status: 'Cancelled',
+          issueReason: cleanReason,
+          cancelReason: cleanReason,
+          cancelledBy: actor,
+          cancelledAt: dateLabel(),
+          failedAt: dateLabel(),
+          cashCollected: 0,
+          remittance: 'Cancelled / No Cash',
+          notes: mergedNotes
+        },
+        `Order ${ord.id} cancelled (${cleanReason}).`
+      );
+    }
+    setStaffTask('');
+    setOwnerAction(null);
+    onNotice(`Order ${ord.id} cancelled (${cleanReason}).`);
+  };
+  const saveOwnerCancel = async () => {
+    const o = queue.find((x) => x.id === ownerAction?.id);
+    if (!o) return;
+    setOwnerDeliverySaving(true);
+    setOwnerActionError('');
+    try {
+      await cancelQueueOrder(o, ownerCancelReason, ownerCancelNote);
+    } catch (err) {
+      setOwnerActionError(err?.message || 'Could not cancel order.');
+    } finally {
+      setOwnerDeliverySaving(false);
+    }
   };
   const saveOwnerDelivery = async () => {
     const o = queue.find((x) => x.id === ownerAction?.id);
@@ -459,19 +537,25 @@ export default function ManagerSimplified({
       setOwnerActionError('Choose a delivery photo before completion.');
       return;
     }
-    const cash = Number(ownerDeliveryCash);
-    if (ownerDeliveryCash.trim() === '' || !Number.isFinite(cash) || cash < 0) {
-      setOwnerActionError('Enter actual COD cash collected (0 if prepaid).');
-      return;
-    }
+    const cash = getExactCodAmount(o);
     setOwnerDeliverySaving(true);
     setOwnerActionError('');
     try {
       await saveLocalProof(o.id, ownerDeliveryPhoto);
+      try {
+        await managementDataAdapter.updateOrder(o.id, {
+          status: 'Delivered',
+          paymentStatus: cash > 0 ? 'Paid' : o.paymentStatus,
+          actualCashCollected: cash,
+          notes: ownerDeliveryRemarks ? `${o.notes ? `${o.notes} | ` : ''}POD: ${ownerDeliveryRemarks}` : o.notes
+        });
+      } catch {
+        // Retain local completion when offline or local-only task
+      }
       const latest = readList(STAFF_DEMO_KEYS.orders);
       const next = latest.map((x) =>
         x.id === o.id
-          ? { ...x, stage: 'delivered', deliveredBy: actor, deliveredAt: dateLabel(), cashCollected: cash, podRecorded: true, proofStorage: 'indexeddb', proofSavedAt: new Date().toISOString(), remarks: ownerDeliveryRemarks, remittance: cash > 0 ? 'Awaiting Remittance' : 'Prepaid / No Cash', updatedAt: dateLabel() }
+          ? { ...x, stage: 'delivered', status: 'Delivered', deliveredBy: actor, deliveredAt: dateLabel(), cashCollected: cash, podRecorded: true, proofStorage: 'indexeddb', proofSavedAt: new Date().toISOString(), remarks: ownerDeliveryRemarks, remittance: cash > 0 ? 'Awaiting Remittance' : 'Prepaid / No Cash', updatedAt: dateLabel() }
           : x
       );
       if (!writeJson(STAFF_DEMO_KEYS.orders, next)) {
@@ -480,7 +564,7 @@ export default function ManagerSimplified({
       }
       setStaffOrders(next);
       setOwnerAction(null);
-      onNotice('Delivery completed with photo proof and COD cash recorded.');
+      onNotice(`Delivery completed with photo proof (${formatMoney(cash)} exact COD recorded).`);
     } catch (err) {
       setOwnerActionError(err?.message || 'Could not save delivery proof.');
     } finally {
@@ -615,6 +699,7 @@ export default function ManagerSimplified({
                 <span className="gallon-tag">{o.gallonLabel}</span>
               </div>
             )}
+            <OrderMetaStrip order={o} compact />
             <div className="staffapp-compact-row staffapp-compact-meta">
               <span>{o.items ? orderSummary(o.items) : `${quantity(o)} gallons`} · {o.address || o.service || 'Station'}</span>
               <span>{formatShortTimestamp(o.created_at || o.createdAt || o.date)}</span>
@@ -622,6 +707,9 @@ export default function ManagerSimplified({
             <div className="manager-staff-state"><small>{STATUS[o.stage] || o.stage} · {assigned(o)}</small></div>
             <div className="staffapp-compact-row staffapp-compact-actions">
               <button type="button" className="staffapp-secondary" onClick={() => openOrder(o)}>Details <FiChevronDown /></button>
+              <button type="button" className="staffapp-secondary" onClick={() => setReceiptOrder(o)}>
+                <FiFileText /> Receipt
+              </button>
               {(o.service !== 'Walk-in' || o.address || o.latitude != null) && (
                 <button type="button" className="staffapp-secondary ab-map-trigger-btn" onClick={() => setMapOrder(o)} title="View map, route & contact info">
                   <FiMapPin /> Map
@@ -639,6 +727,7 @@ export default function ManagerSimplified({
               {isOwner && o.sourceWorkspace === 'staff' && o.stage === 'out' && (
                 <>
                   <button type="button" className="staffapp-primary" onClick={() => openOwnerDelivery(o)}><FiCamera /> Confirm Delivery</button>
+                  <button type="button" className="staffapp-secondary" style={{ color: '#b42318', borderColor: 'rgba(180, 35, 24, 0.35)' }} onClick={() => openOwnerCancel(o)}><FiXCircle /> Cancel Order</button>
                   <button type="button" className="staffapp-secondary" onClick={() => reportOwnerDeliveryIssue(o)}>Report Issue</button>
                 </>
               )}
@@ -985,7 +1074,9 @@ export default function ManagerSimplified({
         onClose={() => setStaffTask('')}
         onSave={saveTaskDetails}
         onMarkPaid={markStaffTaskPaid}
+        onCancelOrder={cancelQueueOrder}
         onOpenMap={setMapOrder}
+        onViewReceipt={setReceiptOrder}
         onShareReceipt={async (ord, summaryText) => {
           const shared = await shareReceipt(ord, summaryText);
           onNotice(shared ? `Receipt shared / copied for ${formatOrderTitle(ord.customer, ord.id)}.` : 'Receipt ready.');
@@ -996,11 +1087,45 @@ export default function ManagerSimplified({
         <div className="manager-simple-overlay" role="presentation" onClick={() => { if (!ownerDeliverySaving) setOwnerAction(null); }}>
           <section className="manager-simple-sheet" role="dialog" aria-modal="true" aria-label="Task confirmation" onClick={(e) => e.stopPropagation()}>
             <div className="manager-control-order-head">
-              <h2>{ownerAction.type === 'collectionSite' ? 'Confirm Customer Collection' : ownerAction.type === 'collectionStation' ? 'Confirm Return to Station' : 'Confirm Delivery'}</h2>
+              <h2>
+                {ownerAction.type === 'collectionSite'
+                  ? 'Confirm Customer Collection'
+                  : ownerAction.type === 'collectionStation'
+                    ? 'Confirm Return to Station'
+                    : ownerAction.type === 'cancel'
+                      ? 'Cancel Delivery Order'
+                      : 'Confirm Delivery'}
+              </h2>
               <button type="button" className="manager-control-secondary" disabled={ownerDeliverySaving} onClick={() => setOwnerAction(null)}>Close</button>
             </div>
             <p><strong>{queue.find((x) => x.id === ownerAction.id)?.id} · {queue.find((x) => x.id === ownerAction.id)?.customer}</strong></p>
-            {ownerAction.type.startsWith('collection') ? (
+            {ownerAction.type === 'cancel' ? (
+              <>
+                <p className="manager-control-help">Cancel this order when no one is available to receive the delivery.</p>
+                <label className="manager-control-field">
+                  <span>Cancellation reason</span>
+                  <select value={ownerCancelReason} onChange={(e) => setOwnerCancelReason(e.target.value)}>
+                    {CANCEL_DELIVERY_REASONS.map((r) => (
+                      <option key={r} value={r}>{r}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="manager-control-field">
+                  <span>Note (optional)</span>
+                  <textarea value={ownerCancelNote} onChange={(e) => setOwnerCancelNote(e.target.value)} placeholder="e.g., No one answered at gate or phone" />
+                </label>
+                {ownerActionError && <p className="manager-control-error" role="alert">{ownerActionError}</p>}
+                <button
+                  type="button"
+                  className="manager-control-primary"
+                  style={{ background: '#b42318', borderColor: '#b42318' }}
+                  disabled={ownerDeliverySaving}
+                  onClick={saveOwnerCancel}
+                >
+                  <FiXCircle /> {ownerDeliverySaving ? 'Cancelling…' : 'Confirm Cancel Order'}
+                </button>
+              </>
+            ) : ownerAction.type.startsWith('collection') ? (
               <>
                 <label className="manager-control-field">
                   <span>{ownerAction.type === 'collectionSite' ? 'Gallons collected from customer' : 'Gallons received at station'}</span>
@@ -1025,32 +1150,17 @@ export default function ManagerSimplified({
                   <span>Delivery photo (required)</span>
                   <input type="file" accept="image/*" capture="environment" onChange={(e) => { setOwnerDeliveryPhoto(e.target.files?.[0] || null); setOwnerActionError(''); }} />
                 </label>
-                <label className="manager-control-field">
-                  <span>Actual COD cash collected (₱)</span>
-                  <input type="number" min="0" step="1" inputMode="decimal" value={ownerDeliveryCash} onChange={(e) => { setOwnerDeliveryCash(e.target.value); setOwnerActionError(''); }} placeholder="0" />
-                </label>
                 {(() => {
                   const target = queue.find((x) => x.id === ownerAction.id);
-                  const expected = target?.paymentStatus === 'Paid' ? 0 : Number(target?.amount || 0);
-                  const rawBlank = String(ownerDeliveryCash).trim() === '';
-                  const entered = rawBlank ? NaN : Number(ownerDeliveryCash);
-                  const diff = Number.isFinite(entered) ? entered - expected : null;
+                  const exactCash = getExactCodAmount(target);
                   return (
                     <div className="staffapp-cod-helper" role="status">
-                      <span className="tnum">
-                        {expected === 0 ? 'Prepaid · Expected cash: ₱0' : `Expected: ${formatMoney(expected)}`}
+                      <span>
+                        {exactCash === 0
+                          ? `Prepaid (${formatPaymentMethodLabel(target?.paymentMethod || 'Cash')})`
+                          : 'COD Cash to Collect (Exact Amount)'}
                       </span>
-                      {rawBlank ? (
-                        <strong className="is-warn">Enter 0 if no cash collected</strong>
-                      ) : !Number.isFinite(entered) || entered < 0 ? (
-                        <strong className="is-warn">Amount cannot be negative</strong>
-                      ) : diff === 0 ? (
-                        <strong className="is-exact">Exact amount</strong>
-                      ) : diff > 0 ? (
-                        <strong className="is-over tnum">Tip / Overpayment: +{formatMoney(diff)}</strong>
-                      ) : (
-                        <strong className="is-short tnum">Short / Uncollected: -{formatMoney(Math.abs(diff))}</strong>
-                      )}
+                      <strong className="is-exact tnum">{formatMoney(exactCash)}</strong>
                     </div>
                   );
                 })()}
@@ -1062,11 +1172,24 @@ export default function ManagerSimplified({
                 <button type="button" className="manager-control-primary" disabled={ownerDeliverySaving} onClick={saveOwnerDelivery}>
                   {ownerDeliverySaving ? 'Saving proof…' : 'Save Photo & Confirm Delivery'}
                 </button>
+                <button
+                  type="button"
+                  className="manager-control-secondary"
+                  style={{ width: '100%', marginTop: 8, color: '#b42318', borderColor: 'rgba(180, 35, 24, 0.35)' }}
+                  disabled={ownerDeliverySaving}
+                  onClick={() => {
+                    const target = queue.find((x) => x.id === ownerAction.id);
+                    if (target) openOwnerCancel(target);
+                  }}
+                >
+                  <FiXCircle /> Cancel Order (No Receiver / Unavailable)
+                </button>
               </>
             )}
           </section>
         </div>
       )}
+      <DigitalReceiptModal order={receiptOrder} onClose={() => setReceiptOrder(null)} />
       <OrderLocationMapModal order={mapOrder} onClose={() => setMapOrder(null)} />
     </div>
   );

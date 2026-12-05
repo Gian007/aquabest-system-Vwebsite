@@ -1,0 +1,250 @@
+.ab-receipt-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  background: rgba(9, 18, 36, 0.56);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.ab-receipt-modal {
+  width: 100%;
+  max-width: 440px;
+  max-height: 90vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #ffffff;
+  color: #112447;
+  border: 1px solid #d7e3f4;
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 20px 48px rgba(10, 24, 52, 0.24);
+}
+
+.ab-receipt-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.ab-receipt-kicker {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #244ea3;
+}
+
+.ab-receipt-head h2 {
+  margin: 2px 0 0;
+  font-size: 17px;
+  font-weight: 800;
+  color: #1b2f63;
+}
+
+.ab-receipt-head p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #5b6e8c;
+}
+
+.ab-receipt-close {
+  border: 1px solid #d7e3f4;
+  background: #f5f8fd;
+  color: #1b2f63;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.ab-receipt-paper {
+  background: #f8fbff;
+  border: 1px dashed #c2d4ec;
+  border-radius: 12px;
+  padding: 14px;
+  display: grid;
+  gap: 7px;
+}
+
+.ab-receipt-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.ab-receipt-row span {
+  color: #5b6e8c;
+  flex-shrink: 0;
+}
+
+.ab-receipt-row strong {
+  text-align: right;
+  color: #112447;
+  overflow-wrap: anywhere;
+}
+
+.ab-receipt-status.is-cancelled {
+  color: #b42318;
+}
+
+.ab-receipt-divider {
+  border: 0;
+  border-top: 1px dashed #c8d8ee;
+  margin: 4px 0;
+}
+
+.ab-receipt-items {
+  display: grid;
+  gap: 8px;
+}
+
+.ab-receipt-items-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #5b6e8c;
+}
+
+.ab-receipt-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.ab-receipt-item strong {
+  display: block;
+  color: #112447;
+}
+
+.ab-receipt-item small {
+  color: #5b6e8c;
+  font-size: 11px;
+}
+
+.ab-receipt-total {
+  font-size: 15px;
+  padding-top: 2px;
+}
+
+.ab-receipt-total strong {
+  color: #1b2f63;
+  font-size: 16px;
+}
+
+.ab-receipt-offline-note {
+  margin: 12px 0 0;
+  font-size: 11px;
+  color: #5b6e8c;
+  text-align: center;
+}
+
+.ab-receipt-saved {
+  margin: 8px 0 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: #0e7a52;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.ab-receipt-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.ab-receipt-btn {
+  flex: 1;
+  min-height: 40px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.ab-receipt-btn.primary {
+  border: 1px solid #244ea3;
+  background: #244ea3;
+  color: #ffffff;
+}
+
+.ab-receipt-btn.secondary {
+  border: 1px solid #c9d8ee;
+  background: #ffffff;
+  color: #1b2f63;
+}
+
+html[data-theme='dark'] .ab-receipt-modal {
+  background: #161b22;
+  color: #e6edf3;
+  border-color: #30363d;
+}
+
+html[data-theme='dark'] .ab-receipt-kicker {
+  color: #58a6ff;
+}
+
+html[data-theme='dark'] .ab-receipt-head h2,
+html[data-theme='dark'] .ab-receipt-row strong,
+html[data-theme='dark'] .ab-receipt-item strong,
+html[data-theme='dark'] .ab-receipt-total strong {
+  color: #e6edf3;
+}
+
+html[data-theme='dark'] .ab-receipt-head p,
+html[data-theme='dark'] .ab-receipt-row span,
+html[data-theme='dark'] .ab-receipt-items-head,
+html[data-theme='dark'] .ab-receipt-item small,
+html[data-theme='dark'] .ab-receipt-offline-note {
+  color: #8b949e;
+}
+
+html[data-theme='dark'] .ab-receipt-close {
+  background: #21262d;
+  border-color: #30363d;
+  color: #e6edf3;
+}
+
+html[data-theme='dark'] .ab-receipt-paper {
+  background: #0d1117;
+  border-color: #30363d;
+}
+
+html[data-theme='dark'] .ab-receipt-divider {
+  border-top-color: #30363d;
+}
+
+html[data-theme='dark'] .ab-receipt-status.is-cancelled {
+  color: #f87171;
+}
+
+html[data-theme='dark'] .ab-receipt-saved {
+  color: #3fb950;
+}
+
+html[data-theme='dark'] .ab-receipt-btn.secondary {
+  background: #21262d;
+  border-color: #30363d;
+  color: #e6edf3;
+}

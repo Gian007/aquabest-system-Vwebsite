@@ -1,19 +1,18 @@
 import { FiAlertTriangle, FiArrowLeft, FiCheckCircle, FiClipboard, FiCreditCard, FiEdit2, FiMapPin, FiTruck } from 'react-icons/fi';
 import {
-  selectedBottles,
+  bottleOptions,
   countBottles,
   serviceOptions,
   isDelivery,
-  getUnitPrice,
-  calculateLineTotal,
-  calculateOrderTotal,
   getPaymentMethodLabel,
   formatCustomerMoney
 } from './orderData.js';
+import { getDynamicUnitPrice } from '../../services/productCatalogService.js';
 import { PaymentMethodIcon } from '../../components/PaymentMethodIcons.jsx';
 
 export default function ReviewOrderStep3({
   draft,
+  products = null,
   canPlaceOrder = true,
   submitting = false,
   onVerifyEmail,
@@ -22,11 +21,17 @@ export default function ReviewOrderStep3({
   onEditDetails,
   onPlaceOrder
 }) {
+  const catalog = Array.isArray(products) && products.length ? products : bottleOptions;
   const arrangement = draft.ownership === 'sold' ? 'purchase' : draft.ownership === 'lent' ? 'returnable' : 'refill';
   const total = countBottles(draft.quantities);
   const delivery = isDelivery(draft.service);
   const deliveryFee = delivery ? Math.max(0, Number(draft.deliveryFee || 0)) : 0;
-  const totalAmount = calculateOrderTotal(draft.quantities, draft.ownership, arrangement, deliveryFee);
+  const pickedItems = catalog.filter((item) => (draft.quantities[item.id] || 0) > 0);
+  const itemsSubtotal = pickedItems.reduce(
+    (sum, item) => sum + (Number(draft.quantities[item.id]) || 0) * getDynamicUnitPrice(item.id, draft.ownership, arrangement, catalog),
+    0
+  );
+  const totalAmount = itemsSubtotal + (itemsSubtotal > 0 ? deliveryFee : 0);
   const availableServices = serviceOptions[draft.ownership] || serviceOptions.own;
   const selectedService = availableServices.find((s) => s.id === draft.service);
   const paymentLabel = getPaymentMethodLabel(draft.paymentMethod || 'Cash', delivery);
@@ -59,15 +64,15 @@ export default function ReviewOrderStep3({
           <h2><FiClipboard /> Order items</h2>
           <button type="button" onClick={onEditWater} className="edit-link"><FiEdit2 /> Edit</button>
         </div>
-        {selectedBottles(draft.quantities).map((item) => {
+        {pickedItems.map((item) => {
           const qty = draft.quantities[item.id];
-          const unitPrice = getUnitPrice(item.id, draft.ownership, arrangement);
-          const lineTotal = calculateLineTotal(item.id, qty, draft.ownership, arrangement);
+          const unitPrice = getDynamicUnitPrice(item.id, draft.ownership, arrangement, catalog);
+          const lineTotal = qty * unitPrice;
           return (
             <div className="review-item" key={item.id}>
-              <img src={item.image} alt="" />
+              <img src={item.displayImage || item.image} alt="" />
               <span>
-                <strong>{item.name} · {item.shape}</strong>
+                <strong>{item.name} · {item.containerType || item.shape}</strong>
                 <small>
                   {draft.ownership === 'own'
                     ? 'Customer-owned container (refill)'

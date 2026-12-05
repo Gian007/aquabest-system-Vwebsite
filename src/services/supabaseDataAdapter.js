@@ -66,6 +66,10 @@ function mapOrderRowToUi(row, itemsByOrderId = new Map()) {
     actualDeliveredQty: row.actual_delivered_qty,
     actualEmptiesCollected: row.actual_empties_collected,
     actualCashCollected: Math.round((Number(row.actual_cash_collected_cents) || 0) / 100),
+    cancelReason: row.cancel_reason || '',
+    cancelledBy: row.cancelled_by || '',
+    cancelledAt: row.cancelled_at || null,
+    processSteps: Array.isArray(row.process_steps) ? row.process_steps : [],
     items: items.map((it) => ({
       sizeId: it.product_id,
       quantity: Number(it.quantity) || 0,
@@ -212,35 +216,98 @@ export const supabaseDataAdapter = {
       throw new Error('Enter a product name and valid prices.');
     }
     const id = String(product.id || product.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')).slice(0, 80);
+
+    let resolvedImageUrl = String(product.image ?? product.image_url ?? '').trim();
+    const uploadBlob =
+      product.imageFile instanceof Blob
+        ? product.imageFile
+        : resolvedImageUrl.startsWith('data:image/')
+          ? dataUrlToBlob(resolvedImageUrl)
+          : null;
+
+    if (uploadBlob) {
+      const mime = uploadBlob.type || 'image/jpeg';
+      const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+      const storagePath = `products/${id}-${Date.now()}.${ext}`;
+      const { error: uploadErr } = await supabase.storage
+        .from('product-images')
+        .upload(storagePath, uploadBlob, { upsert: true, contentType: mime });
+      if (!uploadErr) {
+        const { data: pubData } = supabase.storage.from('product-images').getPublicUrl(storagePath);
+        if (pubData?.publicUrl) {
+          resolvedImageUrl = pubData.publicUrl;
+        }
+      }
+      // If Storage upload fails (e.g., bucket RLS policy not yet configured),
+      // keep resolvedImageUrl (data URL) so the photo still persists in `products.image_url`.
+    }
+
     const row = {
       id,
       name: product.name.trim(),
-      container_type: product.containerType || product.category || 'Water Refill',
+      container_type: String(product.containerType || product.shape || product.category || '5-Gallon Container').trim(),
       refill_price_cents: Math.round(price * 100),
       purchase_price_cents: Math.round(purchasePrice * 100),
-      category: product.category || 'Water Refill',
-      description: product.description || '',
-      image_url: product.image || '',
-      availability: product.availability || 'Walk-in & Online',
+      category: String(product.category || 'Water Refill').trim(),
+      description: String(product.description || '').trim(),
+      image_url: resolvedImageUrl,
+      availability: String(product.availability || 'Walk-in & Online').trim(),
       active: product.active !== false,
       updated_at: new Date().toISOString()
     };
-    const { data, error } = await supabase.from('products').upsert(row).select('*').single();
+
+    let { data, error } = await supabase.from('products').upsert(row).select('*').single();
+    if (error && /category|description|image_url|availability|column/i.test(String(error.message || ''))) {
+      const { category: _c, description: _d, image_url: _i, availability: _a, ...legacyRow } = row;
+      ({ data, error } = await supabase.from('products').upsert(legacyRow).select('*').single());
+    }
     if (error) throw new Error(formatSupabaseError(error, 'products'));
     return {
-      id: data.id, name: data.name, category: data.category, description: data.description,
-      price: data.refill_price_cents / 100, purchasePrice: data.purchase_price_cents / 100,
-      active: Boolean(data.active), image: data.image_url || '', availability: data.availability
+      id: data.id,
+      name: data.name,
+      containerType: data.container_type || row.container_type,
+      shape: data.container_type || row.container_type,
+      category: data.category || row.category,
+      description: data.description ?? row.description,
+      price: Number(data.refill_price_cents || 0) / 100,
+      refillPrice: Number(data.refill_price_cents || 0) / 100,
+      purchasePrice: Number(data.purchase_price_cents || 0) / 100,
+      active: data.active !== false,
+      image: data.image_url ?? resolvedImageUrl,
+      availability: data.availability || row.availability,
+      updatedAt: data.updated_at || row.updated_at
     };
   },
 
   async updateProduct(id, patch) {
     if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
     const row = { updated_at: new Date().toISOString() };
+    if (patch.name !== undefined) row.name = String(patch.name).trim();
+    if (patch.containerType !== undefined) row.container_type = String(patch.containerType).trim();
+    if (patch.category !== undefined) row.category = String(patch.category).trim();
+    if (patch.description !== undefined) row.description = String(patch.description).trim();
+    if (patch.price !== undefined) row.refill_price_cents = Math.round(Number(patch.price) * 100);
+    if (patch.purchasePrice !== undefined) row.purchase_price_cents = Math.round(Number(patch.purchasePrice) * 100);
+    if (patch.image !== undefined) row.image_url = String(patch.image || '').trim();
+    if (patch.availability !== undefined) row.availability = String(patch.availability).trim();
     if (patch.active !== undefined) row.active = Boolean(patch.active);
-    const { data, error } = await supabase.from('products').update(row).eq('id', id).select('id, active').single();
+    const { data, error } = await supabase.from('products').update(row).eq('id', id).select('*').single();
     if (error) throw new Error(formatSupabaseError(error, 'products'));
-    return data;
+    return {
+      id: data.id,
+      name: data.name,
+      containerType: data.container_type || '',
+      shape: data.container_type || '',
+      category: data.category || 'Water Refill',
+      description: data.description || '',
+      price: Number(data.refill_price_cents || 0) / 100,
+      refillPrice: Number(data.refill_price_cents || 0) / 100,
+      purchasePrice: Number(data.purchase_price_cents || 0) / 100,
+      active: data.active !== false,
+      image: data.image_url || '',
+      availability: data.availability || 'Walk-in & Online',
+      updatedAt: data.updated_at || ''
+    };
   },
 
   async loadProducts({ activeOnly = false } = {}) {
@@ -252,13 +319,17 @@ export const supabaseDataAdapter = {
     return (data || []).map((p) => ({
       id: p.id,
       name: p.name,
+      containerType: p.container_type || '5-Gallon Container',
+      shape: p.container_type || '5-Gallon Container',
       category: p.category || 'Water Refill',
       description: p.description || '',
       price: Number(p.refill_price_cents || 0) / 100,
+      refillPrice: Number(p.refill_price_cents || 0) / 100,
       purchasePrice: Number(p.purchase_price_cents || 0) / 100,
       active: p.active !== false,
       image: p.image_url || '',
-      availability: p.availability || 'Walk-in & Online'
+      availability: p.availability || 'Walk-in & Online',
+      updatedAt: p.updated_at || ''
     }));
   },
 
@@ -481,13 +552,17 @@ export const supabaseDataAdapter = {
     );
 
     const items = (payload.items || []).map((it) => {
-      const unitPrice = getCatalogUnitPrice(it.sizeId, ownership, arrangement);
+      const passedUnit = Number(it.unitPrice);
+      const unitPrice =
+        Number.isFinite(passedUnit) && passedUnit >= 0
+          ? passedUnit
+          : getCatalogUnitPrice(it.sizeId, ownership, arrangement);
       const qty = Number(it.quantity) || 0;
       return {
         sizeId: it.sizeId,
         quantity: qty,
-        unit_price_cents: unitPrice * 100,
-        line_total_cents: qty * unitPrice * 100,
+        unit_price_cents: Math.round(unitPrice * 100),
+        line_total_cents: Math.round(qty * unitPrice * 100),
         ownership,
         arrangement
       };
@@ -639,13 +714,33 @@ export const supabaseDataAdapter = {
     if (patch.actualDeliveredQty !== undefined) dbPatch.actual_delivered_qty = Number(patch.actualDeliveredQty);
     if (patch.actualEmptiesCollected !== undefined) dbPatch.actual_empties_collected = Number(patch.actualEmptiesCollected);
     if (patch.actualCashCollected !== undefined) dbPatch.actual_cash_collected_cents = Math.round(Number(patch.actualCashCollected || 0) * 100);
+    if (patch.cancelReason !== undefined) dbPatch.cancel_reason = String(patch.cancelReason || '').trim();
+    if (patch.cancelledBy !== undefined) dbPatch.cancelled_by = String(patch.cancelledBy || '').trim();
+    if (patch.cancelledAt !== undefined) dbPatch.cancelled_at = patch.cancelledAt || nowIso;
+    if (Array.isArray(patch.processSteps)) dbPatch.process_steps = patch.processSteps;
 
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('orders')
       .update(dbPatch)
       .eq('id', id)
       .select()
       .maybeSingle();
+
+    if (error && /cancel_reason|cancelled_by|cancelled_at|process_steps|column/i.test(String(error.message || ''))) {
+      const {
+        cancel_reason: _cr,
+        cancelled_by: _cb,
+        cancelled_at: _ca,
+        process_steps: _ps,
+        ...legacyPatch
+      } = dbPatch;
+      ({ data, error } = await supabase
+        .from('orders')
+        .update(legacyPatch)
+        .eq('id', id)
+        .select()
+        .maybeSingle());
+    }
 
     if (error) throw new Error(formatSupabaseError(error, 'orders'));
     if (!data) {
@@ -664,6 +759,54 @@ export const supabaseDataAdapter = {
       if (payUpdateErr) throw new Error(formatSupabaseError(payUpdateErr, 'payments'));
     }
 
+    return { order: mapOrderRowToUi(data) };
+  },
+
+  async cancelCustomerOrder(orderId, { reason = 'Changed mind / Ordered by mistake', note = '', existingNotes = '' } = {}) {
+    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    const cleanReason = String(reason || 'Cancelled by customer').trim() || 'Cancelled by customer';
+    const cleanNote = String(note || '').trim();
+    const nowIso = new Date().toISOString();
+
+    const { data: rpcRow, error: rpcErr } = await supabase.rpc('cancel_my_order', {
+      p_order_id: orderId,
+      p_reason: cleanReason,
+      p_note: cleanNote
+    });
+
+    if (!rpcErr && rpcRow) {
+      return { order: mapOrderRowToUi(rpcRow) };
+    }
+
+    // If RPC raised an operational cutoff error, surface it directly without retrying.
+    if (rpcErr && /already in progress|not found|profile/i.test(String(rpcErr.message || ''))) {
+      throw new Error(rpcErr.message);
+    }
+
+    // Fallback when cancel_my_order RPC is not yet deployed: attempt scoped customer UPDATE.
+    const tag = cleanNote
+      ? `Cancelled by Customer (${cleanReason}): ${cleanNote}`
+      : `Cancelled by Customer (${cleanReason})`;
+    const mergedNotes = existingNotes ? `${existingNotes} | ${tag}` : tag;
+
+    const patch = {
+      status: 'Cancelled',
+      actual_cash_collected_cents: 0,
+      cancel_reason: cleanReason,
+      cancelled_by: 'Customer',
+      cancelled_at: nowIso,
+      notes: mergedNotes,
+      updated_at: nowIso
+    };
+    let { data, error } = await supabase.from('orders').update(patch).eq('id', orderId).select().maybeSingle();
+    if (error && /cancel_reason|cancelled_by|cancelled_at|column/i.test(String(error.message || ''))) {
+      const { cancel_reason: _cr, cancelled_by: _cb, cancelled_at: _ca, ...legacyPatch } = patch;
+      ({ data, error } = await supabase.from('orders').update(legacyPatch).eq('id', orderId).select().maybeSingle());
+    }
+    if (error) throw new Error(formatSupabaseError(error, 'orders'));
+    if (!data) {
+      throw new Error('Could not cancel order online (order may already be in progress or customer cancel policy is not enabled in Supabase SQL yet).');
+    }
     return { order: mapOrderRowToUi(data) };
   },
 

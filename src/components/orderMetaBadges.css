@@ -1,0 +1,205 @@
+.ab-meta-strip {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.ab-meta-strip.is-compact {
+  margin-top: 4px;
+  gap: 4px;
+}
+
+.ab-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ab-ref-pill,
+.ab-pay-pill,
+.ab-step-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.ab-ref-pill {
+  background: #eaf2ff;
+  color: #1b2f63;
+  border: 1px solid #c9dcf8;
+  letter-spacing: 0.01em;
+}
+
+.ab-pay-pill.is-paid {
+  background: #e7f8ef;
+  color: #0e7a52;
+  border: 1px solid #b3e8cc;
+}
+
+.ab-pay-pill.is-unpaid {
+  background: #fff4e5;
+  color: #9a5400;
+  border: 1px solid #f7d49c;
+}
+
+.ab-pay-pill.is-pending {
+  background: #eef4ff;
+  color: #1f4ea3;
+  border: 1px solid #c5d9fb;
+}
+
+.ab-pay-pill.is-neutral {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.ab-step-pill {
+  background: #f2f6fc;
+  color: #36507a;
+  border: 1px solid #d8e4f3;
+}
+
+.ab-step-pill.is-walkin {
+  background: #e9f7fa;
+  color: #0e6f84;
+  border: 1px solid #bce4ee;
+}
+
+.ab-step-pill.is-cancelled {
+  background: #fef2f2;
+  color: #b42318;
+  border: 1px solid #f9c5c1;
+}
+
+.ab-cancel-meta-line {
+  margin: 0;
+  font-size: 12px;
+  color: #b42318;
+  background: #fef2f2;
+  border: 1px solid #f9c5c1;
+  border-radius: 8px;
+  padding: 6px 9px;
+  overflow-wrap: anywhere;
+}
+
+.ab-history-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 12px;
+}
+
+.ab-history-chip {
+  border: 1px solid #cbd9ec;
+  background: #ffffff;
+  color: #24406e;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.ab-history-chip:hover {
+  border-color: #244ea3;
+}
+
+.ab-history-chip.is-active {
+  background: #244ea3;
+  border-color: #244ea3;
+  color: #ffffff;
+}
+
+.ab-history-chip .tnum {
+  opacity: 0.85;
+  font-size: 11px;
+}
+
+.ab-cancel-lock-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #5c7090;
+  background: #f4f7fb;
+  border: 1px solid #dce6f4;
+  border-radius: 9px;
+  padding: 8px 10px;
+}
+
+html[data-theme='dark'] .ab-ref-pill {
+  background: rgba(88, 166, 255, 0.14);
+  color: #93c5fd;
+  border-color: rgba(88, 166, 255, 0.35);
+}
+
+html[data-theme='dark'] .ab-pay-pill.is-paid {
+  background: rgba(63, 185, 80, 0.15);
+  color: #56d364;
+  border-color: rgba(63, 185, 80, 0.35);
+}
+
+html[data-theme='dark'] .ab-pay-pill.is-unpaid {
+  background: rgba(210, 153, 34, 0.16);
+  color: #e3b341;
+  border-color: rgba(210, 153, 34, 0.36);
+}
+
+html[data-theme='dark'] .ab-pay-pill.is-pending {
+  background: rgba(88, 166, 255, 0.16);
+  color: #79c0ff;
+  border-color: rgba(88, 166, 255, 0.36);
+}
+
+html[data-theme='dark'] .ab-pay-pill.is-neutral {
+  background: #21262d;
+  color: #8b949e;
+  border-color: #30363d;
+}
+
+html[data-theme='dark'] .ab-step-pill {
+  background: #21262d;
+  color: #c9d1d9;
+  border-color: #30363d;
+}
+
+html[data-theme='dark'] .ab-step-pill.is-walkin {
+  background: rgba(42, 169, 197, 0.16);
+  color: #74d7e9;
+  border-color: rgba(42, 169, 197, 0.36);
+}
+
+html[data-theme='dark'] .ab-step-pill.is-cancelled,
+html[data-theme='dark'] .ab-cancel-meta-line {
+  background: rgba(248, 81, 73, 0.14);
+  color: #fca5a5;
+  border-color: rgba(248, 81, 73, 0.38);
+}
+
+html[data-theme='dark'] .ab-history-chip {
+  background: #161b22;
+  border-color: #30363d;
+  color: #c9d1d9;
+}
+
+html[data-theme='dark'] .ab-history-chip.is-active {
+  background: #244ea3;
+  border-color: #58a6ff;
+  color: #ffffff;
+}
+
+html[data-theme='dark'] .ab-cancel-lock-note {
+  background: #161b22;
+  border-color: #30363d;
+  color: #8b949e;
+}

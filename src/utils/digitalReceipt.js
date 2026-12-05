@@ -1,0 +1,325 @@
+// Simple Offline-Capable Digital Receipt Builder & Local Downloader
+// Generates self-contained HTML and plain-text receipts purely in the browser
+// with zero network requests so viewing and downloading work offline.
+
+import { formatMoney, getCatalogUnitPrice, resolveProduct } from '../data/managerDemo.js';
+import { getPaymentMethodMeta, normalizePaymentMethodKey } from '../services/paymentConfigService.js';
+import {
+  getOrderProcessSteps,
+  getOrderProcessSummary,
+  getOrderRef,
+  parseCancellationMeta
+} from './orderStatusWorkflow.js';
+
+function resolveReceiptProduct(sizeId, products) {
+  if (Array.isArray(products) && products.length) {
+    const found = products.find((p) => p.id === sizeId);
+    if (found) return found;
+  }
+  return resolveProduct(sizeId);
+}
+
+function getReceiptUnitPrice(sizeId, ownership, arrangement, products) {
+  const found = Array.isArray(products) ? products.find((p) => p.id === sizeId) : null;
+  if (found) {
+    const isPurchase = ownership === 'sold' || arrangement === 'purchase';
+    return isPurchase ? Number(found.purchasePrice || found.price || 0) : Number(found.price || found.refillPrice || 0);
+  }
+  return getCatalogUnitPrice(sizeId, ownership, arrangement);
+}
+
+export const STATION_RECEIPT_HEADER = Object.freeze({
+  name: 'AquaBest Water Refilling Station',
+  branch: 'Milan Residenze, Fairview, Quezon City'
+});
+
+function escapeHtml(value = '') {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatReceiptDateTime(rawDate) {
+  if (!rawDate) {
+    return new Date().toLocaleString('en-PH', {
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  }
+  const str = String(rawDate).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    const [y, m, d] = str.split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString('en-PH', {
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit'
+    });
+  }
+  const parsed = new Date(str);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toLocaleString('en-PH', {
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  }
+  return str;
+}
+
+export function buildDigitalReceiptModel(order, { products = null, customerFallback = null } = {}) {
+  if (!order || typeof order !== 'object') return null;
+
+  const orderId = getOrderRef(order) || `AB-${String(Date.now()).slice(-6)}`;
+  const receiptId = `RCPT-${orderId.replace(/^AB-?/i, '')}`;
+  const processSteps = getOrderProcessSteps(order);
+  const processSummary = getOrderProcessSummary(order);
+  const cancelMeta = parseCancellationMeta(order);
+  const ownership = order.ownership || 'own';
+  const arrangement =
+    order.arrangement || (ownership === 'sold' ? 'purchase' : ownership === 'lent' ? 'returnable' : 'refill');
+
+  const rawItems = Array.isArray(order.items) && order.items.length
+    ? order.items
+    : order.quantity
+      ? [{ sizeId: order.productId || 'purified_round5', quantity: Number(order.quantity) || 1 }]
+      : [];
+
+  const items = rawItems
+    .filter((it) => (Number(it.quantity) || 0) > 0)
+    .map((it) => {
+      const qty = Number(it.quantity) || 0;
+      const prod = resolveReceiptProduct(it.sizeId, products);
+      const unitPrice =
+        it.unit_price_cents != null && Number(it.unit_price_cents) > 0
+          ? Math.round(Number(it.unit_price_cents)) / 100
+          : it.unitPrice != null && Number.isFinite(Number(it.unitPrice))
+            ? Number(it.unitPrice)
+            : getReceiptUnitPrice(it.sizeId, it.ownership || ownership, it.arrangement || arrangement, products);
+      const lineTotal =
+        it.line_total_cents != null && Number(it.line_total_cents) > 0
+          ? Math.round(Number(it.line_total_cents)) / 100
+          : qty * unitPrice;
+      const shape = prod?.containerType || prod?.shape || '';
+      const baseName = prod?.name || prod?.label || it.name || it.sizeId || 'Water Refill';
+      return {
+        id: it.sizeId || baseName,
+        name: shape && !baseName.toLowerCase().includes(shape.toLowerCase()) ? `${baseName} (${shape})` : baseName,
+        quantity: qty,
+        unitPrice,
+        lineTotal
+      };
+    });
+
+  const itemsSubtotal = items.reduce((sum, it) => sum + it.lineTotal, 0);
+  const deliveryFee = Math.max(0, Number(order.deliveryFee || 0) || 0);
+  const explicitTotal = Number(order.totalAmount ?? order.amount);
+  const totalAmount =
+    Number.isFinite(explicitTotal) && explicitTotal > 0 ? explicitTotal : itemsSubtotal + deliveryFee;
+
+  const status = order.status || (
+    order.stage === 'delivered'
+      ? 'Delivered'
+      : order.stage === 'picked'
+        ? 'Picked Up'
+        : order.stage === 'walkin_completed'
+          ? 'Completed'
+          : order.stage === 'failed'
+            ? 'Cancelled'
+            : 'In Progress'
+  );
+
+  return {
+    receiptId,
+    orderId,
+    stationName: STATION_RECEIPT_HEADER.name,
+    stationBranch: STATION_RECEIPT_HEADER.branch,
+    dateTime: formatReceiptDateTime(order.completed_at || order.deliveredAt || order.created_at || order.createdAt || order.date),
+    customerName: String(order.customer || customerFallback?.fullName || 'Walk-in Customer').trim(),
+    phone: String(order.phone || customerFallback?.phone || '').trim(),
+    gallonLabel: String(order.gallonLabel || customerFallback?.gallonLabel || '').trim(),
+    address: String(order.address || '').trim(),
+    service: String(order.service || 'Delivery').trim(),
+    source: String(order.source || '').trim(),
+    items,
+    subtotal: itemsSubtotal || Math.max(0, totalAmount - deliveryFee),
+    deliveryFee,
+    totalAmount,
+    paymentMethod: getPaymentMethodMeta(normalizePaymentMethodKey(order.paymentMethod || order.method || 'Cash')).label,
+    paymentStatus: String(order.paymentStatus || 'Unpaid'),
+    paymentReference: String(order.paymentReference || order.reference || '').trim(),
+    status,
+    processSteps,
+    processSummary,
+    cancelReason: cancelMeta?.reason || String(order.cancelReason || order.issueReason || '').trim(),
+    cancelledBy: cancelMeta?.actor || String(order.cancelledBy || '').trim(),
+    cancelledAt: cancelMeta?.at || String(order.cancelledAt || '').trim(),
+    notes: String(order.notes || '').trim()
+  };
+}
+
+export function formatDigitalReceiptText(receipt) {
+  if (!receipt) return '';
+  const lines = [
+    '========================================',
+    receipt.stationName.toUpperCase(),
+    receipt.stationBranch,
+    '========================================',
+    `Receipt No : ${receipt.receiptId}`,
+    `Order Ref  : ${receipt.orderId}`,
+    `Date/Time  : ${receipt.dateTime}`,
+    `Status     : ${receipt.status}`,
+    ...(receipt.processSummary ? [`Processes  : ${receipt.processSummary}`] : []),
+    '----------------------------------------',
+    `Customer   : ${receipt.customerName}`,
+    ...(receipt.phone ? [`Contact    : ${receipt.phone}`] : []),
+    ...(receipt.gallonLabel ? [`Gallon Tag : ${receipt.gallonLabel}`] : []),
+    ...(receipt.service ? [`Service    : ${receipt.service}`] : []),
+    ...(receipt.address ? [`Address    : ${receipt.address}`] : []),
+    '----------------------------------------',
+    'ITEMS'
+  ];
+
+  if (receipt.items.length) {
+    for (const item of receipt.items) {
+      lines.push(`- ${item.name}`);
+      lines.push(`  ${item.quantity} x ${formatMoney(item.unitPrice)} = ${formatMoney(item.lineTotal)}`);
+    }
+  } else {
+    lines.push('- Water Refill Order');
+  }
+
+  lines.push('----------------------------------------');
+  lines.push(`Subtotal     : ${formatMoney(receipt.subtotal)}`);
+  if (receipt.deliveryFee > 0) {
+    lines.push(`Delivery Fee : ${formatMoney(receipt.deliveryFee)}`);
+  }
+  lines.push(`TOTAL AMOUNT : ${formatMoney(receipt.totalAmount)}`);
+  lines.push('----------------------------------------');
+  lines.push(`Payment      : ${receipt.paymentMethod} (${receipt.paymentStatus})`);
+  if (receipt.paymentReference) {
+    lines.push(`Reference    : ${receipt.paymentReference}`);
+  }
+  if (receipt.cancelReason) {
+    lines.push(`Cancelled  : ${receipt.cancelledBy ? `${receipt.cancelledBy} — ` : ''}${receipt.cancelReason}`);
+  }
+  lines.push('========================================');
+  lines.push('Thank you for choosing AquaBest!');
+  return lines.join('\n');
+}
+
+export function formatDigitalReceiptHtml(receipt) {
+  if (!receipt) return '';
+  const itemRows = receipt.items.length
+    ? receipt.items
+        .map(
+          (item) => `
+          <tr>
+            <td>${escapeHtml(item.name)}<div class="sub">${escapeHtml(formatMoney(item.unitPrice))} &times; ${item.quantity}</div></td>
+            <td class="num">${item.quantity}</td>
+            <td class="num">${escapeHtml(formatMoney(item.lineTotal))}</td>
+          </tr>`
+        )
+        .join('')
+    : `<tr><td>Water Refill Order</td><td class="num">1</td><td class="num">${escapeHtml(formatMoney(receipt.totalAmount))}</td></tr>`;
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>AquaBest Receipt ${escapeHtml(receipt.orderId)}</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 16px; background: #f4f7fb; color: #102447; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .sheet { max-width: 440px; margin: 0 auto; background: #fff; border: 1px solid #d6e2f2; border-radius: 14px; padding: 22px; box-shadow: 0 10px 28px rgba(16,36,71,.08); }
+  .head { text-align: center; border-bottom: 1px dashed #c8d7eb; padding-bottom: 14px; margin-bottom: 14px; }
+  .head h1 { margin: 0; font-size: 18px; color: #1b2f63; }
+  .head p { margin: 4px 0 0; font-size: 12px; color: #5c7191; }
+  .badge { display: inline-block; margin-top: 8px; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #e8f2ff; color: #1b4ea3; }
+  .meta { display: grid; gap: 6px; font-size: 13px; border-bottom: 1px dashed #c8d7eb; padding-bottom: 12px; margin-bottom: 12px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .row span { color: #5c7191; }
+  .row strong { text-align: right; overflow-wrap: anywhere; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 12px; }
+  th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: #5c7191; border-bottom: 1px solid #e2ebf6; padding: 6px 0; }
+  td { padding: 8px 0; border-bottom: 1px solid #f0f4fa; vertical-align: top; }
+  .sub { font-size: 11px; color: #6c809e; margin-top: 2px; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .totals { display: grid; gap: 6px; font-size: 13px; border-top: 1px dashed #c8d7eb; padding-top: 12px; }
+  .grand { font-size: 16px; color: #1b2f63; padding-top: 6px; border-top: 1px solid #e2ebf6; }
+  .foot { margin-top: 16px; text-align: center; font-size: 11px; color: #6c809e; }
+  @media print { body { background: #fff; padding: 0; } .sheet { border: 0; box-shadow: none; } }
+</style>
+</head>
+<body>
+  <article class="sheet">
+    <header class="head">
+      <h1>${escapeHtml(receipt.stationName)}</h1>
+      <p>${escapeHtml(receipt.stationBranch)}</p>
+      <span class="badge">${escapeHtml(receipt.status)}</span>
+    </header>
+    <section class="meta">
+      <div class="row"><span>Receipt No.</span><strong class="num">${escapeHtml(receipt.receiptId)}</strong></div>
+      <div class="row"><span>Order Ref</span><strong class="num">${escapeHtml(receipt.orderId)}</strong></div>
+      <div class="row"><span>Date &amp; Time</span><strong class="num">${escapeHtml(receipt.dateTime)}</strong></div>
+      ${receipt.processSummary ? `<div class="row"><span>Processes</span><strong>${escapeHtml(receipt.processSummary)}</strong></div>` : ''}
+      <div class="row"><span>Customer</span><strong>${escapeHtml(receipt.customerName)}</strong></div>
+      ${receipt.gallonLabel ? `<div class="row"><span>Gallon Label</span><strong>${escapeHtml(receipt.gallonLabel)}</strong></div>` : ''}
+      ${receipt.phone ? `<div class="row"><span>Contact</span><strong class="num">${escapeHtml(receipt.phone)}</strong></div>` : ''}
+      <div class="row"><span>Service</span><strong>${escapeHtml(receipt.service)}</strong></div>
+      ${receipt.address ? `<div class="row"><span>Address</span><strong>${escapeHtml(receipt.address)}</strong></div>` : ''}
+    </section>
+    <table>
+      <thead>
+        <tr><th>Item</th><th class="num">Qty</th><th class="num">Amount</th></tr>
+      </thead>
+      <tbody>${itemRows}</tbody>
+    </table>
+    <section class="totals">
+      <div class="row"><span>Subtotal</span><strong class="num">${escapeHtml(formatMoney(receipt.subtotal))}</strong></div>
+      ${receipt.deliveryFee > 0 ? `<div class="row"><span>Delivery Fee</span><strong class="num">${escapeHtml(formatMoney(receipt.deliveryFee))}</strong></div>` : ''}
+      <div class="row grand"><span>Total Amount</span><strong class="num">${escapeHtml(formatMoney(receipt.totalAmount))}</strong></div>
+      <div class="row"><span>Payment Method</span><strong>${escapeHtml(receipt.paymentMethod)}</strong></div>
+      <div class="row"><span>Payment Status</span><strong>${escapeHtml(receipt.paymentStatus)}</strong></div>
+      ${receipt.paymentReference ? `<div class="row"><span>Reference</span><strong class="num">${escapeHtml(receipt.paymentReference)}</strong></div>` : ''}
+      ${receipt.cancelReason ? `<div class="row"><span>Cancelled</span><strong>${escapeHtml(receipt.cancelledBy ? `${receipt.cancelledBy} — ${receipt.cancelReason}` : receipt.cancelReason)}</strong></div>` : ''}
+    </section>
+    <footer class="foot">
+      Official Digital Receipt · Generated locally for offline viewing and recordkeeping.
+    </footer>
+  </article>
+</body>
+</html>`;
+}
+
+export function downloadDigitalReceipt(order, { format = 'html', products = null, customerFallback = null } = {}) {
+  const receipt = buildDigitalReceiptModel(order, { products, customerFallback });
+  if (!receipt) throw new Error('No order details available for receipt.');
+
+  const isTxt = format === 'txt';
+  const content = isTxt ? formatDigitalReceiptText(receipt) : formatDigitalReceiptHtml(receipt);
+  const mime = isTxt ? 'text/plain;charset=utf-8' : 'text/html;charset=utf-8';
+  const safeId = receipt.orderId.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const filename = `AquaBest_Receipt_${safeId}.${isTxt ? 'txt' : 'html'}`;
+
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+
+  return { filename, receipt };
+}
