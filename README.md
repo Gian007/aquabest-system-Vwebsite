@@ -1,6 +1,12 @@
 # aquabest-system
 A management system for water stations. Handles station operations, inventory tracking, and ordering.
 
+## GitHub Pages test site
+
+The current repository deploys to [https://markyyyyyyyyyyyy.github.io/AquaBest/](https://markyyyyyyyyyyyy.github.io/AquaBest/). The customer portal opens at the root; staff can open the business portal at `?view=business`.
+
+The Pages build uses the repository's `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` Actions variables (or secrets). These are injected at build time and are not committed in the workflow file. Supabase's publishable key is public by design; table access must remain protected by RLS.
+
 ## Management UI prototype
 
 The customer website is unchanged at the repository's existing URL.
