@@ -943,6 +943,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
               go={go}
               orders={orders}
               trips={trips}
+              employees={employees}
               isOwner={isOwner}
               onOpenOrder={openOrder}
               onChangeOrder={changeOrder}
@@ -1563,7 +1564,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
 
       <UnifiedOrderDetailModal
         order={current}
-        personnelOptions={['Unassigned', 'Station Counter', 'Staff A', 'Staff B', 'Manager', 'Super Admin', ...employees.map((e) => e.name).filter(Boolean)]}
+        personnelOptions={['Unassigned', 'Station Counter', 'Manager', 'Super Admin', ...employees.map((e) => e.name || e.fullName).filter(Boolean)]}
         onClose={() => setSelected(null)}
         onSave={handleSaveOrderDetails}
         onMarkPaid={applyPayment}

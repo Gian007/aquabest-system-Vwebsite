@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FiUserPlus, FiUser, FiCheckCircle, FiActivity, FiBriefcase, FiEdit2 } from 'react-icons/fi';
+import { FiUserPlus, FiUser, FiCheckCircle, FiActivity, FiBriefcase, FiEdit2, FiMail } from 'react-icons/fi';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 
 const emptyEmployee = { lastName: '', firstName: '', email: '', phone: '', role: 'staff' };
@@ -14,6 +14,7 @@ export default function EmployeeDirectory({ initialEmployees = [], orders = [], 
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState(emptyEmployee);
   const [advanced, setAdvanced] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -26,6 +27,8 @@ export default function EmployeeDirectory({ initialEmployees = [], orders = [], 
   const refresh = async () => {
     if (onRefresh) await onRefresh();
   };
+
+  useEffect(() => setResetEmail(picked?.email || ''), [picked?.id, picked?.email]);
 
   const invite = async (event) => {
     event.preventDefault();
@@ -66,6 +69,26 @@ export default function EmployeeDirectory({ initialEmployees = [], orders = [], 
       await refresh();
     } catch (err) {
       setError(err?.message || 'Could not update this employee.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resetTemporaryPassword = async (event) => {
+    event.preventDefault();
+    if (!picked || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await managementDataAdapter.inviteEmployee({
+        action: 'reset_password',
+        employeeId: picked.id,
+        email: resetEmail.trim().toLowerCase()
+      });
+      onEvent?.(`A new temporary password was sent to ${resetEmail.trim().toLowerCase()}. The employee must change it at the next sign-in.`);
+      setResetEmail(picked.email || '');
+    } catch (err) {
+      setError(err?.message || 'Could not send a temporary password to this employee.');
     } finally {
       setBusy(false);
     }
@@ -143,6 +166,16 @@ export default function EmployeeDirectory({ initialEmployees = [], orders = [], 
       </div>
       <div className="mgmt-section-title"><h2><FiActivity /> Operational Workload</h2></div>
       <p className="mgmt-sub">{assigned.length} assigned order(s); {finished} ready or completed across station refills and deliveries.</p>
+      {picked.role !== 'owner' && isEmployeeActive(picked) && <form className="mgmt-card owner-form" style={{ marginTop: 12 }} onSubmit={resetTemporaryPassword}>
+        <h3 className="owner-subtitle"><FiMail /> Reset Employee Password</h3>
+        <div className="mgmt-field">
+          <label htmlFor="employee-reset-email">Confirm employee email address</label>
+          <input id="employee-reset-email" type="email" required value={resetEmail} onChange={(event) => setResetEmail(event.target.value)} autoComplete="off" />
+        </div>
+        <p className="mgmt-sub">A new temporary password will replace the current one and be sent to this employee. They must change it at their next sign-in.</p>
+        <button className="mgmt-btn secondary" type="submit" disabled={busy || !managementDataAdapter.isSupabase || !resetEmail.trim()}>{busy ? 'Sending…' : 'Generate & Send Temporary Password'}</button>
+        {!managementDataAdapter.isSupabase && <p className="mgmt-notice" role="status">Password resets require the Supabase backend.</p>}
+      </form>}
       <div className="owner-actions">
         <button className="mgmt-btn secondary" type="button" disabled={busy} onClick={() => updateEmployee(picked.id, { active: !isEmployeeActive(picked) }, `Employee ${picked.fullName || picked.name} ${isEmployeeActive(picked) ? 'deactivated' : 'reactivated'}.`)}>
           {isEmployeeActive(picked) ? 'Deactivate Account' : 'Reactivate Account'}

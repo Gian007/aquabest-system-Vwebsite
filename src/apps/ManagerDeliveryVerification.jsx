@@ -130,7 +130,7 @@ export default function ManagerDeliveryVerification({ managerOrders = [], onNoti
             quantity: qty(o),
             stage: o.status === 'Delivered' ? 'delivered' : o.status === 'Completed' ? 'picked' : o.status === 'Cancelled' ? 'failed' : 'collection',
             collectionRequired: o.service === 'Collect & Return (Same Bottles)',
-            deliveredBy: local?.deliveredBy || o.assigned || 'Staff A',
+            deliveredBy: local?.deliveredBy || o.assigned || 'Staff',
             deliveredAt: local?.deliveredAt || o.completed_at || o.date,
             collectedQty: local?.collectedQty ?? o.collectedQty,
             cashCollected: local?.cashCollected ?? o.cashCollected,
@@ -147,7 +147,7 @@ export default function ManagerDeliveryVerification({ managerOrders = [], onNoti
         ...o,
         quantity: qty(o),
         stage: o.status === 'Delivered' ? 'delivered' : 'picked',
-        deliveredBy: o.assigned || 'Staff A',
+        deliveredBy: o.assigned || 'Staff',
         deliveredAt: o.completed_at || o.date
       }));
     return [...staffCompleted, ...managerRecent];

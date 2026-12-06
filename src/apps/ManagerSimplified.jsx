@@ -130,6 +130,7 @@ export default function ManagerSimplified({
   go,
   orders = [],
   trips: workspaceTrips = [],
+  employees = [],
   onOpenOrder,
   onChangeOrder,
   onFinishManagerRefill,
@@ -591,7 +592,7 @@ export default function ManagerSimplified({
         id: `STAFF-${o.id}`,
         orderId: o.id,
         sourceType: 'staff',
-        staffName: o.deliveredBy || 'Staff A',
+        staffName: o.deliveredBy || 'Staff',
         customer: o.customer,
         gallonLabel: o.gallonLabel || '',
         expectedCash: Number(o.amount) || Number(o.cashCollected) || 0,
@@ -606,7 +607,7 @@ export default function ManagerSimplified({
         tripId: t.id,
         orderId: t.orderId,
         sourceType: 'trip',
-        staffName: t.driver || 'Staff A',
+        staffName: t.driver || 'Staff',
         customer: t.customer,
         gallonLabel: t.gallonLabel || '',
         expectedCash: Number(t.amount) || Number(t.collectedCash) || 0,
@@ -656,14 +657,19 @@ export default function ManagerSimplified({
   }, [queue, history]);
 
   const people = useMemo(() => {
-    const names = new Set(['Staff A', 'Staff B']);
+    const names = new Set(
+      employees
+        .filter((employee) => ['staff', 'delivery'].includes(employee.role) && (employee.active ?? String(employee.status || '').toLowerCase() === 'active'))
+        .map((employee) => employee.fullName || employee.name || [employee.firstName, employee.lastName].filter(Boolean).join(' '))
+        .filter((name) => name && !['Staff A', 'Staff B'].includes(name))
+    );
     queue.forEach((o) => {
       [o.claimedBy, o.collectedBy, o.refilledBy, o.deliveredBy, o.releasedBy, o.assigned].forEach((n) => {
-        if (n && !['Manager', 'Super Admin', 'Unassigned', 'Station Counter'].includes(n)) names.add(n);
+        if (n && !['Manager', 'Super Admin', 'Unassigned', 'Station Counter', 'Staff A', 'Staff B'].includes(n)) names.add(n);
       });
     });
     return [...names];
-  }, [queue]);
+  }, [employees, queue]);
 
   const staffTasks = (name) => queue.filter((o) => assigned(o) === name && !isFinished(o) && o.stage !== 'failed');
   const personEvents = (name) => events.filter((x) => x.employee === name);
@@ -1027,7 +1033,7 @@ export default function ManagerSimplified({
             <h1>Staff Monitoring</h1>
             <p>Active workload, completed refills, and delivery outcomes per operations staff member.</p>
           </div>
-          {people.map((name) => (
+          {people.length ? people.map((name) => (
             <article className="manager-control-panel manager-simple-person" key={name}>
               <div className="manager-control-order-head">
                 <strong>{name}</strong>
@@ -1050,7 +1056,7 @@ export default function ManagerSimplified({
                 </div>
               )}
             </article>
-          ))}
+          )) : <p className="manager-control-empty">No active employee accounts are available to monitor.</p>}
         </>
       )}
 

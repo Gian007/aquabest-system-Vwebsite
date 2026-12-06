@@ -341,7 +341,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
               assignedStaff &&
               (o.assignedUserId
                 ? o.assignedUserId === currentUserId
-                : (!isApiMode && (assignedStaff.toLowerCase() === currentStaffId.toLowerCase() || assignedStaff === 'Staff A'))) &&
+                : (!isApiMode && assignedStaff.toLowerCase() === currentStaffId.toLowerCase())) &&
               !['walkin_completed', 'delivered', 'picked', 'failed'].includes(resolvedStage);
             const assignKey = `${o.id}:${assignedStaff}:${resolvedStage}`;
             if (isAssignedToMe && !seenAssignmentsRef.current.has(assignKey)) {
@@ -1308,7 +1308,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
           <div className="mgmt-header-end">
             <div className="staffapp-header-alerts">
               <ManagementHeaderActions
-                name={staffSession?.label || 'Staff A'}
+                name={staffSession?.label || 'Staff / Operations'}
                 roleLabel="Staff Operations"
                 unreadCount={notificationUnread}
                 onNotifications={() => setNotificationOpen((v) => !v)}

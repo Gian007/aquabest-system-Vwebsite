@@ -35,7 +35,7 @@ function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (character) => entities[character] || character);
 }
 
-async function sendTemporaryPasswordEmail(input: { email: string; firstName: string; password: string }) {
+async function sendTemporaryPasswordEmail(input: { email: string; firstName: string; password: string; isReset?: boolean }) {
   const apiKey = Deno.env.get('BREVO_API_KEY');
   const senderEmail = Deno.env.get('BREVO_SENDER_EMAIL');
   if (!apiKey || !senderEmail) throw new Error('Email delivery is not configured. Set BREVO_API_KEY and BREVO_SENDER_EMAIL as Edge Function secrets.');
@@ -50,9 +50,9 @@ async function sendTemporaryPasswordEmail(input: { email: string; firstName: str
     body: JSON.stringify({
       sender: { email: senderEmail, name: Deno.env.get('BREVO_SENDER_NAME') || 'AquaBest' },
       to: [{ email: input.email, name: input.firstName }],
-      subject: 'Your temporary AquaBest employee password',
-      textContent: `Hello ${input.firstName},\n\nYour AquaBest employee account is ready.\nTemporary password: ${input.password}\n\nSign in${siteUrl ? ` here: ${siteUrl}` : ' to the AquaBest Business Portal'}. You must create a new password immediately after your first sign-in. Do not share this temporary password.\n\nIf you were not expecting this account, contact your AquaBest administrator.`,
-      htmlContent: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#172b4d"><h2 style="color:#183a7a">Welcome to AquaBest, ${firstName}</h2><p>Your employee account is ready. Use this temporary password to sign in:</p><p style="background:#f1f5fb;border:1px solid #d8e2f0;border-radius:8px;padding:16px;font-size:20px;letter-spacing:1px"><strong>${password}</strong></p><p><strong>You must change this password immediately after your first sign-in.</strong> The workspace will stay locked until you set a new password.</p>${signInUrl ? `<p><a href="${signInUrl}" style="display:inline-block;background:#2168dc;color:white;padding:12px 20px;border-radius:8px;text-decoration:none">Open AquaBest Business Portal</a></p>` : ''}<p>Keep your password private. If you were not expecting this account, contact your AquaBest administrator.</p></div>`
+      subject: input.isReset ? 'Your new temporary AquaBest password' : 'Your temporary AquaBest employee password',
+      textContent: `Hello ${input.firstName},\n\n${input.isReset ? 'Your AquaBest employee password was reset by an administrator.' : 'Your AquaBest employee account is ready.'}\nTemporary password: ${input.password}\n\nSign in${siteUrl ? ` here: ${siteUrl}` : ' to the AquaBest Business Portal'}. You must create a new password immediately after your next sign-in. Do not share this temporary password.\n\nIf you were not expecting this ${input.isReset ? 'reset' : 'account'}, contact your AquaBest administrator.`,
+      htmlContent: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#172b4d"><h2 style="color:#183a7a">${input.isReset ? 'Your AquaBest password was reset' : `Welcome to AquaBest, ${firstName}`}</h2><p>${input.isReset ? 'An administrator reset your employee password. Use this new temporary password to sign in:' : 'Your employee account is ready. Use this temporary password to sign in:'}</p><p style="background:#f1f5fb;border:1px solid #d8e2f0;border-radius:8px;padding:16px;font-size:20px;letter-spacing:1px"><strong>${password}</strong></p><p><strong>You must change this password immediately after your next sign-in.</strong> The workspace will stay locked until you set a new password.</p>${signInUrl ? `<p><a href="${signInUrl}" style="display:inline-block;background:#2168dc;color:white;padding:12px 20px;border-radius:8px;text-decoration:none">Open AquaBest Business Portal</a></p>` : ''}<p>Keep your password private. If you were not expecting this ${input.isReset ? 'reset' : 'account'}, contact your AquaBest administrator.</p></div>`
     })
   });
   if (!response.ok) {
@@ -95,6 +95,51 @@ Deno.serve(async (request) => {
     }
 
     const input = await request.json().catch(() => ({}));
+    if (input.action === 'reset_password') {
+      const employeeId = String(input.employeeId || '').trim();
+      const resetEmail = String(input.email || '').trim().toLowerCase();
+      if (!employeeId || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(resetEmail)) {
+        return json(400, { error: 'Enter the employee record and its email address.' });
+      }
+      const { data: employee, error: employeeLookupError } = await admin
+        .from('employees')
+        .select('id, auth_user_id, email, first_name, full_name, role, status, active')
+        .eq('id', employeeId)
+        .maybeSingle();
+      if (employeeLookupError) throw employeeLookupError;
+      if (!employee) return json(404, { error: 'Employee record was not found.' });
+      if (String(employee.email || '').trim().toLowerCase() !== resetEmail) {
+        return json(400, { error: 'The email must match the selected employee account.' });
+      }
+      if (employee.status !== 'active' || employee.active === false) {
+        return json(409, { error: 'Reactivate this employee account before resetting its password.' });
+      }
+      if (employee.role === 'owner') return json(403, { error: 'Use the account recovery flow to reset an owner password.' });
+      if (!employee.auth_user_id) return json(409, { error: 'This employee record is not linked to a Supabase Auth user.' });
+
+      const { data: targetResult, error: targetError } = await admin.auth.admin.getUserById(employee.auth_user_id);
+      if (targetError) throw targetError;
+      const targetUser = targetResult.user;
+      if (!targetUser || targetUser.email?.toLowerCase() !== resetEmail) {
+        return json(409, { error: 'The employee Auth account does not match this email. Ask an administrator to review the account link.' });
+      }
+
+      const password = temporaryPassword();
+      const { error: passwordError } = await admin.auth.admin.updateUserById(targetUser.id, {
+        password,
+        app_metadata: { ...(targetUser.app_metadata || {}), must_change_password: true }
+      });
+      if (passwordError) throw passwordError;
+      try {
+        const firstName = employee.first_name || String(employee.full_name || '').trim().split(/\s+/)[0] || 'AquaBest employee';
+        await sendTemporaryPasswordEmail({ email: resetEmail, firstName, password, isReset: true });
+      } catch (error) {
+        console.error('Employee password reset email failed:', error?.message || error);
+        return json(502, { error: 'The password was reset, but the email could not be delivered. Check Brevo configuration/logs, then send a new temporary password.' });
+      }
+      return json(200, { success: true, email: resetEmail });
+    }
+
     const firstName = String(input.firstName || '').trim().replace(/\s+/g, ' ');
     const lastName = String(input.lastName || '').trim().replace(/\s+/g, ' ');
     const fullName = [firstName, lastName].filter(Boolean).join(' ');

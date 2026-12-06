@@ -23,7 +23,7 @@ import {
   toUnifiedStatus
 } from '../utils/orderStatusWorkflow.js';
 
-const DEFAULT_PERSONNEL = ['Unassigned', 'Station Counter', 'Staff A', 'Staff B', 'Manager', 'Super Admin'];
+const DEFAULT_PERSONNEL = ['Unassigned', 'Station Counter', 'Manager', 'Super Admin'];
 
 export default function UnifiedOrderDetailModal({
   order,
