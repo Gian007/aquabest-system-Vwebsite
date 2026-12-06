@@ -1,0 +1,607 @@
+%PDF-1.3
+%ºß¬à
+3 0 obj
+<</Type /Page
+/Parent 1 0 R
+/Resources 2 0 R
+/MediaBox [0 0 595.2799999999999727 841.8899999999999864]
+/Contents 4 0 R
+>>
+endobj
+4 0 obj
+<<
+/Length 4934
+>>
+stream
+0.200025 w
+0 G
+0.07 0.17 0.36 rg
+0. 841.8899999999999864 595.2799999999999727 -108. re
+f
+BT
+/F2 23 Tf
+26.4499999999999993 TL
+1. g
+48. 793.8899999999999864 Td
+(AquaBest) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.808 0.867 0.965 rg
+48. 769.8899999999999864 Td
+(DEVELOPMENT CHANGE LOG  |  06 DECEMBER 2026) Tj
+ET
+BT
+/F1 9 Tf
+10.3499999999999996 TL
+0.808 0.867 0.965 rg
+502.9999999999999432 769.8899999999999864 Td
+(CHANGES) Tj
+ET
+BT
+/F2 24 Tf
+27.5999999999999979 TL
+0.067 0.169 0.365 rg
+48. 690.8899999999999864 Td
+(Today's changes) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.361 0.435 0.545 rg
+48. 670.8899999999999864 Td
+(Summary of the customer-order, account, and notification work in the repository.) Tj
+ET
+0.14 0.4 0.86 rg
+50. 639.8899999999999864 m
+50. 639.8899999999999864 l
+51.1045694996615865 639.8899999999999864 52. 638.9945694996615657 52. 637.8899999999999864 c
+52. 622.8899999999999864 l
+52. 621.785430500338407 50.8954305003384135 620.8899999999999864 50. 620.8899999999999864 c
+50. 620.8899999999999864 l
+48.8954305003384135 620.8899999999999864 48. 621.9945694996615657 48. 622.8899999999999864 c
+48. 637.8899999999999864 l
+48. 638.9945694996615657 49.1045694996615865 639.8899999999999864 50. 639.8899999999999864 c
+h
+f
+BT
+/F2 13 Tf
+14.9499999999999993 TL
+0.067 0.169 0.365 rg
+61. 626.8899999999999864 Td
+(Customer ordering and Supabase) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.122 0.165 0.227 rg
+56. 606.8899999999999864 Td
+(- Online orders now use the place_customer_order database function. It checks the signed-in customer profile) Tj
+T* (and reads current prices from the active catalog.) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.122 0.165 0.227 rg
+56. 574.8899999999999864 Td
+(- The order, order items, payment record, and applicable inventory or lent-container records are written together) Tj
+T* (in one database transaction. This addresses the earlier inventory_movements RLS error that could leave a) Tj
+T* (partially saved order.) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.122 0.165 0.227 rg
+56. 528.8899999999999864 Td
+(- Migration 202612060001_place_customer_order.sql was applied to the linked Supabase project earlier in this) Tj
+T* (session.) Tj
+ET
+0.14 0.4 0.86 rg
+50. 501.8899999999999864 m
+50. 501.8899999999999864 l
+51.1045694996615865 501.8899999999999864 52. 500.9945694996615657 52. 499.8899999999999864 c
+52. 484.8899999999999864 l
+52. 483.785430500338407 50.8954305003384135 482.8899999999999864 50. 482.8899999999999864 c
+50. 482.8899999999999864 l
+48.8954305003384135 482.8899999999999864 48. 483.9945694996615657 48. 484.8899999999999864 c
+48. 499.8899999999999864 l
+48. 500.9945694996615657 49.1045694996615865 501.8899999999999864 50. 501.8899999999999864 c
+h
+f
+BT
+/F2 13 Tf
+14.9499999999999993 TL
+0.067 0.169 0.365 rg
+61. 488.8899999999999864 Td
+(Customer accounts and directory) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.122 0.165 0.227 rg
+56. 468.8899999999999864 Td
+(- Removed the quick verified demo customer account and its prefilled login option.) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.122 0.165 0.227 rg
+56. 450.8899999999999864 Td
+(- Signup now presents a clear message when an email already belongs to an account.) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.122 0.165 0.227 rg
+56. 432.8899999999999864 Td
+(- The management customer directory uses Supabase customer profiles and connects them to orders, with) Tj
+T* (email and phone available for search and review.) Tj
+ET
+0.14 0.4 0.86 rg
+50. 405.8899999999999864 m
+50. 405.8899999999999864 l
+51.1045694996615865 405.8899999999999864 52. 404.9945694996615657 52. 403.8899999999999864 c
+52. 388.8899999999999864 l
+52. 387.785430500338407 50.8954305003384135 386.8899999999999864 50. 386.8899999999999864 c
+50. 386.8899999999999864 l
+48.8954305003384135 386.8899999999999864 48. 387.9945694996615657 48. 388.8899999999999864 c
+48. 403.8899999999999864 l
+48. 404.9945694996615657 49.1045694996615865 405.8899999999999864 50. 405.8899999999999864 c
+h
+f
+BT
+/F2 13 Tf
+14.9499999999999993 TL
+0.067 0.169 0.365 rg
+61. 392.8899999999999864 Td
+(Account-scoped notifications) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.122 0.165 0.227 rg
+56. 372.8899999999999864 Td
+(- Management notification history and read state are stored under the signed-in Supabase user ID, so one) Tj
+T* (employee account does not inherit another account's local alerts.) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.122 0.165 0.227 rg
+56. 340.8899999999999864 Td
+(- Staff task alerts are emitted only when the assigned employee record maps to the current auth user ID.) Tj
+T* (Switching employee accounts remounts the workspace with that account's notification state.) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.122 0.165 0.227 rg
+56. 308.8899999999999864 Td
+(- Order activity alerts tied to an order are hidden after that order is removed.) Tj
+ET
+0.86 0.9 0.95 RG
+48. 42. m
+547.2799999999999727 42. l
+S
+BT
+/F1 8 Tf
+9.1999999999999993 TL
+0.361 0.435 0.545 rg
+48. 26. Td
+(AquaBest source code change summary) Tj
+ET
+BT
+/F1 8 Tf
+9.1999999999999993 TL
+0.361 0.435 0.545 rg
+542.8799999999999955 26. Td
+(1) Tj
+ET
+endstream
+endobj
+5 0 obj
+<</Type /Page
+/Parent 1 0 R
+/Resources 2 0 R
+/MediaBox [0 0 595.2799999999999727 841.8899999999999864]
+/Contents 6 0 R
+>>
+endobj
+6 0 obj
+<<
+/Length 4569
+>>
+stream
+0.200025 w
+0.86 0.9 0.95 RG
+0.07 0.17 0.36 rg
+0. 841.8899999999999864 595.2799999999999727 -108. re
+f
+BT
+/F2 23 Tf
+26.4499999999999993 TL
+1. g
+48. 793.8899999999999864 Td
+(AquaBest) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.808 0.867 0.965 rg
+48. 769.8899999999999864 Td
+(DEVELOPMENT CHANGE LOG  |  06 DECEMBER 2026) Tj
+ET
+BT
+/F1 9 Tf
+10.3499999999999996 TL
+0.808 0.867 0.965 rg
+454.3099999999999454 769.8899999999999864 Td
+(FILES AND DELIVERY) Tj
+ET
+BT
+/F2 22 Tf
+25.2999999999999972 TL
+0.067 0.169 0.365 rg
+48. 690.8899999999999864 Td
+(Implementation notes) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.361 0.435 0.545 rg
+48. 670.8899999999999864 Td
+(Files changed for the work summarized on page 1.) Tj
+ET
+0.14 0.4 0.86 rg
+50. 639.8899999999999864 m
+50. 639.8899999999999864 l
+51.1045694996615865 639.8899999999999864 52. 638.9945694996615657 52. 637.8899999999999864 c
+52. 622.8899999999999864 l
+52. 621.785430500338407 50.8954305003384135 620.8899999999999864 50. 620.8899999999999864 c
+50. 620.8899999999999864 l
+48.8954305003384135 620.8899999999999864 48. 621.9945694996615657 48. 622.8899999999999864 c
+48. 637.8899999999999864 l
+48. 638.9945694996615657 49.1045694996615865 639.8899999999999864 50. 639.8899999999999864 c
+h
+f
+BT
+/F2 13 Tf
+14.9499999999999993 TL
+0.067 0.169 0.365 rg
+61. 626.8899999999999864 Td
+(Application files) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.122 0.165 0.227 rg
+56. 606.8899999999999864 Td
+(- src/services/supabaseDataAdapter.js - atomic order RPC call and customer/employee user-ID association.) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.122 0.165 0.227 rg
+56. 588.8899999999999864 Td
+(- src/apps/ManagementWeb.jsx and src/apps/ManagementNotifications.jsx - account-specific management) Tj
+T* (alerts and stale-order filtering.) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.122 0.165 0.227 rg
+56. 556.8899999999999864 Td
+(- src/apps/StaffOperations.jsx and src/main.jsx - user-ID-scoped staff notifications and account switching.) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.122 0.165 0.227 rg
+56. 538.8899999999999864 Td
+(- src/services/customerAuth.js, src/apps/Component_Customer/CustomerOnboarding.jsx, onboarding.css, and) Tj
+T* (index.css - duplicate-email feedback and removal of demo customer login.) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.122 0.165 0.227 rg
+56. 506.8899999999999864 Td
+(- src/apps/CustomerDirectory.jsx - Supabase customer profiles and contact details in management.) Tj
+ET
+0.14 0.4 0.86 rg
+50. 493.8899999999999864 m
+50. 493.8899999999999864 l
+51.1045694996615865 493.8899999999999864 52. 492.9945694996615657 52. 491.8899999999999864 c
+52. 476.8899999999999864 l
+52. 475.785430500338407 50.8954305003384135 474.8899999999999864 50. 474.8899999999999864 c
+50. 474.8899999999999864 l
+48.8954305003384135 474.8899999999999864 48. 475.9945694996615657 48. 476.8899999999999864 c
+48. 491.8899999999999864 l
+48. 492.9945694996615657 49.1045694996615865 493.8899999999999864 50. 493.8899999999999864 c
+h
+f
+BT
+/F2 13 Tf
+14.9499999999999993 TL
+0.067 0.169 0.365 rg
+61. 480.8899999999999864 Td
+(Database and setup files) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.122 0.165 0.227 rg
+56. 460.8899999999999864 Td
+(- supabase/migrations/202612060001_place_customer_order.sql - transactional customer order function.) Tj
+ET
+BT
+/F1 10 Tf
+11.5 TL
+0.122 0.165 0.227 rg
+56. 442.8899999999999864 Td
+(- supabase/README.md - migration and setup notes.) Tj
+ET
+0.94 0.96 1. rg
+58. 416.8899999999999864 m
+537.2799999999999727 416.8899999999999864 l
+542.8028474983078695 416.8899999999999864 547.2799999999999727 412.41284749830794 547.2799999999999727 406.8899999999999864 c
+547.2799999999999727 334.8899999999999864 l
+547.2799999999999727 329.3671525016920896 541.7571525016920759 324.8899999999999864 537.2799999999999727 324.8899999999999864 c
+58. 324.8899999999999864 l
+52.4771525016920677 324.8899999999999864 48. 330.41284749830794 48. 334.8899999999999864 c
+48. 406.8899999999999864 l
+48. 412.41284749830794 53.5228474983079323 416.8899999999999864 58. 416.8899999999999864 c
+h
+f
+BT
+/F2 11 Tf
+12.6499999999999986 TL
+0.067 0.169 0.365 rg
+64. 393.8899999999999864 Td
+(Repository and validation) Tj
+ET
+BT
+/F1 9.5 Tf
+10.9249999999999989 TL
+0.122 0.165 0.227 rg
+64. 374.8899999999999864 Td
+(Target repository: markyyyyyyyyyyyy/AquaBest. The production build passed. Application tests were not run.) Tj
+T* (The .env files and Supabase CLI temporary files are excluded.) Tj
+ET
+0.86 0.9 0.95 RG
+48. 42. m
+547.2799999999999727 42. l
+S
+BT
+/F1 8 Tf
+9.1999999999999993 TL
+0.361 0.435 0.545 rg
+48. 26. Td
+(AquaBest source code change summary) Tj
+ET
+BT
+/F1 8 Tf
+9.1999999999999993 TL
+0.361 0.435 0.545 rg
+542.8799999999999955 26. Td
+(2) Tj
+ET
+endstream
+endobj
+1 0 obj
+<</Type /Pages
+/Kids [3 0 R 5 0 R ]
+/Count 2
+>>
+endobj
+7 0 obj
+<<
+/Type /Font
+/BaseFont /Helvetica
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+8 0 obj
+<<
+/Type /Font
+/BaseFont /Helvetica-Bold
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+9 0 obj
+<<
+/Type /Font
+/BaseFont /Helvetica-Oblique
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+10 0 obj
+<<
+/Type /Font
+/BaseFont /Helvetica-BoldOblique
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+11 0 obj
+<<
+/Type /Font
+/BaseFont /Courier
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+12 0 obj
+<<
+/Type /Font
+/BaseFont /Courier-Bold
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+13 0 obj
+<<
+/Type /Font
+/BaseFont /Courier-Oblique
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+14 0 obj
+<<
+/Type /Font
+/BaseFont /Courier-BoldOblique
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+15 0 obj
+<<
+/Type /Font
+/BaseFont /Times-Roman
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+16 0 obj
+<<
+/Type /Font
+/BaseFont /Times-Bold
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+17 0 obj
+<<
+/Type /Font
+/BaseFont /Times-Italic
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+18 0 obj
+<<
+/Type /Font
+/BaseFont /Times-BoldItalic
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+19 0 obj
+<<
+/Type /Font
+/BaseFont /ZapfDingbats
+/Subtype /Type1
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+20 0 obj
+<<
+/Type /Font
+/BaseFont /Symbol
+/Subtype /Type1
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+2 0 obj
+<<
+/ProcSet [/PDF /Text /ImageB /ImageC /ImageI]
+/Font <<
+/F1 7 0 R
+/F2 8 0 R
+/F3 9 0 R
+/F4 10 0 R
+/F5 11 0 R
+/F6 12 0 R
+/F7 13 0 R
+/F8 14 0 R
+/F9 15 0 R
+/F10 16 0 R
+/F11 17 0 R
+/F12 18 0 R
+/F13 19 0 R
+/F14 20 0 R
+>>
+/XObject <<
+>>
+>>
+endobj
+21 0 obj
+<<
+/Producer (jsPDF 4.2.1)
+/CreationDate (D:20261206111646+08'00')
+>>
+endobj
+22 0 obj
+<<
+/Type /Catalog
+/Pages 1 0 R
+/OpenAction [3 0 R /FitH null]
+/PageLayout /OneColumn
+>>
+endobj
+xref
+0 23
+0000000000 65535 f 
+0000009896 00000 n 
+0000011721 00000 n 
+0000000015 00000 n 
+0000000152 00000 n 
+0000005138 00000 n 
+0000005275 00000 n 
+0000009959 00000 n 
+0000010084 00000 n 
+0000010214 00000 n 
+0000010347 00000 n 
+0000010485 00000 n 
+0000010609 00000 n 
+0000010738 00000 n 
+0000010870 00000 n 
+0000011006 00000 n 
+0000011134 00000 n 
+0000011261 00000 n 
+0000011390 00000 n 
+0000011523 00000 n 
+0000011625 00000 n 
+0000011971 00000 n 
+0000012057 00000 n 
+trailer
+<<
+/Size 23
+/Root 22 0 R
+/Info 21 0 R
+/ID [ <5A065C793905E6E13DD3812603F5E03E> <5A065C793905E6E13DD3812603F5E03E> ]
+>>
+startxref
+12161
+%%EOF

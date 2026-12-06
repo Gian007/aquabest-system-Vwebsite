@@ -3,22 +3,32 @@ import { FiChevronDown, FiChevronUp, FiPackage, FiSearch, FiUsers } from 'react-
 import { formatMoney, formatOrderTitle, formatShortTimestamp } from '../data/managerDemo.js';
 import { loadBottleUnits } from './BottleIdTracker.jsx';
 
-export default function CustomerDirectory({ orders = [], lentAssets = [] }) {
+export default function CustomerDirectory({ customers = [], orders = [], lentAssets = [] }) {
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState('');
   const bottleUnits = useMemo(() => loadBottleUnits(), [orders.length, lentAssets.length]);
 
   const profiles = useMemo(() => {
     const map = new Map();
-    const ensure = (rawName, gallonLabel = '') => {
+    const byName = new Map();
+    customers.forEach((customer) => {
+      const name = String(customer.fullName || customer.name || '').trim();
+      if (name) byName.set(name.toLowerCase(), customer);
+      if (customer.email) byName.set(String(customer.email).trim().toLowerCase(), customer);
+    });
+    const ensure = (rawName, gallonLabel = '', account = null) => {
       const name = String(rawName || '').trim();
       if (!name || /^walk-?in/i.test(name)) return null;
-      const key = name.toLowerCase();
+      const key = account?.id ? `account:${account.id}` : account?.email ? `email:${account.email.toLowerCase()}` : `name:${name.toLowerCase()}`;
       if (!map.has(key)) {
         map.set(key, {
           key,
-          name,
-          gallonLabel: gallonLabel || '',
+          id: account?.id || null,
+          name: account?.fullName || account?.name || name,
+          email: account?.email || '',
+          phone: account?.phone || '',
+          emailVerified: account?.emailVerified === true,
+          gallonLabel: gallonLabel || account?.gallonLabel || '',
           orders: [],
           totalSpent: 0,
           unpaidTotal: 0,
@@ -28,12 +38,23 @@ export default function CustomerDirectory({ orders = [], lentAssets = [] }) {
         });
       }
       const entry = map.get(key);
+      if (account) {
+        entry.email ||= account.email || '';
+        entry.phone ||= account.phone || '';
+        entry.emailVerified ||= account.emailVerified === true;
+      }
       if (gallonLabel && !entry.gallonLabel) entry.gallonLabel = gallonLabel;
       return entry;
     };
 
+    customers.forEach((customer) => ensure(customer.fullName || customer.name || customer.email || customer.phone, customer.gallonLabel, customer));
+    const findAccount = (name) => byName.get(String(name || '').trim().toLowerCase()) || null;
+
     orders.forEach((o) => {
-      const entry = ensure(o.customer, o.gallonLabel);
+      const account = customers.find((customer) => customer.id && customer.id === o.customerId)
+        || byName.get(String(o.customer || '').trim().toLowerCase())
+        || null;
+      const entry = ensure(account?.fullName || account?.name || o.customer, o.gallonLabel, account);
       if (!entry) return;
       entry.orders.push(o);
       if (o.status !== 'Cancelled') {
@@ -44,7 +65,7 @@ export default function CustomerDirectory({ orders = [], lentAssets = [] }) {
     });
 
     lentAssets.forEach((a) => {
-      const entry = ensure(a.customer, a.gallonLabel);
+      const entry = ensure(a.customer, a.gallonLabel, findAccount(a.customer));
       if (!entry) return;
       if (a.status === 'With Customer') {
         if (/dispenser/i.test(a.assetType || '')) entry.dispensers += Number(a.quantity) || 1;
@@ -54,7 +75,7 @@ export default function CustomerDirectory({ orders = [], lentAssets = [] }) {
 
     bottleUnits.forEach((b) => {
       if (!b.customer) return;
-      const entry = ensure(b.customer, b.gallonLabel);
+      const entry = ensure(b.customer, b.gallonLabel, findAccount(b.customer));
       if (!entry) return;
       if (b.status === 'With Customer' || b.status === 'For Refill') {
         entry.bottleIds.push(b);
@@ -62,13 +83,13 @@ export default function CustomerDirectory({ orders = [], lentAssets = [] }) {
     });
 
     return [...map.values()].sort((a, b) => b.orders.length - a.orders.length || a.name.localeCompare(b.name));
-  }, [orders, lentAssets, bottleUnits]);
+  }, [customers, orders, lentAssets, bottleUnits]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return profiles;
     return profiles.filter((p) =>
-      [p.name, p.gallonLabel, ...p.bottleIds.map((b) => b.id)].join(' ').toLowerCase().includes(q)
+      [p.name, p.email, p.phone, p.gallonLabel, ...p.bottleIds.map((b) => b.id)].join(' ').toLowerCase().includes(q)
     );
   }, [profiles, query]);
 
@@ -114,6 +135,7 @@ export default function CustomerDirectory({ orders = [], lentAssets = [] }) {
                 {activeBottles > 0 ? `${activeBottles} Borrowed` : 'No Borrowed'}
               </span>
             </div>
+            {(p.email || p.phone) && <p className="mgmt-sub" style={{ margin: '3px 0 8px' }}>{[p.email, p.phone, p.emailVerified ? 'Email verified' : 'Email not verified'].filter(Boolean).join(' · ')}</p>}
             {p.gallonLabel && (
               <div className="gallon-tag-row">
                 <span className="gallon-tag">{p.gallonLabel}</span>

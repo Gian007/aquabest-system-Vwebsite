@@ -7,7 +7,6 @@ import logo from '../../assets/AquaBest logo.png';
 import ThemeToggle from '../../components/ThemeToggle.jsx';
 import CustomerLocationPinPicker from '../../components/CustomerLocationPinPicker.jsx';
 import {
-  DEMO_VERIFIED_CUSTOMER,
   normalizePhonePH,
   resendVerificationEmail,
   signInCustomer,
@@ -346,21 +345,6 @@ export default function CustomerOnboarding({
                   </button>
                 </form>
 
-                <div className="onboarding-demo-box">
-                  <strong>Quick verified demo account</strong>
-                  <p>{DEMO_VERIFIED_CUSTOMER.fullName} · <code>{DEMO_VERIFIED_CUSTOMER.email}</code> / <code>{DEMO_VERIFIED_CUSTOMER.password}</code></p>
-                  <button
-                    type="button"
-                    className="onboarding-demo-fill"
-                    onClick={() => {
-                      setLoginEmail(DEMO_VERIFIED_CUSTOMER.email);
-                      setLoginPassword(DEMO_VERIFIED_CUSTOMER.password);
-                      setError('');
-                    }}
-                  >
-                    Fill Verified Demo Account
-                  </button>
-                </div>
               </section>
             )}
 

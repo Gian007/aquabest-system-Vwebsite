@@ -355,6 +355,7 @@ export const supabaseDataAdapter = {
       assetsRes,
       tripsRes,
       employeesRes,
+      customersRes,
       productsRes,
       paymentCfgStatus
     ] = await Promise.all([
@@ -366,6 +367,7 @@ export const supabaseDataAdapter = {
       fetchAllRows('lent_assets', { orderBy: 'updated_at', ascending: false, maxRows: 1000 }),
       supabase.from('delivery_trips').select('*').order('started_at', { ascending: false }).limit(200),
       employeesRequest,
+      fetchAllRows('customers', { orderBy: 'created_at', ascending: false, maxRows: 5000 }),
       supabase.from('products').select('*').order('name'),
       loadPaymentConfigsWithStatus()
     ]);
@@ -383,6 +385,7 @@ export const supabaseDataAdapter = {
       ['lent_assets', assetsRes.error],
       ['delivery_trips', tripsRes.error],
       ['employees', employeesRes.error],
+      ['customers', customersRes.error],
       ['products', productsRes.error]
     ];
     for (const [table, err] of secondaryChecks) {
@@ -399,7 +402,18 @@ export const supabaseDataAdapter = {
       itemsByOrder.set(it.order_id, list);
     }
 
-    const orders = (ordersRes.data || []).map((row) => mapOrderRowToUi(row, itemsByOrder));
+    const employeesByName = new Map((employeesRes.data || []).map((employee) => [String(employee.full_name || '').trim().toLowerCase(), employee]));
+    const customersById = new Map((customersRes.data || []).map((customer) => [customer.id, customer]));
+    const orders = (ordersRes.data || []).map((row) => {
+      const mapped = mapOrderRowToUi(row, itemsByOrder);
+      const assignedEmployee = employeesByName.get(String(row.assigned_staff || '').trim().toLowerCase());
+      const customer = customersById.get(row.customer_id);
+      return {
+        ...mapped,
+        assignedUserId: assignedEmployee?.auth_user_id || null,
+        customerUserId: customer?.auth_user_id || null
+      };
+    });
     const expenses = (expensesRes.data || []).map(mapExpenseRowToUi);
     const stock = (inventoryRes.data || []).map((i) => ({
       id: i.id,
@@ -463,6 +477,29 @@ export const supabaseDataAdapter = {
       image: p.image_url || '',
       availability: p.availability || 'Walk-in & Online'
     }));
+    const customers = (customersRes.data || []).map((customer) => {
+      const firstName = String(customer.first_name || '').trim();
+      const lastName = String(customer.last_name || '').trim();
+      const suffix = String(customer.suffix || '').trim();
+      const fullName = [firstName, lastName, suffix].filter(Boolean).join(' ') || customer.email || customer.phone || 'Customer';
+      return {
+        id: customer.id,
+        authUserId: customer.auth_user_id || null,
+        firstName,
+        lastName,
+        suffix,
+        name: fullName,
+        fullName,
+        email: customer.email || '',
+        phone: customer.phone || '',
+        emailVerified: Boolean(customer.email_verified),
+        gallonLabel: customer.gallon_label || '',
+        customerType: customer.customer_type || 'residential',
+        active: customer.active !== false,
+        createdAt: customer.created_at || '',
+        updatedAt: customer.updated_at || ''
+      };
+    });
 
     return {
       mode: 'supabase',
@@ -473,6 +510,7 @@ export const supabaseDataAdapter = {
       refreshedAt: new Date().toISOString(),
       operationalSettings: null,
       employees,
+      customers,
       products,
       supplies: [],
       orders,
@@ -605,6 +643,50 @@ export const supabaseDataAdapter = {
       completed_at: status === 'Completed' ? nowIso : null
     };
 
+    const paymentRow = {
+      order_id: id,
+      payment_method: methodKey,
+      amount_cents: totalCents,
+      status: paymentStatus,
+      reference_number: String(payload.reference || '').trim(),
+      account_name_snapshot: paymentSnapshot.accountName,
+      account_number_snapshot: paymentSnapshot.accountNumber,
+      client_event_id: makeClientEventId('pay', id)
+    };
+
+    // Customer orders must be written in one database transaction. Direct
+    // browser writes to inventory are intentionally blocked by RLS.
+    if (source === 'Online') {
+      const { data, error } = await supabase.rpc('place_customer_order', {
+        p_order: orderRow,
+        p_items: items.map((it) => ({
+          product_id: it.sizeId,
+          quantity: it.quantity,
+          unit_price_cents: it.unit_price_cents,
+          line_total_cents: it.line_total_cents
+        })),
+        p_payment: paymentRow
+      });
+      if (error) throw new Error(formatSupabaseError(error, 'place_customer_order'));
+      if (!data?.order) throw new Error('Supabase did not return the saved customer order.');
+      const savedItems = Array.isArray(data.items)
+        ? data.items.map((it) => ({
+            sizeId: it.product_id,
+            quantity: Number(it.quantity) || 0,
+            unit_price_cents: Number(it.unit_price_cents) || 0,
+            line_total_cents: Number(it.line_total_cents) || 0,
+            ownership,
+            arrangement
+          }))
+        : items;
+      return {
+        order: mapOrderRowToUi(
+          data.order,
+          new Map([[data.order.id, savedItems.map((it) => ({ ...it, product_id: it.sizeId }))]])
+        )
+      };
+    }
+
     let { error: orderErr } = await supabase.from('orders').insert(orderRow);
     if (orderErr && /latitude|longitude|delivery_address|customer_phone|column/i.test(String(orderErr.message || ''))) {
       const { latitude: _lat, longitude: _lng, delivery_address: _addr, customer_phone: _ph, ...legacyOrderRow } = orderRow;
@@ -627,16 +709,7 @@ export const supabaseDataAdapter = {
       if (itemsErr) throw new Error(formatSupabaseError(itemsErr, 'order_items'));
     }
 
-    const { error: payErr } = await supabase.from('payments').insert({
-      order_id: id,
-      payment_method: methodKey,
-      amount_cents: totalCents,
-      status: paymentStatus,
-      reference_number: String(payload.reference || '').trim(),
-      account_name_snapshot: paymentSnapshot.accountName,
-      account_number_snapshot: paymentSnapshot.accountNumber,
-      client_event_id: makeClientEventId('pay', id)
-    });
+    const { error: payErr } = await supabase.from('payments').insert(paymentRow);
     if (payErr) throw new Error(formatSupabaseError(payErr, 'payments'));
 
     if (isStoreStock && items.length) {

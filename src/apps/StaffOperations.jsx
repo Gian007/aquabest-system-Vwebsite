@@ -82,17 +82,18 @@ const notificationTypes = [
 ];
 const notificationType = (message) =>
   /collect|container.*station/i.test(message) ? 'collection' : /refill/i.test(message) ? 'refill' : /deliver|pickup|remittance|trip/i.test(message) ? 'delivery' : 'orders';
-const readNotificationPrefs = () => {
+const scopedNotificationKey = (key, userId) => `${key}:${userId || 'unassigned'}`;
+const readNotificationPrefs = (userId) => {
   try {
-    return { orders: true, collection: true, refill: true, delivery: true, ...loadStaffDemo(NOTIFICATION_PREFS_KEY, {}) };
+    return { orders: true, collection: true, refill: true, delivery: true, ...loadStaffDemo(scopedNotificationKey(NOTIFICATION_PREFS_KEY, userId), {}) };
   } catch {
     return { orders: true, collection: true, refill: true, delivery: true };
   }
 };
 const compactCount = (n) => (n > 99 ? '99+' : String(n));
-const readNotifications = () => {
-  const n = loadStaffDemo(NOTIFICATIONS_KEY, []);
-  return Array.isArray(n) ? n : [];
+const readNotifications = (userId) => {
+  const n = loadStaffDemo(scopedNotificationKey(NOTIFICATIONS_KEY, userId), []);
+  return Array.isArray(n) ? n.filter((entry) => entry?.recipientUserId === userId) : [];
 };
 
 const widgetCatalog = [
@@ -206,12 +207,13 @@ const localToday = () => new Date().toLocaleDateString('en-CA');
 
 export default function StaffOperations({ onLogout, staffSession }) {
   const currentStaffId = staffSession?.username || 'staff';
+  const currentUserId = staffSession?.userId || '';
   const isApiMode = !managementDataAdapter.isDemo;
   const [orders, setOrders] = useState(() => (isApiMode ? [] : read()));
   const [trips, setTrips] = useState(readTrips);
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false);
-  const [notifications, setNotifications] = useState(readNotifications);
-  const [notificationPrefs, setNotificationPrefs] = useState(readNotificationPrefs);
+  const [notifications, setNotifications] = useState(() => readNotifications(currentUserId));
+  const [notificationPrefs, setNotificationPrefs] = useState(() => readNotificationPrefs(currentUserId));
   const [mapOrder, setMapOrder] = useState(null);
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [notificationView, setNotificationView] = useState('list');
@@ -337,7 +339,9 @@ export default function StaffOperations({ onLogout, staffSession }) {
 
             const isAssignedToMe =
               assignedStaff &&
-              (assignedStaff.toLowerCase() === currentStaffId.toLowerCase() || assignedStaff === 'Staff A') &&
+              (o.assignedUserId
+                ? o.assignedUserId === currentUserId
+                : (!isApiMode && (assignedStaff.toLowerCase() === currentStaffId.toLowerCase() || assignedStaff === 'Staff A'))) &&
               !['walkin_completed', 'delivered', 'picked', 'failed'].includes(resolvedStage);
             const assignKey = `${o.id}:${assignedStaff}:${resolvedStage}`;
             if (isAssignedToMe && !seenAssignmentsRef.current.has(assignKey)) {
@@ -363,6 +367,8 @@ export default function StaffOperations({ onLogout, staffSession }) {
               address: o.address || o.notes || '',
               latitude: o.latitude ?? existing?.latitude ?? null,
               longitude: o.longitude ?? existing?.longitude ?? null,
+              assignedUserId: o.assignedUserId || null,
+              customerUserId: o.customerUserId || null,
               notes: o.notes || '',
               paymentMethod: o.paymentMethod || 'Cash',
               paymentStatus: o.paymentStatus || 'Unpaid',
@@ -387,7 +393,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
       window.removeEventListener('focus', syncFromApi);
       clearInterval(pollId);
     };
-  }, [isApiMode, currentStaffId]);
+  }, [isApiMode, currentStaffId, currentUserId]);
   useEffect(() => {
     if (!saveStaffDemo(TRIPS_KEY, trips)) setNotice('Trip history could not be saved in this browser.');
   }, [trips]);
@@ -401,8 +407,8 @@ export default function StaffOperations({ onLogout, staffSession }) {
     };
   }, []);
   useEffect(() => () => { if (proofPreview) URL.revokeObjectURL(proofPreview); }, [proofPreview]);
-  useEffect(() => { saveStaffDemo(NOTIFICATIONS_KEY, notifications); }, [notifications]);
-  useEffect(() => { saveStaffDemo(NOTIFICATION_PREFS_KEY, notificationPrefs); }, [notificationPrefs]);
+  useEffect(() => { saveStaffDemo(scopedNotificationKey(NOTIFICATIONS_KEY, currentUserId), notifications); }, [notifications, currentUserId]);
+  useEffect(() => { saveStaffDemo(scopedNotificationKey(NOTIFICATION_PREFS_KEY, currentUserId), notificationPrefs); }, [notificationPrefs, currentUserId]);
   useEffect(() => {
     if (!notificationOpen) return;
     const close = (e) => { if (e.key === 'Escape') setNotificationOpen(false); };
@@ -417,7 +423,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
 
   const notify = (message) => {
     const type = notificationType(message);
-    const event = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, message, type, read: false, time: now() };
+    const event = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, recipientUserId: currentUserId, message, type, read: false, time: now() };
     setNotifications((prev) => [event, ...prev].slice(0, 60));
     if (notificationPrefs[type] !== false) setToast(event);
   };

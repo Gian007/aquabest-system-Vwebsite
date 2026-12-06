@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { FiBell, FiClipboard, FiDroplet, FiPackage, FiCheck, FiCheckCircle, FiArrowRight, FiInbox } from 'react-icons/fi';
 import { formatOrderTitle, resolveProduct } from '../data/managerDemo.js';
 
-export default function ManagementNotifications({ isStaff, orders = [], stock = [], onNavigate }) {
+export default function ManagementNotifications({ isStaff, currentUserId, orders = [], stock = [], onNavigate }) {
   const [readIds, setReadIds] = useState([]);
   const [filter, setFilter] = useState('unread');
 
@@ -10,7 +10,7 @@ export default function ManagementNotifications({ isStaff, orders = [], stock = 
     const list = [];
     if (isStaff) {
       orders
-        .filter((o) => o.assigned === 'Staff A' && ['Confirmed', 'Preparing'].includes(o.status))
+        .filter((o) => o.assignedUserId === currentUserId && ['Confirmed', 'Preparing'].includes(o.status))
         .forEach((o) => {
           list.push({
             id: 'refill-' + o.id,
@@ -22,7 +22,7 @@ export default function ManagementNotifications({ isStaff, orders = [], stock = 
           });
         });
       orders
-        .filter((o) => o.assigned === 'Staff A' && o.status === 'Ready')
+        .filter((o) => o.assignedUserId === currentUserId && o.status === 'Ready')
         .forEach((o) => {
           list.push({
             id: 'ready-' + o.id,
@@ -75,8 +75,8 @@ export default function ManagementNotifications({ isStaff, orders = [], stock = 
         });
       });
 
-    return list;
-  }, [isStaff, orders, stock]);
+    return list.map((notice) => ({ ...notice, recipientUserId: currentUserId })).filter((notice) => notice.recipientUserId === currentUserId);
+  }, [isStaff, currentUserId, orders, stock]);
 
   const unread = notices.filter((n) => !readIds.includes(n.id)).length;
   const visible = filter === 'unread' ? notices.filter((n) => !readIds.includes(n.id)) : notices;

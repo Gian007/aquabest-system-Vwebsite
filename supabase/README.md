@@ -19,6 +19,8 @@ The temporary-password message is an HTML and plain-text template in the `invite
 
 Run `backend/schema/supabase-aquabest-setup.sql` in the Supabase SQL Editor before using employee invitations and the shared Products & Services catalog. It adds the employee name fields and the product description/image/availability fields required by the app, alongside the tables and RLS policies.
 
+Before deploying the frontend's customer-order change, also run `supabase/migrations/202612060001_place_customer_order.sql` in the SQL Editor. It creates the authenticated `place_customer_order` RPC. The RPC verifies that the signed-in customer owns the order, recalculates item prices from the active catalog, and writes the order, items, payment, and any borrowed/sold stock movement in one transaction. Do not grant customers direct write access to `inventory` or `inventory_movements`.
+
 ## Browser environment
 
 Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` for the frontend build. Only the public anon/publishable key belongs in browser code. The app shows an unavailable/error state if Supabase cannot be reached; it must not substitute seeded business records.

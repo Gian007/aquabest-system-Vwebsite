@@ -54,31 +54,7 @@ function generateSixDigitCode() {
   return String(Math.floor(100000 + Math.random() * 900000));
 }
 
-const DEFAULT_LOCAL_ACCOUNTS = [
-  {
-    id: 'CUST-DEMO-001',
-    fullName: 'Liza Navarro',
-    firstName: 'Liza',
-    lastName: 'Navarro',
-    suffix: '',
-    email: 'liza.navarro@aquabest.demo',
-    phone: '09170001001',
-    gallonLabel: 'T9-111',
-    address: {
-      street: 'Tower 9 Unit 111, Trees Residences',
-      barangay: 'Fairview',
-      city: 'Quezon City',
-      landmark: 'Near Milan Residenze Gate',
-      latitude: 14.7269,
-      longitude: 121.0616
-    },
-    passwordHash: simpleHash('liza.navarro@aquabest.demo', 'AquaBest2026'),
-    emailVerified: true,
-    verifiedAt: '2026-11-01T08:00:00+08:00',
-    verificationCode: null,
-    createdAt: '2026-11-01T08:00:00+08:00'
-  }
-];
+const LEGACY_DEMO_EMAIL = 'liza.navarro@aquabest.demo';
 
 function toPublicProfile(account) {
   if (!account) return null;
@@ -110,17 +86,22 @@ function toPublicProfile(account) {
 
 function readLocalAccounts(customStorage) {
   const storage = getStorage(customStorage);
-  if (!storage || typeof storage.getItem !== 'function') return [...DEFAULT_LOCAL_ACCOUNTS];
+  if (!storage || typeof storage.getItem !== 'function') return [];
   try {
     const raw = storage.getItem(CUSTOMER_ACCOUNTS_STORAGE_KEY);
     if (!raw) {
-      storage.setItem(CUSTOMER_ACCOUNTS_STORAGE_KEY, JSON.stringify(DEFAULT_LOCAL_ACCOUNTS));
-      return [...DEFAULT_LOCAL_ACCOUNTS];
+      storage.setItem(CUSTOMER_ACCOUNTS_STORAGE_KEY, '[]');
+      return [];
     }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length ? parsed : [...DEFAULT_LOCAL_ACCOUNTS];
+    const originalCount = Array.isArray(parsed) ? parsed.length : 0;
+    const accounts = Array.isArray(parsed)
+      ? parsed.filter((account) => normalizeEmail(account?.email) !== LEGACY_DEMO_EMAIL)
+      : [];
+    if (accounts.length !== originalCount) storage.setItem(CUSTOMER_ACCOUNTS_STORAGE_KEY, JSON.stringify(accounts));
+    return accounts;
   } catch {
-    return [...DEFAULT_LOCAL_ACCOUNTS];
+    return [];
   }
 }
 
@@ -669,12 +650,3 @@ export async function updateCustomerProfile(
   writeLocalSession(updated, storage);
   return updated;
 }
-
-export const DEMO_VERIFIED_CUSTOMER = Object.freeze({
-  email: 'liza.navarro@aquabest.demo',
-  password: 'AquaBest2026',
-  fullName: 'Liza Navarro',
-  firstName: 'Liza',
-  lastName: 'Navarro',
-  suffix: ''
-});

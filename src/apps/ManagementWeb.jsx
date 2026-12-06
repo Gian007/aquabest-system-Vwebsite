@@ -146,15 +146,19 @@ const getSidebarGroups = (isOwner) => [
 ];
 
 const MGMT_ACTIVITY_NOTICES_KEY = 'aquabest-mgmt-activity-notices-v1';
-const loadActivityNotices = () => {
+const userStorageKey = (base, userId) => `${base}:${userId || 'unassigned'}`;
+const readScopedArray = (base, userId) => {
+  if (!userId) return [];
   try {
-    const raw = window.localStorage.getItem(MGMT_ACTIVITY_NOTICES_KEY);
+    const raw = window.localStorage.getItem(userStorageKey(base, userId));
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
 };
+const loadActivityNotices = (userId) =>
+  readScopedArray(MGMT_ACTIVITY_NOTICES_KEY, userId).filter((notice) => notice?.recipientUserId === userId);
 
 const initialSale = () => ({
   source: 'Walk-in',
@@ -212,10 +216,11 @@ const Section = ({ title, action, onClick }) => (
 const Field = ({ label, children }) => <div className="mgmt-field"><label>{label}</label>{children}</div>;
 const today = () => new Date().toLocaleDateString('en-CA');
 
-export default function ManagementWeb({ role = 'manager', onLogout }) {
+export default function ManagementWeb({ role = 'manager', session, onLogout }) {
   const isOwner = role === 'owner';
   const isManager = !isOwner;
   const isDemo = Boolean(managementDataAdapter.isDemo);
+  const currentUserId = session?.userId || '';
   const initialDemo = null;
 
   const [page, setPage] = useState('dashboard');
@@ -237,6 +242,7 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
   const [stockLog, setStockLog] = useState(() => (initialDemo ? initialDemo.stockLog : []));
   const [containerMovements, setContainerMovements] = useState(() => (initialDemo ? initialDemo.containerMovements : []));
   const [employees, setEmployees] = useState(() => (initialDemo ? initialDemo.employees : []));
+  const [customers, setCustomers] = useState([]);
   const [stockError, setStockError] = useState('');
   const [sale, setSale] = useState(initialSale);
   const [filter, setFilter] = useState('All');
@@ -253,8 +259,17 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
   const [backendError, setBackendError] = useState('');
   const [savingSale, setSavingSale] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [readNoticeIds, setReadNoticeIds] = useState([]);
-  const [activityNotices, setActivityNotices] = useState(loadActivityNotices);
+  const [readNoticeIds, setReadNoticeIds] = useState(() => readScopedArray(`${MGMT_ACTIVITY_NOTICES_KEY}:read`, currentUserId));
+  const [activityNotices, setActivityNotices] = useState(() => loadActivityNotices(currentUserId));
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    try {
+      window.localStorage.setItem(userStorageKey(`${MGMT_ACTIVITY_NOTICES_KEY}:read`, currentUserId), JSON.stringify(readNoticeIds));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [currentUserId, readNoticeIds]);
   const [lastPosOrder, setLastPosOrder] = useState(null);
   const [mapOrder, setMapOrder] = useState(null);
   const [receiptOrder, setReceiptOrder] = useState(null);
@@ -277,19 +292,21 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
     };
   }, []);
 
-  const pushActivityNotice = ({ title, description, target = 'queue', iconKind = 'order' }) => {
+  const pushActivityNotice = ({ title, description, target = 'queue', iconKind = 'order', entityId = null }) => {
     const entry = {
       id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       title,
       description,
       target,
       iconKind,
+      entityId,
+      recipientUserId: currentUserId,
       createdAt: new Date().toISOString()
     };
     setActivityNotices((prev) => {
       const next = [entry, ...prev].slice(0, 25);
       try {
-        window.localStorage.setItem(MGMT_ACTIVITY_NOTICES_KEY, JSON.stringify(next));
+        window.localStorage.setItem(userStorageKey(MGMT_ACTIVITY_NOTICES_KEY, currentUserId), JSON.stringify(next));
       } catch {
         // Ignore storage errors
       }
@@ -314,6 +331,7 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
     setContainerMovements(ws.containerMovements || []);
     if (Array.isArray(ws.trips) && ws.trips.length) setTripsState(ws.trips);
     if (Array.isArray(ws.employees)) setEmployees(ws.employees);
+    if (Array.isArray(ws.customers)) setCustomers(ws.customers);
     if (Array.isArray(ws.supplies)) setSupplies(ws.supplies);
   };
 
@@ -536,7 +554,8 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
         title: isWalkInSale ? 'Walk-in sale completed' : isCounterDropoffDelivery ? 'Counter drop-off queued for delivery' : 'New POS order queued',
         description: `${formatOrderTitle(payload.customer, orderId)} · ${formatMoney(selectedTotal)} (${formatPaymentMethodLabel(sale.paymentMethod)}) → ${destLabel}`,
         target: destTarget,
-        iconKind: isWalkInSale ? 'completed' : 'order'
+        iconKind: isWalkInSale ? 'completed' : 'order',
+        entityId: orderId
       });
 
       setLastPosOrder({
@@ -606,7 +625,8 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
       title: `Order ${order.id} updated`,
       description: `${formatOrderTitle(order.customer, order.id)} → ${unifiedStatus} · Assigned: ${nextAssigned}`,
       target: 'queue',
-      iconKind: unifiedStatus === 'Delivered' || unifiedStatus === 'Picked Up' || unifiedStatus === 'Completed' ? 'completed' : 'order'
+      iconKind: unifiedStatus === 'Delivered' || unifiedStatus === 'Picked Up' || unifiedStatus === 'Completed' ? 'completed' : 'order',
+      entityId: order.id
     });
     setNotification(`Order ${order.id} updated to ${unifiedStatus} (${nextAssigned}).`);
   };
@@ -720,14 +740,17 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
   );
 
   const popupNotices = useMemo(() => {
-    const list = activityNotices.map((a) => ({
-      id: a.id,
-      title: a.title,
-      description: a.description,
-      target: a.target || 'queue',
-      icon: a.iconKind === 'completed' ? FiCheckCircle : FiClipboard,
-      read: readNoticeIds.includes(a.id)
-    }));
+    const list = activityNotices
+      .filter((a) => !a.entityId || orders.some((order) => order.id === a.entityId))
+      .map((a) => ({
+        id: a.id,
+        title: a.title,
+        description: a.description,
+        target: a.target || 'queue',
+        icon: a.iconKind === 'completed' ? FiCheckCircle : FiClipboard,
+        recipientUserId: a.recipientUserId,
+        read: readNoticeIds.includes(a.id)
+      }));
     orders
       .filter((o) => o.source === 'Online' && o.status === 'Pending Confirmation')
       .forEach((o) => {
@@ -737,6 +760,7 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
           description: `${formatOrderTitle(o.customer, o.id)}${o.gallonLabel ? ` · ${o.gallonLabel}` : ''}`,
           target: 'orders',
           icon: FiClipboard,
+          recipientUserId: currentUserId,
           read: readNoticeIds.includes('pending-' + o.id)
         });
       });
@@ -749,6 +773,7 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
           description: `${formatOrderTitle(o.customer, o.id)} · ${formatMoney(o.amount)}`,
           target: isOwner ? 'approvals' : 'payments',
           icon: FiCreditCard,
+          recipientUserId: currentUserId,
           read: readNoticeIds.includes('pay-' + o.id)
         });
       });
@@ -761,6 +786,7 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
           description: `${formatOrderTitle(o.customer, o.id)}${o.gallonLabel ? ` · ${o.gallonLabel}` : ''}`,
           target: 'queue',
           icon: FiTruck,
+          recipientUserId: currentUserId,
           read: readNoticeIds.includes('ready-' + o.id)
         });
       });
@@ -774,11 +800,12 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
           description: `${prod ? prod.label : s.id} · ${s.quantity} left (min ${s.minimum})`,
           target: 'inventory',
           icon: FiPackage,
+          recipientUserId: currentUserId,
           read: readNoticeIds.includes('stock-' + s.id)
         });
       });
-    return list;
-  }, [activityNotices, orders, stock, readNoticeIds, isOwner]);
+    return list.filter((notice) => notice.recipientUserId === currentUserId);
+  }, [activityNotices, orders, stock, readNoticeIds, isOwner, currentUserId]);
 
   const unreadAlertsCount = popupNotices.filter((n) => !n.read).length;
   const bottomNavVisible = useSmartScrollNav(Boolean(current || stockOpen || assetOpen || notifOpen), page);
@@ -950,7 +977,7 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
           )}
 
           {page === 'customers' && (
-            <CustomerDirectory orders={orders} lentAssets={lentAssets} />
+            <CustomerDirectory customers={customers} orders={orders} lentAssets={lentAssets} />
           )}
 
           {page === 'pos' && (
@@ -1402,7 +1429,7 @@ export default function ManagementWeb({ role = 'manager', onLogout }) {
           )}
 
           {page === 'notifications' && (
-            <ManagementNotifications isStaff={false} orders={orders} stock={stock} onNavigate={go} />
+            <ManagementNotifications isStaff={false} currentUserId={currentUserId} orders={orders} stock={stock} onNavigate={go} />
           )}
 
           {isManager && page === 'more' && (

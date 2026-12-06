@@ -95,9 +95,9 @@ function App() {
     <EmployeePasswordReset session={session} onPasswordChanged={saveEmployeePassword} onLogout={signOut} />
   ) : session ? (
     session.role === 'staff' ? (
-      <StaffOperations staffSession={session} onLogout={signOut} />
+      <StaffOperations key={session.userId} staffSession={session} onLogout={signOut} />
     ) : (
-      <ManagementWeb key={session.role + ':' + session.username} role={session.role} onLogout={signOut} />
+      <ManagementWeb key={session.role + ':' + session.userId} session={session} role={session.role} onLogout={signOut} />
     )
   ) : (
     <BusinessLogin onLogin={signIn} notice={loginNotice} />

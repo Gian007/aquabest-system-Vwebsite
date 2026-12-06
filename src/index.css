@@ -386,38 +386,6 @@ button:active:not(:disabled) {
   color: var(--ab-danger) !important;
 }
 
-.onboarding-demo-box {
-  margin-top: 6px;
-  padding: 14px;
-  border-radius: 16px;
-  background: #ffffff;
-  border: 1px dashed #b9d1f0;
-  display: grid;
-  gap: 6px;
-}
-
-.onboarding-demo-box strong {
-  font-size: 13px;
-  color: var(--ab-navy);
-}
-
-.onboarding-demo-box p {
-  margin: 0;
-  font-size: 12px;
-  color: var(--ab-muted);
-  overflow-wrap: anywhere;
-}
-
-.onboarding-demo-fill {
-  min-height: 44px;
-  border: 1px solid #c3d9f7;
-  border-radius: 10px;
-  background: #f1f7ff;
-  color: var(--ab-blue);
-  font-size: 13px;
-  font-weight: 700;
-}
-
 .onboarding-local-code {
   display: flex;
   align-items: center;
@@ -1368,7 +1336,6 @@ html[data-theme="dark"] .why-care-card,
 html[data-theme="dark"] .business-auth-card,
 html[data-theme="dark"] .onboarding-card,
 html[data-theme="dark"] .onboarding-form,
-html[data-theme="dark"] .onboarding-demo-box,
 html[data-theme="dark"] .welcome-stage .welcome-phone-form,
 html[data-theme="dark"] .customer-menu {
   background: #161b22 !important;
@@ -1427,7 +1394,6 @@ html[data-theme="dark"] .sales-jump-btn,
 html[data-theme="dark"] .sales-daily-badge,
 html[data-theme="dark"] .business-auth-demo-accounts button,
 html[data-theme="dark"] .onboarding-mode-switch,
-html[data-theme="dark"] .onboarding-demo-fill,
 html[data-theme="dark"] .onboarding-text-action,
 html[data-theme="dark"] .edit-link,
 html[data-theme="dark"] .why-item span {
