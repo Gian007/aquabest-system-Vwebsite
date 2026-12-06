@@ -67,6 +67,12 @@ const STATUS = {
   walkin_completed: 'Completed (Walk-in)',
   failed: 'Needs Attention'
 };
+const roleLabelFor = (role) => ({
+  owner: 'Owner / Admin',
+  manager: 'Manager',
+  staff: 'Staff / Operations',
+  delivery: 'Delivery'
+})[String(role || '').trim().toLowerCase()] || 'Employee';
 const group = (stage) =>
   stage === 'waiting'
     ? 'Waiting'
@@ -670,6 +676,12 @@ export default function ManagerSimplified({
     });
     return [...names];
   }, [employees, queue]);
+  const employeeRolesByName = useMemo(() => new Map(
+    employees.map((employee) => [
+      String(employee.fullName || employee.name || '').trim().toLowerCase(),
+      employee.role || employee.primaryRole
+    ])
+  ), [employees]);
 
   const staffTasks = (name) => queue.filter((o) => assigned(o) === name && !isFinished(o) && o.stage !== 'failed');
   const personEvents = (name) => events.filter((x) => x.employee === name);
@@ -1037,7 +1049,7 @@ export default function ManagerSimplified({
             <article className="manager-control-panel manager-simple-person" key={name}>
               <div className="manager-control-order-head">
                 <strong>{name}</strong>
-                <span className="manager-control-tag">Operations Staff</span>
+                <span className="manager-control-tag">{roleLabelFor(employeeRolesByName.get(name.trim().toLowerCase()))}</span>
               </div>
               <div className="manager-simple-person-stats">
                 <div><strong className="tnum">{staffTasks(name).length}</strong><small>In progress</small></div>
