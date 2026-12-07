@@ -3,7 +3,7 @@ A management system for water stations. Handles station operations, inventory tr
 
 ## GitHub Pages test site
 
-The current repository deploys to [https://markyyyyyyyyyyyy.github.io/AquaBest/](https://markyyyyyyyyyyyy.github.io/AquaBest/). The customer portal opens at the root; staff can open the business portal at `?view=business`.
+The current repository deploys to [https://gian007.github.io/aquabest-system-Vwebsite/](https://gian007.github.io/aquabest-system-Vwebsite/). The customer portal opens at the root; staff can open the business portal at `?view=business`.
 
 The Pages build uses the repository's `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` Actions variables (or secrets). These are injected at build time and are not committed in the workflow file. Supabase's publishable key is public by design; table access must remain protected by RLS.
 
@@ -12,7 +12,7 @@ The Pages build uses the repository's `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANO
 The customer website is unchanged at the repository's existing URL.
 
 Open the **Manager UI prototype** on GitHub Pages using:
-`https://gian007.github.io/aquabest-system/?view=manager`
+`https://gian007.github.io/aquabest-system-Vwebsite/?view=manager`
 
 Local development:
 ```bash
@@ -43,7 +43,7 @@ Production requires authenticated employee IDs, database-backed status events, a
 
 ## Delivery personnel demo
 
-Open `https://gian007.github.io/aquabest-system/?view=delivery`. This uses the **same ManagementWeb shell, shared header and employee availability UI, desktop sidebar, and mobile floating navigation** as Manager and Staff. Only role-specific views are rendered.
+Open `https://gian007.github.io/aquabest-system-Vwebsite/?view=delivery`. This uses the **same ManagementWeb shell, shared header and employee availability UI, desktop sidebar, and mobile floating navigation** as Manager and Staff. Only role-specific views are rendered.
 
 The delivery demo contains Dashboard, My Deliveries, Bottle Handling, Collections, Delivery History, Notifications, and More / Logout. Trips have sample Driver A assignments, progressive stages, recorded bottle load/empty/return counts, manual COD entry, and remittance requests. A trip must be loaded before it can advance to Loaded; COD must be fully recorded before delivery is marked Delivered. Cash received is tracked separately from remittance; a real manager must confirm receipt later. The shared status header derives On Delivery from active trips, with manual Break/Offline. Scheduling remains disabled.
 
@@ -66,3 +66,8 @@ Delivery demo progress is simplified to Assigned → Ready for Pickup → Out fo
 Owner Employees now has a directory with profile detail, demo Add Employee, account activation/deactivation, role/POS permissions under Advanced, sample assigned-task counts, and honest attendance placeholders (days/hours require verified time-in/out). Owner Products & Services has a demo add/edit form, JPG/PNG/WebP image uploads (up to 2 MB), price, description, channel availability, and Active/Inactive toggles. These changes remain browser-only and do not modify the public customer products or Manager POS catalog yet.
 
 Expense recording is in **Sales Reports** for both Manager and Owner, using the shared `ExpenseReport` component. Demo expenses can be added, edited and voided with a reason/description; recorded expenses are not revenue. Owner reports show active expense totals. Financial date filters remain visual-only until records have database timestamps. Audit and payment verification screens are prototypes—not authoritative financial records or server audit logs.
+
+
+## GitHub Pages deployment
+
+The production Pages build is published at `https://gian007.github.io/aquabest-system-Vwebsite/` from `main` using `.github/workflows/deploy-pages.yml`. The Vite `pages` mode uses `/aquabest-system-Vwebsite/` as its base path. Pushes to `main` trigger the Pages workflow; the workflow can also be started manually from GitHub Actions.
