@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   FiArrowLeft, FiArrowRight, FiCheckCircle, FiClock, FiFileText,
-  FiLock, FiRefreshCcw, FiSearch, FiShoppingBag, FiTruck, FiXCircle
+  FiLock, FiMessageSquare, FiRefreshCcw, FiSearch, FiShoppingBag, FiTruck, FiXCircle
 } from 'react-icons/fi';
 import { bottleOptions, calculateLineTotal, formatCustomerMoney, getPaymentMethodLabel, isDelivery } from './orderData.js';
 import { formatShortTimestamp, resolveProduct } from '../../data/managerDemo.js';
@@ -18,6 +18,7 @@ import {
 } from '../../utils/orderStatusWorkflow.js';
 import { PaymentMethodIcon } from '../../components/PaymentMethodIcons.jsx';
 import OrderMetaStrip from '../../components/OrderMetaStrip.jsx';
+import OrderChatDrawer from '../../components/OrderChatDrawer.jsx';
 import DigitalReceiptModal from '../../components/DigitalReceiptModal.jsx';
 
 function summary(items = [], products = null) {
@@ -59,6 +60,7 @@ export default function MyOrders({
   const [tab, setTab] = useState('ongoing');
   const [expanded, setExpanded] = useState(null);
   const [receiptOrder, setReceiptOrder] = useState(null);
+  const [chatOrder, setChatOrder] = useState(null);
   const [historyFilter, setHistoryFilter] = useState('All');
   const [historySearch, setHistorySearch] = useState('');
   const [cancellingId, setCancellingId] = useState(null);
@@ -286,21 +288,42 @@ export default function MyOrders({
             )}
 
             {tab === 'history' && (
-              <button className="btn order-secondary" type="button" onClick={() => onReorder(order)}>
-                <FiRefreshCcw /> Order Again
+              <button className="btn order-primary" type="button" onClick={() => onReorder(order)}>
+                <FiRefreshCcw /> {cancelled ? 'Request Redelivery / Re-order' : 'Order Again'}
               </button>
             )}
-            <button
-              className="btn order-secondary"
-              style={{ marginTop: 8 }}
-              type="button"
-              onClick={() => setReceiptOrder(order)}
-            >
-              <FiFileText /> View &amp; Download Receipt
-            </button>
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <button
+                className="btn order-secondary"
+                style={{ flex: 1 }}
+                type="button"
+                onClick={() => setChatOrder(order)}
+              >
+                <FiMessageSquare /> Order Chat
+              </button>
+              <button
+                className="btn order-secondary"
+                style={{ flex: 1 }}
+                type="button"
+                onClick={() => setReceiptOrder(order)}
+              >
+                <FiFileText /> Receipt
+              </button>
+            </div>
           </article>
         );
       })}
+
+      <OrderChatDrawer
+        order={chatOrder}
+        senderRole="customer"
+        senderName={customer?.fullName || 'Customer'}
+        onRequestRedelivery={(ord) => {
+          setChatOrder(null);
+          onReorder?.(ord);
+        }}
+        onClose={() => setChatOrder(null)}
+      />
 
       <DigitalReceiptModal
         order={receiptOrder}

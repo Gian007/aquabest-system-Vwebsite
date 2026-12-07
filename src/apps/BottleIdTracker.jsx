@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FiPackage, FiPlus, FiSearch, FiX } from 'react-icons/fi';
+import { FiChevronDown, FiPackage, FiPlus, FiSearch, FiX } from 'react-icons/fi';
 import {
   AQUABEST_PRODUCTS,
   ASSET_LIFECYCLE_STATUSES,
@@ -211,15 +211,18 @@ export default function BottleIdTracker({ onNotice }) {
           </p>
           <div className="mgmt-order-actions" style={{ marginTop: 8 }}>
             <label className="mgmt-sub" htmlFor={`btl-stage-${u.id}`}>Lifecycle Stage</label>
-            <select
-              id={`btl-stage-${u.id}`}
-              aria-label={`Lifecycle stage for ${u.id}`}
-              value={u.status}
-              onChange={(e) => updateStage(u.id, e.target.value)}
-              style={{ maxWidth: 195 }}
-            >
-              {ASSET_LIFECYCLE_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
-            </select>
+            <div className="ab-stage-select-wrap">
+              <select
+                id={`btl-stage-${u.id}`}
+                aria-label={`Lifecycle stage for ${u.id}`}
+                className={'ab-stage-select ' + (stageTone(u.status) ? `tone-${stageTone(u.status)}` : '')}
+                value={u.status}
+                onChange={(e) => updateStage(u.id, e.target.value)}
+              >
+                {ASSET_LIFECYCLE_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+              <FiChevronDown size={14} className="ab-stage-select-chevron" aria-hidden="true" />
+            </div>
           </div>
         </article>
       ))}

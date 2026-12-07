@@ -1,13 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   FiArrowLeft, FiArrowRight, FiCheckCircle, FiEye, FiEyeOff, FiLock,
-  FiMail, FiMapPin, FiPhone, FiRefreshCw, FiShield, FiTag, FiUser
+  FiMail, FiMapPin, FiPhone, FiRefreshCw, FiShield, FiUser
 } from 'react-icons/fi';
 import logo from '../../assets/AquaBest logo.png';
 import ThemeToggle from '../../components/ThemeToggle.jsx';
-import CustomerLocationPinPicker from '../../components/CustomerLocationPinPicker.jsx';
+import PhonePHInput from '../../components/PhonePHInput.jsx';
+import SmartAddressFields from '../../components/SmartAddressFields.jsx';
 import {
+  formatStructuredAddress,
+  validateStructuredAddress
+} from '../../utils/stationMapConfig.js';
+import {
+  completeCustomerPasswordRecovery,
   normalizePhonePH,
+  requestCustomerPasswordReset,
   resendVerificationEmail,
   signInCustomer,
   signUpCustomer,
@@ -23,8 +30,16 @@ const initialSignup = {
   email: '',
   password: '',
   confirmPassword: '',
+  locationType: 'milan',
+  tower: '',
+  floorNo: '',
+  unitNo: '',
+  businessName: '',
+  buildingArea: '',
+  deliveryInstructions: '',
   street: '',
   barangay: 'Fairview',
+  city: 'Quezon City',
   landmark: '',
   gallonLabel: '',
   latitude: null,
@@ -33,6 +48,7 @@ const initialSignup = {
 
 export default function CustomerOnboarding({
   onComplete,
+  onBackToHome = null,
   pendingCustomer = null,
   initialMode = 'signin',
   autoResendVerification = false
@@ -43,6 +59,12 @@ export default function CustomerOnboarding({
   const [showLoginPw, setShowLoginPw] = useState(false);
   const [signup, setSignup] = useState(initialSignup);
   const [showSignupPw, setShowSignupPw] = useState(false);
+  const [showSignupConfirmPw, setShowSignupConfirmPw] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [resetNewPw, setResetNewPw] = useState('');
+  const [resetConfirmPw, setResetConfirmPw] = useState('');
+  const [showResetPw, setShowResetPw] = useState(false);
+  const [showResetConfirmPw, setShowResetConfirmPw] = useState(false);
   const [verifyEmailAddr, setVerifyEmailAddr] = useState(pendingCustomer?.email || '');
   const [verifyCode, setVerifyCode] = useState('');
   const [localCodeHint, setLocalCodeHint] = useState('');
@@ -118,6 +140,12 @@ export default function CustomerOnboarding({
     if (busy) return;
     setError('');
     setStatusMsg('');
+    const addressError = validateStructuredAddress(signup);
+    if (addressError) {
+      setError(addressError);
+      return;
+    }
+    const formatted = formatStructuredAddress(signup);
     setBusy(true);
     try {
       const res = await signUpCustomer({
@@ -128,12 +156,9 @@ export default function CustomerOnboarding({
         email: signup.email,
         password: signup.password,
         confirmPassword: signup.confirmPassword,
-        gallonLabel: signup.gallonLabel,
+        gallonLabel: signup.gallonLabel || formatted.gallonLabel,
         address: {
-          street: signup.street,
-          barangay: signup.barangay,
-          city: 'Quezon City',
-          landmark: signup.landmark,
+          ...formatted,
           latitude: signup.latitude,
           longitude: signup.longitude
         }
@@ -151,6 +176,49 @@ export default function CustomerOnboarding({
     } catch (err) {
       const message = err?.message || 'Could not create account.';
       setError(message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleForgotPassword = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    setError('');
+    setStatusMsg('');
+    setBusy(true);
+    try {
+      const targetEmail = (forgotEmail || loginEmail).trim();
+      await requestCustomerPasswordReset(targetEmail);
+      setStatusMsg(`If an AquaBest account exists for ${targetEmail}, a password reset link has been sent. Open the email link to choose a new password.`);
+    } catch (err) {
+      setError(err?.message || 'Could not send password reset email.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCompleteReset = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    setError('');
+    setStatusMsg('');
+    if (resetNewPw !== resetConfirmPw) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await completeCustomerPasswordRecovery(resetNewPw, { email: forgotEmail || loginEmail });
+      setResetNewPw('');
+      setResetConfirmPw('');
+      if (typeof window !== 'undefined') {
+        window.history.replaceState({}, '', window.location.pathname || '/');
+      }
+      setStage('signin');
+      setStatusMsg('Your password has been updated. Sign in with your new password.');
+    } catch (err) {
+      setError(err?.message || 'Could not update your password.');
     } finally {
       setBusy(false);
     }
@@ -270,7 +338,20 @@ export default function CustomerOnboarding({
           </div>
 
           <div className={`customer-auth-card ${stage === 'signup' ? 'is-wide' : ''}`}>
-            {stage !== 'verify' && (
+            {onBackToHome && (
+              <div style={{ marginBottom: 12 }}>
+                <button
+                  type="button"
+                  className="onboarding-forgot-link"
+                  style={{ gap: 6, fontSize: 13.5, minHeight: 36 }}
+                  onClick={onBackToHome}
+                >
+                  <FiArrowLeft size={15} aria-hidden="true" />
+                  <span>Back to AquaBest Home</span>
+                </button>
+              </div>
+            )}
+            {stage !== 'verify' && stage !== 'forgot' && stage !== 'reset' && (
               <div className="onboarding-mode-switch" role="tablist" aria-label="Customer account options">
                 <button
                   type="button"
@@ -317,7 +398,19 @@ export default function CustomerOnboarding({
                     />
                   </div>
 
-                  <label htmlFor="cust-login-password">Password</label>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <label htmlFor="cust-login-password" style={{ margin: 0 }}>Password</label>
+                    <button
+                      type="button"
+                      className="onboarding-forgot-link"
+                      onClick={() => {
+                        setForgotEmail(loginEmail.trim());
+                        switchStage('forgot');
+                      }}
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
                   <div className="field-with-icon field-password">
                     <FiLock aria-hidden="true" />
                     <input
@@ -339,12 +432,105 @@ export default function CustomerOnboarding({
                     </button>
                   </div>
 
+                  {statusMsg && <div className="onboarding-verified" role="status"><FiCheckCircle /> {statusMsg}</div>}
                   {error && <p className="onboarding-error" role="alert">{error}</p>}
                   <button type="submit" className="btn order-primary" disabled={busy || !loginEmail.trim() || !loginPassword}>
                     {busy ? 'Signing in…' : 'Sign In'} <FiArrowRight />
                   </button>
                 </form>
 
+              </section>
+            )}
+
+            {stage === 'forgot' && (
+              <section key="stage-forgot" className="onboarding-step customer-auth-stage" aria-labelledby="customer-forgot-title">
+                <button type="button" className="onboarding-back" onClick={() => switchStage('signin')}>
+                  <FiArrowLeft /> Back to Sign In
+                </button>
+                <div className="customer-auth-heading">
+                  <span className="customer-auth-eyebrow">PASSWORD RECOVERY</span>
+                  <h1 id="customer-forgot-title">Forgot your password?</h1>
+                  <p>Enter your registered email address and we will email a secure link to reset your password.</p>
+                </div>
+                {statusMsg && <div className="onboarding-verified" role="status"><FiCheckCircle /> {statusMsg}</div>}
+                <form onSubmit={handleForgotPassword} className="onboarding-form" noValidate>
+                  <label htmlFor="cust-forgot-email">Email address</label>
+                  <div className="field-with-icon">
+                    <FiMail aria-hidden="true" />
+                    <input
+                      id="cust-forgot-email"
+                      type="email"
+                      inputMode="email"
+                      autoComplete="email"
+                      value={forgotEmail}
+                      onChange={(e) => { setForgotEmail(e.target.value); setError(''); }}
+                      placeholder="you@example.com"
+                      required
+                    />
+                  </div>
+                  {error && <p className="onboarding-error" role="alert">{error}</p>}
+                  <button type="submit" className="btn order-primary" disabled={busy || !forgotEmail.trim()}>
+                    {busy ? 'Sending reset link…' : 'Send Password Reset Link'} <FiArrowRight />
+                  </button>
+                </form>
+              </section>
+            )}
+
+            {stage === 'reset' && (
+              <section key="stage-reset" className="onboarding-step customer-auth-stage" aria-labelledby="customer-reset-title">
+                <div className="customer-auth-heading">
+                  <span className="customer-auth-eyebrow">SET NEW PASSWORD</span>
+                  <h1 id="customer-reset-title">Choose a new password</h1>
+                  <p>Enter a strong new password (at least 8 characters with letters and numbers).</p>
+                </div>
+                <form onSubmit={handleCompleteReset} className="onboarding-form" noValidate>
+                  <label htmlFor="cust-reset-pw">New password</label>
+                  <div className="field-with-icon field-password">
+                    <FiLock aria-hidden="true" />
+                    <input
+                      id="cust-reset-pw"
+                      type={showResetPw ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      value={resetNewPw}
+                      onChange={(e) => { setResetNewPw(e.target.value); setError(''); }}
+                      placeholder="Min 8 chars, letters & numbers"
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="pw-toggle-btn"
+                      aria-label={showResetPw ? 'Hide new password' : 'Show new password'}
+                      onClick={() => setShowResetPw((v) => !v)}
+                    >
+                      {showResetPw ? <FiEyeOff /> : <FiEye />}
+                    </button>
+                  </div>
+                  <label htmlFor="cust-reset-confirm">Confirm new password</label>
+                  <div className="field-with-icon field-password">
+                    <FiLock aria-hidden="true" />
+                    <input
+                      id="cust-reset-confirm"
+                      type={showResetConfirmPw ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      value={resetConfirmPw}
+                      onChange={(e) => { setResetConfirmPw(e.target.value); setError(''); }}
+                      placeholder="Re-enter new password"
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="pw-toggle-btn"
+                      aria-label={showResetConfirmPw ? 'Hide confirm password' : 'Show confirm password'}
+                      onClick={() => setShowResetConfirmPw((v) => !v)}
+                    >
+                      {showResetConfirmPw ? <FiEyeOff /> : <FiEye />}
+                    </button>
+                  </div>
+                  {error && <p className="onboarding-error" role="alert">{error}</p>}
+                  <button type="submit" className="btn order-primary" disabled={busy || !resetNewPw || !resetConfirmPw}>
+                    {busy ? 'Saving password…' : 'Update Password'} <FiArrowRight />
+                  </button>
+                </form>
               </section>
             )}
 
@@ -407,20 +593,16 @@ export default function CustomerOnboarding({
 
                       <div className="customer-field-group">
                         <label htmlFor="signup-phone"><FiPhone aria-hidden="true" /> Philippine mobile number</label>
-                        <input
+                        <PhonePHInput
                           id="signup-phone"
-                          className="form-control"
-                          type="tel"
-                          inputMode="tel"
-                          autoComplete="tel"
                           value={signup.phone}
-                          onChange={(e) => setSignupField('phone', e.target.value)}
-                          placeholder="09171234567 or +639171234567"
+                          onChange={(nextPhone) => setSignupField('phone', nextPhone)}
                           required
+                          showStatus
                         />
-                        <small className={signup.phone && !phoneNormalized ? 'field-warn' : ''}>
-                          {phoneNormalized ? `Normalized: ${phoneNormalized}` : '09XXXXXXXXX or +639XXXXXXXXX'}
-                        </small>
+                        {signup.phone && !phoneNormalized && (
+                          <small className="field-warn">Enter all 9 digits after +639</small>
+                        )}
                       </div>
                     </div>
 
@@ -466,16 +648,26 @@ export default function CustomerOnboarding({
 
                       <div className="customer-field-group">
                         <label htmlFor="signup-confirm">Confirm password</label>
-                        <input
-                          id="signup-confirm"
-                          className="form-control"
-                          type={showSignupPw ? 'text' : 'password'}
-                          autoComplete="new-password"
-                          value={signup.confirmPassword}
-                          onChange={(e) => setSignupField('confirmPassword', e.target.value)}
-                          placeholder="Re-enter password"
-                          required
-                        />
+                        <div className="field-with-icon field-password">
+                          <FiLock aria-hidden="true" />
+                          <input
+                            id="signup-confirm"
+                            type={showSignupConfirmPw ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            value={signup.confirmPassword}
+                            onChange={(e) => setSignupField('confirmPassword', e.target.value)}
+                            placeholder="Re-enter password"
+                            required
+                          />
+                          <button
+                            type="button"
+                            className="pw-toggle-btn"
+                            aria-label={showSignupConfirmPw ? 'Hide confirm password' : 'Show confirm password'}
+                            onClick={() => setShowSignupConfirmPw((v) => !v)}
+                          >
+                            {showSignupConfirmPw ? <FiEyeOff /> : <FiEye />}
+                          </button>
+                        </div>
                       </div>
                     </div>
 
@@ -489,64 +681,14 @@ export default function CustomerOnboarding({
 
                   <div className="customer-signup-section customer-signup-stagger-2">
                     <h2><FiMapPin aria-hidden="true" /> Default delivery address</h2>
-
-                    <div className="customer-signup-grid">
-                      <div className="customer-field-group">
-                        <label htmlFor="signup-street">House / Unit / Tower &amp; Street</label>
-                        <input
-                          id="signup-street"
-                          className="form-control"
-                          autoComplete="address-line1"
-                          value={signup.street}
-                          onChange={(e) => setSignupField('street', e.target.value)}
-                          placeholder="e.g. Blk 4 Lot 12, Milan Residenze"
-                          required
-                        />
-                      </div>
-
-                      <div className="customer-field-group">
-                        <label htmlFor="signup-barangay">Barangay / Area</label>
-                        <input
-                          id="signup-barangay"
-                          className="form-control"
-                          value={signup.barangay}
-                          onChange={(e) => setSignupField('barangay', e.target.value)}
-                          placeholder="Fairview, Quezon City"
-                          required
-                        />
-                      </div>
-                    </div>
-
-                    <div className="customer-signup-grid">
-                      <div className="customer-field-group">
-                        <label htmlFor="signup-landmark">Landmark (optional)</label>
-                        <input
-                          id="signup-landmark"
-                          className="form-control"
-                          value={signup.landmark}
-                          onChange={(e) => setSignupField('landmark', e.target.value)}
-                          placeholder="Nearby gate, lobby, or landmark"
-                        />
-                      </div>
-
-                      <div className="customer-field-group">
-                        <label htmlFor="signup-gallon-label"><FiTag aria-hidden="true" /> Gallon Label / Unit Tag</label>
-                        <input
-                          id="signup-gallon-label"
-                          className="form-control"
-                          value={signup.gallonLabel}
-                          onChange={(e) => setSignupField('gallonLabel', e.target.value)}
-                          placeholder="e.g. T9-111, Blk 4 Lot 12"
-                          maxLength={40}
-                        />
-                      </div>
-                    </div>
-                    <small>Printed on your order tickets so riders match your exact gallons every refill.</small>
-                    <CustomerLocationPinPicker
-                      latitude={signup.latitude}
-                      longitude={signup.longitude}
-                      compactHint="Optional: Pin your home once so future deliveries route straight to you."
-                      onChange={(lat, lng) => setSignup((prev) => ({ ...prev, latitude: lat, longitude: lng }))}
+                    <SmartAddressFields
+                      idPrefix="signup"
+                      value={signup}
+                      onChange={(nextAddr) => {
+                        setSignup((prev) => ({ ...prev, ...nextAddr }));
+                        setError('');
+                      }}
+                      compactHint="Optional: Use GPS or pin your location once so future deliveries route straight to you."
                     />
                   </div>
 

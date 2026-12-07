@@ -134,15 +134,21 @@ export default function DigitalReceiptModal({
 
           <hr className="ab-receipt-divider" />
 
-          {receipt.deliveryFee > 0 && (
+          {(receipt.deliveryFee > 0 || receipt.deliveryDistanceKm != null) && (
             <>
               <div className="ab-receipt-row">
                 <span>Subtotal</span>
                 <strong className="tnum">{formatMoney(receipt.subtotal)}</strong>
               </div>
+              {receipt.deliveryDistanceKm != null && (
+                <div className="ab-receipt-row">
+                  <span>Pin Distance</span>
+                  <strong className="tnum">{receipt.deliveryDistanceKm.toFixed(2)} km</strong>
+                </div>
+              )}
               <div className="ab-receipt-row">
                 <span>Delivery Fee</span>
-                <strong className="tnum">{formatMoney(receipt.deliveryFee)}</strong>
+                <strong className="tnum">{receipt.deliveryFee > 0 ? formatMoney(receipt.deliveryFee) : 'Free (₱0)'}</strong>
               </div>
             </>
           )}

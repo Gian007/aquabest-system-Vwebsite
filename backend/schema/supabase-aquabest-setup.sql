@@ -157,9 +157,12 @@ END $$;
 CREATE TABLE IF NOT EXISTS public.products (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
+  water_type TEXT NOT NULL DEFAULT 'Purified Water',
+  size_label TEXT NOT NULL DEFAULT '5 Gallon',
   container_type TEXT NOT NULL,
   refill_price_cents INTEGER NOT NULL CHECK (refill_price_cents >= 0),
   purchase_price_cents INTEGER NOT NULL CHECK (purchase_price_cents >= 0),
+  bottle_price_cents INTEGER NOT NULL DEFAULT 0 CHECK (bottle_price_cents >= 0),
   unit_cost_cents INTEGER NOT NULL DEFAULT 0 CHECK (unit_cost_cents >= 0),
   category TEXT NOT NULL DEFAULT 'Water Refill',
   description TEXT NOT NULL DEFAULT '',
@@ -170,6 +173,9 @@ CREATE TABLE IF NOT EXISTS public.products (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS water_type TEXT NOT NULL DEFAULT 'Purified Water';
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS size_label TEXT NOT NULL DEFAULT '5 Gallon';
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS bottle_price_cents INTEGER NOT NULL DEFAULT 0 CHECK (bottle_price_cents >= 0);
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'Water Refill';
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
@@ -262,10 +268,30 @@ CREATE TABLE IF NOT EXISTS public.orders (
   completed_at TIMESTAMPTZ
 );
 
+ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS last_order_at TIMESTAMPTZ;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT DEFAULT '';
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS cancelled_by TEXT DEFAULT '';
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS process_steps TEXT[] NOT NULL DEFAULT '{}'::TEXT[];
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS preferred_delivery_date DATE;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS reschedule_requested_date DATE;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS redelivery_of_order_id TEXT DEFAULT '';
+
+-- Order-scoped customer <-> staff/manager chat table
+CREATE TABLE IF NOT EXISTS public.order_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id TEXT NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE,
+  sender_role TEXT NOT NULL CHECK (sender_role IN ('customer', 'staff', 'manager', 'owner')),
+  sender_name TEXT NOT NULL DEFAULT 'Customer',
+  sender_auth_user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  message TEXT NOT NULL,
+  preset_key TEXT DEFAULT '',
+  requested_date DATE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_order_messages_order_id ON public.order_messages(order_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_orders_preferred_date ON public.orders(preferred_delivery_date) WHERE preferred_delivery_date IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS public.order_items (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -478,19 +504,74 @@ CREATE INDEX IF NOT EXISTS idx_payment_cfg_audit_created_at ON public.payment_co
 --    (NO hardcoded real account numbers or QR URLs!)
 -- ============================================================================
 
-INSERT INTO public.products (id, name, container_type, refill_price_cents, purchase_price_cents, unit_cost_cents)
+-- Official 12 AquaBest Store Catalog Items (Active, Item-Dependent Pricing)
+INSERT INTO public.products (
+  id, name, water_type, size_label, container_type,
+  refill_price_cents, purchase_price_cents, bottle_price_cents, unit_cost_cents,
+  category, description, availability, active
+)
 VALUES
-  ('purified_round5', 'Purified 5 Gal (Round)', 'Round Container', 4500, 18000, 1200),
-  ('purified_slim5', 'Purified 5 Gal (Slim)', 'Slim Container', 4500, 18000, 1200),
-  ('alkaline5', 'Alkaline 5 Gal', 'Slim / Round Container', 6500, 20000, 1800),
-  ('ayala_commercial5', 'Ayala Commercial 5 Gal', 'Commercial Container', 4500, 18000, 1200)
+  ('purified_5gal',  'Purified Water — 5 Gallon', 'Purified Water', '5 Gallon', '5 Gallon', 5000, 26000, 21000, 1200, 'Water Refill', 'Multi-stage purified drinking water in standard 5-gallon container.', 'Walk-in & Online', TRUE),
+  ('purified_1l',    'Purified Water — 1 Liter',  'Purified Water', '1 Liter',  '1 Liter',  1500,  2000,   500,  400, 'Water Refill', 'Crisp purified drinking water in handy 1-liter bottle.',             'Walk-in & Online', TRUE),
+  ('purified_500ml', 'Purified Water — 500 ml',   'Purified Water', '500 ml',   '500 ml',   1000,  1500,   500,  300, 'Water Refill', 'On-the-go 500 ml purified drinking water bottle.',                   'Walk-in & Online', TRUE),
+  ('purified_350ml', 'Purified Water — 350 ml',   'Purified Water', '350 ml',   '350 ml',    700,  1200,   500,  200, 'Water Refill', 'Compact 350 ml purified drinking water bottle.',                     'Walk-in & Online', TRUE),
+  ('mineral_5gal',   'Mineral Water — 5 Gallon',  'Mineral Water',  '5 Gallon', '5 Gallon', 4000, 26000, 22000, 1000, 'Water Refill', 'Refreshing mineral drinking water in 5-gallon container.',           'Walk-in & Online', TRUE),
+  ('mineral_1l',     'Mineral Water — 1 Liter',   'Mineral Water',  '1 Liter',  '1 Liter',  1500,  2000,   500,  400, 'Water Refill', 'Refreshing mineral drinking water in 1-liter bottle.',               'Walk-in & Online', TRUE),
+  ('mineral_500ml',  'Mineral Water — 500 ml',    'Mineral Water',  '500 ml',   '500 ml',   1000,  1500,   500,  300, 'Water Refill', 'Convenient 500 ml mineral drinking water bottle.',                   'Walk-in & Online', TRUE),
+  ('mineral_350ml',  'Mineral Water — 350 ml',    'Mineral Water',  '350 ml',   '350 ml',    700,  1200,   500,  200, 'Water Refill', 'Compact 350 ml mineral drinking water bottle.',                      'Walk-in & Online', TRUE),
+  ('alkaline_5gal',  'Alkaline Water — 5 Gallon', 'Alkaline Water', '5 Gallon', '5 Gallon', 7000, 27000, 20000, 2000, 'Water Refill', 'High-pH ionized alkaline water in 5-gallon container.',              'Walk-in & Online', TRUE),
+  ('alkaline_1l',    'Alkaline Water — 1 Liter',  'Alkaline Water', '1 Liter',  '1 Liter',  2000,  2500,   500,  600, 'Water Refill', 'Ionized alkaline drinking water in 1-liter bottle.',                 'Walk-in & Online', TRUE),
+  ('alkaline_500ml', 'Alkaline Water — 500 ml',   'Alkaline Water', '500 ml',   '500 ml',   1500,  2000,   500,  400, 'Water Refill', 'Ionized alkaline drinking water in 500 ml bottle.',                  'Walk-in & Online', TRUE),
+  ('alkaline_350ml', 'Alkaline Water — 350 ml',   'Alkaline Water', '350 ml',   '350 ml',   1000,  1500,   500,  300, 'Water Refill', 'Compact 350 ml ionized alkaline drinking water bottle.',             'Walk-in & Online', TRUE)
+ON CONFLICT (id) DO UPDATE SET
+  name = EXCLUDED.name,
+  water_type = EXCLUDED.water_type,
+  size_label = EXCLUDED.size_label,
+  container_type = EXCLUDED.container_type,
+  refill_price_cents = EXCLUDED.refill_price_cents,
+  purchase_price_cents = EXCLUDED.purchase_price_cents,
+  bottle_price_cents = EXCLUDED.bottle_price_cents,
+  unit_cost_cents = EXCLUDED.unit_cost_cents,
+  category = EXCLUDED.category,
+  description = EXCLUDED.description,
+  availability = EXCLUDED.availability,
+  active = EXCLUDED.active,
+  updated_at = NOW();
+
+-- Commercial & Legacy Product IDs (kept intact for existing order_items FK compatibility)
+INSERT INTO public.products (
+  id, name, water_type, size_label, container_type,
+  refill_price_cents, purchase_price_cents, bottle_price_cents, unit_cost_cents,
+  category, description, availability, active
+)
+VALUES
+  ('purified_round5',   'Purified 5 Gal (Round)', 'Purified Water', '5 Gallon', 'Round Container',       4500, 18000, 13500, 1200, 'Water Refill',      'Legacy 5-gallon round container SKU.',                               'Walk-in & Online',         FALSE),
+  ('purified_slim5',    'Purified 5 Gal (Slim)',  'Purified Water', '5 Gallon', 'Slim Container',        4500, 18000, 13500, 1200, 'Water Refill',      'Legacy 5-gallon slim container SKU.',                                'Walk-in & Online',         FALSE),
+  ('alkaline5',         'Alkaline 5 Gal',         'Alkaline Water', '5 Gallon', 'Slim / Round Container', 6500, 20000, 13500, 1800, 'Water Refill',     'Legacy 5-gallon alkaline container SKU.',                            'Walk-in & Online',         FALSE),
+  ('ayala_commercial5', 'Ayala Commercial 5 Gal', 'Purified Water', '5 Gallon', '5 Gallon Commercial',   4500, 18000, 13500, 1200, 'Commercial Refill', 'Fixed commercial 5-gallon account rate for Ayala Fairview offices.', 'Ayala Commercial Accounts', TRUE)
 ON CONFLICT (id) DO NOTHING;
+
+UPDATE public.products
+SET bottle_price_cents = GREATEST(0, purchase_price_cents - refill_price_cents)
+WHERE bottle_price_cents = 0 AND purchase_price_cents > refill_price_cents;
 
 INSERT INTO public.inventory (id, label, opening_quantity, quantity, minimum)
 VALUES
-  ('purified_round5', 'Purified 5 Gal (Round Container)', 40, 40, 10),
-  ('purified_slim5', 'Purified 5 Gal (Slim Container)', 35, 35, 10),
-  ('alkaline5', 'Alkaline 5 Gal Container', 25, 25, 8),
+  ('purified_5gal',     'Purified Water — 5 Gallon',        40, 40, 10),
+  ('purified_1l',       'Purified Water — 1 Liter',         50, 50, 12),
+  ('purified_500ml',    'Purified Water — 500 ml',          80, 80, 20),
+  ('purified_350ml',    'Purified Water — 350 ml',          80, 80, 20),
+  ('mineral_5gal',      'Mineral Water — 5 Gallon',         35, 35, 10),
+  ('mineral_1l',        'Mineral Water — 1 Liter',          50, 50, 12),
+  ('mineral_500ml',     'Mineral Water — 500 ml',           80, 80, 20),
+  ('mineral_350ml',     'Mineral Water — 350 ml',           80, 80, 20),
+  ('alkaline_5gal',     'Alkaline Water — 5 Gallon',        25, 25,  8),
+  ('alkaline_1l',       'Alkaline Water — 1 Liter',         40, 40, 10),
+  ('alkaline_500ml',    'Alkaline Water — 500 ml',          60, 60, 15),
+  ('alkaline_350ml',    'Alkaline Water — 350 ml',          60, 60, 15),
+  ('purified_round5',   'Purified 5 Gal (Round Container)', 40, 40, 10),
+  ('purified_slim5',    'Purified 5 Gal (Slim Container)',  35, 35, 10),
+  ('alkaline5',         'Alkaline 5 Gal Container',         25, 25,  8),
   ('ayala_commercial5', 'Ayala Commercial 5 Gal Container', 30, 30, 10)
 ON CONFLICT (id) DO NOTHING;
 
@@ -749,6 +830,53 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.cancel_my_order(TEXT, TEXT, TEXT) TO authenticated;
 
+ALTER TABLE public.order_messages ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS order_messages_read_participants ON public.order_messages;
+CREATE POLICY order_messages_read_participants ON public.order_messages
+  FOR SELECT TO authenticated
+  USING (
+    public.aquabest_role() IN ('staff', 'manager', 'owner')
+    OR EXISTS (
+      SELECT 1
+      FROM public.orders o
+      JOIN public.customers c ON c.id = o.customer_id
+      WHERE o.id = order_id AND c.auth_user_id = auth.uid()
+    )
+  );
+
+DROP POLICY IF EXISTS order_messages_insert_participants ON public.order_messages;
+CREATE POLICY order_messages_insert_participants ON public.order_messages
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    public.aquabest_role() IN ('staff', 'manager', 'owner')
+    OR (
+      sender_role = 'customer'
+      AND EXISTS (
+        SELECT 1
+        FROM public.orders o
+        JOIN public.customers c ON c.id = o.customer_id
+        WHERE o.id = order_id AND c.auth_user_id = auth.uid()
+      )
+    )
+  );
+
+-- 10:00 PM Daily Summary & Unverified Payment Reminder settings (stored in business_settings)
+INSERT INTO public.business_settings (setting_key, setting_value, updated_by_name)
+VALUES (
+  'daily_summary_email_schedule',
+  jsonb_build_object(
+    'enabled', TRUE,
+    'send_time_local', '22:00',
+    'timezone', 'Asia/Manila',
+    'recipients', jsonb_build_array('manager', 'owner'),
+    'include_unverified_payments', TRUE,
+    'include_unremitted_cod', TRUE
+  ),
+  'System Default'
+)
+ON CONFLICT (setting_key) DO NOTHING;
+
 DROP POLICY IF EXISTS order_items_access ON public.order_items;
 CREATE POLICY order_items_access ON public.order_items
   FOR ALL TO authenticated
@@ -934,6 +1062,286 @@ DROP POLICY IF EXISTS storage_payment_qrs_owner_delete ON storage.objects;
 CREATE POLICY storage_payment_qrs_owner_delete ON storage.objects
   FOR DELETE TO authenticated
   USING (bucket_id = 'payment-qrs' AND public.aquabest_role() = 'owner');
+
+-- 1. Structured address columns (Milan Residence / Ayala Commercial / Other)
+ALTER TABLE public.customer_addresses ADD COLUMN IF NOT EXISTS location_type TEXT NOT NULL DEFAULT 'other';
+ALTER TABLE public.customer_addresses ADD COLUMN IF NOT EXISTS tower TEXT DEFAULT '';
+ALTER TABLE public.customer_addresses ADD COLUMN IF NOT EXISTS floor_no TEXT DEFAULT '';
+ALTER TABLE public.customer_addresses ADD COLUMN IF NOT EXISTS unit_no TEXT DEFAULT '';
+ALTER TABLE public.customer_addresses ADD COLUMN IF NOT EXISTS business_name TEXT DEFAULT '';
+ALTER TABLE public.customer_addresses ADD COLUMN IF NOT EXISTS building_area TEXT DEFAULT '';
+ALTER TABLE public.customer_addresses ADD COLUMN IF NOT EXISTS delivery_instructions TEXT DEFAULT '';
+
+-- 2. Customer inactivity & Order scheduling / redelivery columns
+ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS last_order_at TIMESTAMPTZ;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS preferred_delivery_date DATE;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS reschedule_requested_date DATE;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS redelivery_of_order_id TEXT DEFAULT '';
+
+CREATE INDEX IF NOT EXISTS idx_orders_preferred_date
+  ON public.orders(preferred_delivery_date)
+  WHERE preferred_delivery_date IS NOT NULL;
+
+-- 3. Order-scoped customer <-> staff/manager chat table + RLS
+CREATE TABLE IF NOT EXISTS public.order_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id TEXT NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE,
+  sender_role TEXT NOT NULL CHECK (sender_role IN ('customer', 'staff', 'manager', 'owner')),
+  sender_name TEXT NOT NULL DEFAULT 'Customer',
+  sender_auth_user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  message TEXT NOT NULL,
+  preset_key TEXT DEFAULT '',
+  requested_date DATE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_order_messages_order_id
+  ON public.order_messages(order_id, created_at ASC);
+
+ALTER TABLE public.order_messages ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS order_messages_read_participants ON public.order_messages;
+CREATE POLICY order_messages_read_participants ON public.order_messages
+  FOR SELECT TO authenticated
+  USING (
+    public.aquabest_role() IN ('staff', 'manager', 'owner')
+    OR EXISTS (
+      SELECT 1
+      FROM public.orders o
+      JOIN public.customers c ON c.id = o.customer_id
+      WHERE o.id = order_id AND c.auth_user_id = auth.uid()
+    )
+  );
+
+DROP POLICY IF EXISTS order_messages_insert_participants ON public.order_messages;
+CREATE POLICY order_messages_insert_participants ON public.order_messages
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    public.aquabest_role() IN ('staff', 'manager', 'owner')
+    OR (
+      sender_role = 'customer'
+      AND EXISTS (
+        SELECT 1
+        FROM public.orders o
+        JOIN public.customers c ON c.id = o.customer_id
+        WHERE o.id = order_id AND c.auth_user_id = auth.uid()
+      )
+    )
+  );
+
+-- 4. Borrowed-bottle Collect-Only task queue + reminder/confirmation + partial return & shortage tracking
+CREATE TABLE IF NOT EXISTS public.bottle_collection_tasks (
+  id TEXT PRIMARY KEY,
+  customer_id UUID REFERENCES public.customers(id) ON DELETE SET NULL,
+  customer_name TEXT NOT NULL,
+  customer_email TEXT DEFAULT '',
+  customer_phone TEXT DEFAULT '',
+  gallon_label TEXT DEFAULT '',
+  product_id TEXT NOT NULL DEFAULT 'purified_round5' REFERENCES public.products(id) ON DELETE RESTRICT,
+  expected_qty INTEGER NOT NULL CHECK (expected_qty > 0),
+  returned_qty INTEGER NOT NULL DEFAULT 0 CHECK (returned_qty >= 0),
+  remaining_qty INTEGER NOT NULL DEFAULT 0 CHECK (remaining_qty >= 0),
+  shortage_note TEXT DEFAULT '',
+  reminder_subject TEXT DEFAULT '',
+  reminder_message TEXT DEFAULT '',
+  reminder_sent_at TIMESTAMPTZ,
+  reminder_sent_by TEXT DEFAULT '',
+  reminder_channel TEXT DEFAULT 'in_app_email',
+  reminder_status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (reminder_status IN ('pending', 'sent', 'confirmed', 'queued')),
+  customer_confirmed_at TIMESTAMPTZ,
+  customer_confirmed_by TEXT DEFAULT '',
+  customer_reply_note TEXT DEFAULT '',
+  preferred_pickup_window TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'Queued'
+    CHECK (status IN ('Reminder Sent', 'Customer Confirmed', 'Queued', 'In Progress', 'Partial Return', 'Completed', 'Cancelled')),
+  stock_in_event_id TEXT,
+  return_history JSONB NOT NULL DEFAULT '[]'::JSONB,
+  created_by TEXT DEFAULT 'Manager',
+  verified_by TEXT DEFAULT '',
+  verified_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.bottle_collection_tasks
+  ADD COLUMN IF NOT EXISTS reminder_subject TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS reminder_sent_by TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS reminder_channel TEXT DEFAULT 'in_app_email',
+  ADD COLUMN IF NOT EXISTS reminder_status TEXT NOT NULL DEFAULT 'pending',
+  ADD COLUMN IF NOT EXISTS customer_confirmed_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS customer_confirmed_by TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS customer_reply_note TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS preferred_pickup_window TEXT DEFAULT '';
+
+CREATE INDEX IF NOT EXISTS idx_bottle_collection_tasks_status
+  ON public.bottle_collection_tasks(status, created_at DESC);
+
+ALTER TABLE public.bottle_collection_tasks ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS bottle_collection_tasks_ops ON public.bottle_collection_tasks;
+CREATE POLICY bottle_collection_tasks_ops ON public.bottle_collection_tasks
+  FOR ALL TO authenticated
+  USING (public.aquabest_role() IN ('staff', 'manager', 'owner'))
+  WITH CHECK (public.aquabest_role() IN ('staff', 'manager', 'owner'));
+
+-- 5. Transaction-safe bottle return verification & idempotent stock-in RPC (Manager/Owner only)
+CREATE OR REPLACE FUNCTION public.verify_bottle_collection_return(
+  p_task_id TEXT,
+  p_returned_qty INTEGER,
+  p_shortage_note TEXT DEFAULT '',
+  p_event_id TEXT DEFAULT NULL,
+  p_verified_by TEXT DEFAULT 'Manager'
+)
+RETURNS public.bottle_collection_tasks
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_task public.bottle_collection_tasks;
+  v_event_id TEXT;
+  v_next_returned INTEGER;
+  v_next_remaining INTEGER;
+  v_next_status TEXT;
+  v_now TIMESTAMPTZ := NOW();
+  v_inserted_move INTEGER := 0;
+BEGIN
+  IF public.aquabest_role() NOT IN ('manager', 'owner') THEN
+    RAISE EXCEPTION 'Only managers or owners can verify bottle returns and stock in inventory.';
+  END IF;
+
+  SELECT * INTO v_task
+  FROM public.bottle_collection_tasks
+  WHERE id = p_task_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Bottle collection task % not found.', p_task_id;
+  END IF;
+
+  IF p_returned_qty IS NULL OR p_returned_qty < 0 OR p_returned_qty > v_task.remaining_qty THEN
+    RAISE EXCEPTION 'Returned quantity must be between 0 and %.', v_task.remaining_qty;
+  END IF;
+
+  v_event_id := COALESCE(
+    NULLIF(BTRIM(p_event_id), ''),
+    'COLRET-' || v_task.id || '-' || EXTRACT(EPOCH FROM v_now)::BIGINT::TEXT
+  );
+
+  -- Idempotent stock-in: prevents duplicate inventory increments for the same verification event
+  IF p_returned_qty > 0 THEN
+    INSERT INTO public.inventory_movements (
+      id, product_id, movement_type, quantity, reason, automatic, recorded_by, business_date
+    )
+    VALUES (
+      v_event_id,
+      v_task.product_id,
+      'IN',
+      p_returned_qty,
+      'Verified borrowed bottle return (' || v_task.customer_name || ' · ' || v_task.id || ')',
+      TRUE,
+      auth.uid(),
+      CURRENT_DATE
+    )
+    ON CONFLICT (id) DO NOTHING;
+
+    GET DIAGNOSTICS v_inserted_move = ROW_COUNT;
+    IF v_inserted_move = 0 THEN
+      RETURN v_task;
+    END IF;
+
+    UPDATE public.inventory
+    SET quantity = quantity + p_returned_qty, updated_at = v_now
+    WHERE id = v_task.product_id;
+  END IF;
+
+  v_next_returned := v_task.returned_qty + p_returned_qty;
+  v_next_remaining := GREATEST(0, v_task.expected_qty - v_next_returned);
+  v_next_status := CASE WHEN v_next_remaining = 0 THEN 'Completed' ELSE 'Partial Return' END;
+
+  UPDATE public.bottle_collection_tasks
+  SET
+    returned_qty = v_next_returned,
+    remaining_qty = v_next_remaining,
+    shortage_note = COALESCE(NULLIF(BTRIM(p_shortage_note), ''), shortage_note),
+    status = v_next_status,
+    stock_in_event_id = v_event_id,
+    verified_by = COALESCE(NULLIF(BTRIM(p_verified_by), ''), 'Manager'),
+    verified_at = v_now,
+    return_history = COALESCE(return_history, '[]'::JSONB) || jsonb_build_array(
+      jsonb_build_object(
+        'eventId', v_event_id,
+        'returnedQty', p_returned_qty,
+        'remainingAfter', v_next_remaining,
+        'shortageNote', COALESCE(BTRIM(p_shortage_note), ''),
+        'verifiedBy', COALESCE(NULLIF(BTRIM(p_verified_by), ''), 'Manager'),
+        'verifiedAt', v_now
+      )
+    ),
+    updated_at = v_now
+  WHERE id = p_task_id
+  RETURNING * INTO v_task;
+
+  INSERT INTO public.audit_logs (
+    actor_id, actor_name, actor_role, category, entity_type, entity_id, action, details
+  )
+  VALUES (
+    auth.uid(),
+    COALESCE(NULLIF(BTRIM(p_verified_by), ''), 'Manager'),
+    public.aquabest_role(),
+    'Operations',
+    'bottle_collection_task',
+    p_task_id,
+    CASE WHEN v_next_remaining = 0 THEN 'bottle_return_verified' ELSE 'bottle_partial_return_verified' END,
+    jsonb_build_object(
+      'returned_qty', p_returned_qty,
+      'remaining_qty', v_next_remaining,
+      'shortage_note', COALESCE(BTRIM(p_shortage_note), ''),
+      'event_id', v_event_id
+    )
+  );
+
+  RETURN v_task;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.verify_bottle_collection_return(TEXT, INTEGER, TEXT, TEXT, TEXT) TO authenticated;
+
+-- 6. 10:00 PM Asia/Manila Daily Summary & Closing Check setting
+INSERT INTO public.business_settings (setting_key, setting_value, updated_by_name)
+VALUES (
+  'daily_summary_email_schedule',
+  jsonb_build_object(
+    'enabled', TRUE,
+    'send_time_local', '22:00',
+    'timezone', 'Asia/Manila',
+    'recipients', jsonb_build_array('manager', 'owner'),
+    'include_unverified_payments', TRUE,
+    'include_unremitted_cod', TRUE
+  ),
+  'System Default'
+)
+ON CONFLICT (setting_key) DO NOTHING;
+
+-- 7. Automatic Pin-to-Store Delivery Fee Configuration + Order Distance Metadata
+INSERT INTO public.business_settings (setting_key, setting_value, updated_by_name)
+VALUES (
+  'delivery_fee_config',
+  jsonb_build_object(
+    'delivery_fee_enabled', TRUE,
+    'free_delivery_radius_km', 1.5,
+    'delivery_fee_mode', 'per_km',
+    'delivery_rate_per_km', 10,
+    'delivery_flat_fee', 20
+  ),
+  'System Default'
+)
+ON CONFLICT (setting_key) DO NOTHING;
+
+ALTER TABLE public.orders
+  ADD COLUMN IF NOT EXISTS delivery_distance_km NUMERIC(6, 2),
+  ADD COLUMN IF NOT EXISTS delivery_fee_breakdown TEXT NOT NULL DEFAULT '';
 
 -- Force PostgREST to reload the updated schema cache immediately
 NOTIFY pgrst, 'reload schema';

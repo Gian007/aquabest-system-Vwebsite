@@ -1,6 +1,7 @@
 // Verified AquaBest Milan Residenze (Fairview, Quezon City) catalog & pricing.
-// Supports Purified 5G (₱45), Alkaline 5G (₱65), Ayala Commercial Fixed Rate (₱45),
-// plus Store-Owned Container + Water purchase rates and unit cost basis for net profit.
+// Combines the 12 official AquaBest catalog items (Purified, Mineral, Alkaline across
+// 5 Gallon, 1 Liter, 500 ml, 350 ml) with Ayala Commercial and legacy fixture IDs.
+import { OFFICIAL_AQUABEST_ITEMS, resolveOfficialProduct } from './officialProductCatalog.js';
 
 export const AQUABEST_PRODUCTS = Object.freeze([
   {
@@ -62,8 +63,12 @@ const ALIAS_TO_CANONICAL = Object.freeze({
 
 export function resolveProduct(sizeId) {
   const canonical = ALIAS_TO_CANONICAL[sizeId] || sizeId;
-  return AQUABEST_PRODUCTS.find(p => p.id === canonical) || null;
+  return resolveOfficialProduct(canonical) || AQUABEST_PRODUCTS.find(p => p.id === canonical) || null;
 }
+
+const OFFICIAL_REFILL_MAP = Object.fromEntries(OFFICIAL_AQUABEST_ITEMS.map((p) => [p.id, p.refillPrice]));
+const OFFICIAL_PURCHASE_MAP = Object.fromEntries(OFFICIAL_AQUABEST_ITEMS.map((p) => [p.id, p.purchasePrice]));
+const OFFICIAL_BOTTLE_MAP = Object.fromEntries(OFFICIAL_AQUABEST_ITEMS.map((p) => [p.id, p.bottlePrice]));
 
 export const DEMO_PRODUCTS = AQUABEST_PRODUCTS.map(p => ({
   id: p.id,
@@ -78,6 +83,7 @@ export const DEMO_PRODUCTS = AQUABEST_PRODUCTS.map(p => ({
 }));
 
 export const DEMO_PRICES = Object.freeze({
+  ...OFFICIAL_REFILL_MAP,
   purified_round5: 45,
   purified_slim5: 45,
   alkaline5: 65,
@@ -89,6 +95,7 @@ export const DEMO_PRICES = Object.freeze({
 });
 
 export const PURCHASE_PRICES = Object.freeze({
+  ...OFFICIAL_PURCHASE_MAP,
   purified_round5: 180,
   purified_slim5: 180,
   alkaline5: 200,
@@ -98,6 +105,13 @@ export const PURCHASE_PRICES = Object.freeze({
   slim25: 200
 });
 export const DEMO_PURCHASE_PRICES = PURCHASE_PRICES;
+export const BOTTLE_ONLY_PRICES = Object.freeze({
+  ...OFFICIAL_BOTTLE_MAP,
+  purified_round5: 135,
+  purified_slim5: 135,
+  alkaline5: 135,
+  ayala_commercial5: 135
+});
 
 export const BOTTLE_OWNERSHIP_OPTIONS = Object.freeze([
   { id: 'own', label: 'Customer-Owned (Refill)', shortLabel: 'Customer-Owned' },
@@ -118,6 +132,9 @@ export const ASSET_LIFECYCLE_STATUSES = Object.freeze([
 export function getCatalogUnitPrice(sizeId, ownership = 'own', arrangement = 'refill') {
   const prod = resolveProduct(sizeId);
   if (!prod) return DEMO_PRICES[sizeId] || 45;
+  if (ownership === 'bottle_only' || arrangement === 'bottle_only') {
+    return prod.bottlePrice != null ? prod.bottlePrice : Math.max(0, (prod.purchasePrice || 0) - (prod.refillPrice || 0));
+  }
   const isSold = ownership === 'sold' || (ownership === 'store' && arrangement === 'purchase');
   return isSold ? prod.purchasePrice : prod.refillPrice;
 }

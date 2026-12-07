@@ -94,6 +94,43 @@ function createPaymentBreakdown(records) {
   return result;
 }
 
+export const OPERATIONAL_AREAS = Object.freeze(['Milan', 'Ayala', 'Other']);
+
+export function classifyOperationalArea(order) {
+  if (!order || typeof order !== 'object') return 'Other';
+  const locType = String(order.locationType || order.address?.locationType || '').trim().toLowerCase();
+  if (locType === 'ayala') return 'Ayala';
+  if (locType === 'milan') return 'Milan';
+
+  const hasAyalaProduct = Array.isArray(order.items) && order.items.some((it) => String(it?.sizeId || '') === 'ayala_commercial5');
+  const haystack = [order.address, order.gallonLabel, order.customer, order.notes]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  if (hasAyalaProduct || haystack.includes('ayala')) return 'Ayala';
+  if (
+    haystack.includes('milan') ||
+    haystack.includes('trees residences') ||
+    (String(order.source || '').toLowerCase() === 'walk-in' && !String(order.address || '').trim())
+  ) {
+    return 'Milan';
+  }
+  return 'Other';
+}
+
+function createAreaBreakdown(records) {
+  return OPERATIONAL_AREAS.map((area) => {
+    const matching = records.filter((order) => classifyOperationalArea(order) === area);
+    return {
+      area,
+      orders: matching.length,
+      revenue: sumAmounts(matching),
+      paid: sumAmounts(matching.filter(isPaid))
+    };
+  });
+}
+
 function createProductBreakdown(records) {
   const quantities = Object.create(null);
   let totalQuantity = 0;
@@ -178,6 +215,7 @@ export function buildSalesReportData({
   const serviceBreakdown = createServiceBreakdown(activePeriodOrders);
   const sourceBreakdown = createSourceBreakdown(activePeriodOrders);
   const productBreakdown = createProductBreakdown(activePeriodOrders);
+  const areaBreakdown = createAreaBreakdown(activePeriodOrders);
 
   const receivablesList = unpaidOrders.slice()
     .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
@@ -243,6 +281,7 @@ export function buildSalesReportData({
     serviceBreakdown,
     productBreakdown,
     sourceBreakdown,
+    areaBreakdown,
     receivablesList,
     transactionsList,
     expensesList,

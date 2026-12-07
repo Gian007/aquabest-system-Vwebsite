@@ -1,6 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
-import { FiPlus, FiEdit2, FiPackage, FiImage, FiCheck, FiX, FiTrash2, FiRefreshCw } from 'react-icons/fi';
-import { formatMoney } from '../data/managerDemo.js';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { FiPlus, FiEdit2, FiCheck, FiX, FiTrash2, FiRefreshCw, FiRotateCcw } from 'react-icons/fi';
+import ProductVisualBadge from '../components/ProductVisualBadge.jsx';
+import {
+  CONTAINER_SIZE_OPTIONS,
+  WATER_TYPE_OPTIONS,
+  computeDefaultBottlePrice,
+  inferSizeLabel,
+  inferWaterType
+} from '../data/officialProductCatalog.js';
 import {
   fetchLiveProducts,
   getCachedProducts,
@@ -9,28 +16,38 @@ import {
   toggleAdminProductActive
 } from '../services/productCatalogService.js';
 
-const empty = {
+const formatPeso = (val) =>
+  `₱${Number(val || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const emptyForm = () => ({
   id: '',
-  name: '',
-  containerType: '5-Gallon Container',
+  name: 'Purified Water — 5 Gallon',
+  waterType: 'Purified Water',
+  sizeLabel: '5 Gallon',
+  containerType: '5 Gallon',
   category: 'Water Refill',
   description: '',
-  price: '',
-  purchasePrice: '',
+  price: '50',
+  purchasePrice: '260',
+  bottlePrice: '210',
+  bottlePriceAuto: true,
   active: true,
   image: '',
   availability: 'Walk-in & Online'
-};
+});
+
+const FILTER_TABS = ['All', ...WATER_TYPE_OPTIONS, 'Commercial'];
 
 export default function ProductCatalog({ onEvent }) {
   const [products, setProducts] = useState(() => getCachedProducts({ activeOnly: false }));
+  const [waterFilter, setWaterFilter] = useState('All');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [togglingId, setTogglingId] = useState('');
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null);
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState(empty);
+  const [form, setForm] = useState(emptyForm);
   const [imageFile, setImageFile] = useState(null);
   const input = useRef(null);
 
@@ -70,29 +87,63 @@ export default function ProductCatalog({ onEvent }) {
 
   const set = (key, value) => {
     setError('');
-    setForm((f) => ({ ...f, [key]: value }));
+    setForm((prev) => {
+      const next = { ...prev, [key]: value };
+      if ((key === 'waterType' || key === 'sizeLabel') && !editing) {
+        const prevDefaultName = `${prev.waterType} — ${prev.sizeLabel}`;
+        if (!prev.name.trim() || prev.name.trim() === prevDefaultName) {
+          next.name = `${next.waterType} — ${next.sizeLabel}`;
+        }
+      }
+      if (key === 'sizeLabel') {
+        if (!prev.containerType.trim() || prev.containerType === prev.sizeLabel) {
+          next.containerType = value;
+        }
+      }
+      if ((key === 'price' || key === 'purchasePrice') && prev.bottlePriceAuto) {
+        const refillNum = Number(key === 'price' ? value : prev.price);
+        const withBottleNum = Number(key === 'purchasePrice' ? value : prev.purchasePrice);
+        if (Number.isFinite(refillNum) && Number.isFinite(withBottleNum)) {
+          next.bottlePrice = String(computeDefaultBottlePrice(withBottleNum, refillNum));
+        }
+      }
+      return next;
+    });
   };
 
   const start = (p = null) => {
     setError('');
     setImageFile(null);
     setEditing(p?.id || null);
-    setForm(
-      p
-        ? {
-            id: p.id,
-            name: p.name || '',
-            containerType: p.containerType || p.shape || '5-Gallon Container',
-            category: p.category || 'Water Refill',
-            description: p.description || '',
-            price: p.price ?? '',
-            purchasePrice: p.purchasePrice ?? '',
-            active: p.active !== false,
-            image: p.image || '',
-            availability: p.availability || 'Walk-in & Online'
-          }
-        : empty
-    );
+    if (p) {
+      const waterType = inferWaterType(p.name, p.waterType);
+      const sizeLabel = inferSizeLabel(p.name, p.containerType || p.shape, p.sizeLabel);
+      const refill = Number(p.price ?? p.refillPrice ?? 0);
+      const withBottle = Number(p.purchasePrice ?? refill);
+      const expectedAutoBottle = computeDefaultBottlePrice(withBottle, refill);
+      const actualBottle =
+        p.bottlePrice != null && Number.isFinite(Number(p.bottlePrice))
+          ? Number(p.bottlePrice)
+          : expectedAutoBottle;
+      setForm({
+        id: p.id,
+        name: p.name || `${waterType} — ${sizeLabel}`,
+        waterType,
+        sizeLabel,
+        containerType: p.containerType || p.shape || sizeLabel,
+        category: p.category || 'Water Refill',
+        description: p.description || '',
+        price: String(refill),
+        purchasePrice: String(withBottle),
+        bottlePrice: String(actualBottle),
+        bottlePriceAuto: Math.abs(actualBottle - expectedAutoBottle) < 0.001,
+        active: p.active !== false,
+        image: p.image || '',
+        availability: p.availability || 'Walk-in & Online'
+      });
+    } else {
+      setForm(emptyForm());
+    }
     setOpen(true);
   };
 
@@ -114,16 +165,27 @@ export default function ProductCatalog({ onEvent }) {
 
   const save = async () => {
     if (saving) return;
-    const amount = Number(form.price);
-    const purchase = form.purchasePrice === '' ? 0 : Number(form.purchasePrice);
-    if (!form.name.trim() || form.price === '' || !Number.isFinite(amount) || amount < 0) {
-      const msg = 'Product needs a name and valid non-negative refill price.';
+    const refillAmount = Number(form.price);
+    const withBottleAmount = form.purchasePrice === '' ? refillAmount : Number(form.purchasePrice);
+    const bottleAmount =
+      form.bottlePrice === ''
+        ? computeDefaultBottlePrice(withBottleAmount, refillAmount)
+        : Number(form.bottlePrice);
+
+    if (!form.name.trim() || form.price === '' || !Number.isFinite(refillAmount) || refillAmount < 0) {
+      const msg = 'Enter a product name and a valid non-negative Refill Only price.';
       setError(msg);
       onEvent?.(msg);
       return;
     }
-    if (!Number.isFinite(purchase) || purchase < 0) {
-      const msg = 'New bottle + water price must be a valid non-negative number.';
+    if (!Number.isFinite(withBottleAmount) || withBottleAmount < 0) {
+      const msg = 'Refill with Bottle price must be a valid non-negative number.';
+      setError(msg);
+      onEvent?.(msg);
+      return;
+    }
+    if (!Number.isFinite(bottleAmount) || bottleAmount < 0) {
+      const msg = 'Container / Bottle-Only price must be a valid non-negative number.';
       setError(msg);
       onEvent?.(msg);
       return;
@@ -134,17 +196,24 @@ export default function ProductCatalog({ onEvent }) {
     try {
       const { product: saved, products: nextList } = await saveAdminProduct(
         {
-          ...form,
           id: editing || form.id || undefined,
           name: form.name.trim(),
-          containerType: form.containerType.trim() || '5-Gallon Container',
-          price: amount,
-          purchasePrice: purchase
+          waterType: form.waterType,
+          sizeLabel: form.sizeLabel,
+          containerType: form.containerType.trim() || form.sizeLabel,
+          category: form.category,
+          description: form.description,
+          price: refillAmount,
+          purchasePrice: withBottleAmount,
+          bottlePrice: bottleAmount,
+          active: form.active,
+          image: form.image,
+          availability: form.availability
         },
         { imageFile }
       );
       setProducts(nextList);
-      onEvent?.(`${editing ? 'Updated' : 'Added'} product: ${saved.name}`, {
+      onEvent?.(`${editing ? 'Updated' : 'Added'} product: ${saved.name} (Refill ${formatPeso(saved.price)} · With Bottle ${formatPeso(saved.purchasePrice)} · Bottle ${formatPeso(saved.bottlePrice)})`, {
         category: 'Products',
         action: editing ? 'product_updated' : 'product_created',
         entityType: 'product',
@@ -184,12 +253,20 @@ export default function ProductCatalog({ onEvent }) {
     }
   };
 
+  const visibleProducts = useMemo(() => {
+    if (waterFilter === 'All') return products;
+    if (waterFilter === 'Commercial') return products.filter((p) => p.category === 'Commercial Refill' || p.id === 'ayala_commercial5');
+    return products.filter((p) => inferWaterType(p.name, p.waterType) === waterFilter && p.category !== 'Commercial Refill');
+  }, [products, waterFilter]);
+
+  const autoBottlePreview = computeDefaultBottlePrice(form.purchasePrice, form.price);
+
   return (
     <>
       <div className="mgmt-heading">
         <div className="overline">Live Station Catalog · Milan Residenze, Fairview</div>
         <h1>Products &amp; Services</h1>
-        <p>Updates saved here sync directly to Customer Ordering and POS (photo, name, water/container details, pricing, and active status).</p>
+        <p>Manage AquaBest water types, container sizes, and item-dependent Refill Only, Refill with Bottle, and Bottle-Only prices. Changes sync live to Customer Ordering and POS.</p>
       </div>
       <div className="owner-actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
         <span className="mgmt-sub">
@@ -203,6 +280,27 @@ export default function ProductCatalog({ onEvent }) {
         </div>
       </div>
 
+      <div className="ab-history-filter-bar" role="group" aria-label="Filter catalog by water type" style={{ marginBottom: 14 }}>
+        {FILTER_TABS.map((tab) => {
+          const count =
+            tab === 'All'
+              ? products.length
+              : tab === 'Commercial'
+                ? products.filter((p) => p.category === 'Commercial Refill' || p.id === 'ayala_commercial5').length
+                : products.filter((p) => inferWaterType(p.name, p.waterType) === tab && p.category !== 'Commercial Refill').length;
+          return (
+            <button
+              key={tab}
+              type="button"
+              className={'ab-history-chip' + (waterFilter === tab ? ' is-active' : '')}
+              onClick={() => setWaterFilter(tab)}
+            >
+              {tab} <span className="tnum">({count})</span>
+            </button>
+          );
+        })}
+      </div>
+
       {error && <div className="mgmt-notice" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
 
       {open && (
@@ -212,13 +310,20 @@ export default function ProductCatalog({ onEvent }) {
             <button type="button" className="mgmt-link" disabled={saving} onClick={() => setOpen(false)}><FiX /> Close</button>
           </div>
           <div className="owner-product-upload">
-            <div className="owner-product-image">
-              {form.image ? <img src={form.image} alt="Product preview" /> : <FiImage size={25} />}
-            </div>
+            <ProductVisualBadge
+              product={{
+                name: form.name,
+                waterType: form.waterType,
+                sizeLabel: form.sizeLabel,
+                containerType: form.containerType,
+                image: form.image
+              }}
+              size={84}
+            />
             <div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button type="button" className="mgmt-btn secondary" disabled={saving} onClick={() => input.current?.click()}>
-                  {form.image ? 'Change Photo' : 'Upload Photo'}
+                  {form.image ? 'Change Photo' : 'Upload Photo (Optional)'}
                 </button>
                 {form.image && (
                   <button
@@ -234,22 +339,113 @@ export default function ProductCatalog({ onEvent }) {
                   </button>
                 )}
               </div>
-              <p className="mgmt-sub">JPG, PNG, WebP · Max 2 MB · Uploads to Supabase Storage</p>
+              <p className="mgmt-sub">Optional · JPG, PNG, WebP under 2 MB. Items without a photo use a clean water-type &amp; size badge.</p>
               <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" onChange={handleImageSelect} style={{ display: 'none' }} />
             </div>
           </div>
+
           <div className="mgmt-formgrid">
             <div className="mgmt-field">
-              <label>Product Name / Water Type</label>
-              <input value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="e.g., Purified 5 Gal (Round)" />
+              <label htmlFor="prod-water-type">Water Type</label>
+              <select id="prod-water-type" value={form.waterType} onChange={(e) => set('waterType', e.target.value)}>
+                {WATER_TYPE_OPTIONS.map((wt) => (
+                  <option key={wt} value={wt}>{wt}</option>
+                ))}
+              </select>
             </div>
             <div className="mgmt-field">
-              <label>Container / Bottle Details</label>
-              <input value={form.containerType} onChange={(e) => set('containerType', e.target.value)} placeholder="e.g., Round Container, Slim Container" />
+              <label htmlFor="prod-size-label">Container / Size</label>
+              <select id="prod-size-label" value={form.sizeLabel} onChange={(e) => set('sizeLabel', e.target.value)}>
+                {CONTAINER_SIZE_OPTIONS.map((sz) => (
+                  <option key={sz} value={sz}>{sz}</option>
+                ))}
+              </select>
             </div>
             <div className="mgmt-field">
-              <label>Category</label>
-              <select value={form.category} onChange={(e) => set('category', e.target.value)}>
+              <label htmlFor="prod-name">Display Product Name</label>
+              <input
+                id="prod-name"
+                value={form.name}
+                onChange={(e) => set('name', e.target.value)}
+                placeholder="e.g., Purified Water — 5 Gallon"
+              />
+            </div>
+            <div className="mgmt-field">
+              <label htmlFor="prod-container">Container / Bottle Details</label>
+              <input
+                id="prod-container"
+                value={form.containerType}
+                onChange={(e) => set('containerType', e.target.value)}
+                placeholder="e.g., 5 Gallon, 1 Liter, 500 ml, 350 ml"
+              />
+            </div>
+
+            <div className="mgmt-field">
+              <label htmlFor="prod-refill-price">Refill Only Price (₱)</label>
+              <input
+                id="prod-refill-price"
+                type="number"
+                min="0"
+                step="0.50"
+                value={form.price}
+                onChange={(e) => set('price', e.target.value)}
+                placeholder="e.g., 50.00"
+              />
+            </div>
+            <div className="mgmt-field">
+              <label htmlFor="prod-with-bottle-price">Refill with Bottle / New Bottle + Water (₱)</label>
+              <input
+                id="prod-with-bottle-price"
+                type="number"
+                min="0"
+                step="0.50"
+                value={form.purchasePrice}
+                onChange={(e) => set('purchasePrice', e.target.value)}
+                placeholder="e.g., 260.00"
+              />
+            </div>
+            <div className="mgmt-field">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <label htmlFor="prod-bottle-only-price" style={{ margin: 0 }}>Container / Bottle-Only Price (₱)</label>
+                {!form.bottlePriceAuto && (
+                  <button
+                    type="button"
+                    className="mgmt-link"
+                    style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        bottlePriceAuto: true,
+                        bottlePrice: String(computeDefaultBottlePrice(prev.purchasePrice, prev.price))
+                      }))
+                    }
+                  >
+                    <FiRotateCcw size={11} /> Auto ({formatPeso(autoBottlePreview)})
+                  </button>
+                )}
+              </div>
+              <input
+                id="prod-bottle-only-price"
+                type="number"
+                min="0"
+                step="0.50"
+                value={form.bottlePrice}
+                onChange={(e) => {
+                  setError('');
+                  setForm((prev) => ({ ...prev, bottlePrice: e.target.value, bottlePriceAuto: false }));
+                }}
+                placeholder="Auto: Refill+Bottle − Refill Only"
+              />
+              <small className="mgmt-sub">
+                {form.bottlePriceAuto
+                  ? `Auto-calculated: ${formatPeso(form.purchasePrice)} − ${formatPeso(form.price)} = ${formatPeso(autoBottlePreview)}`
+                  : 'Custom bottle price override active (item-specific).'}
+              </small>
+            </div>
+
+            <div className="mgmt-field">
+              <label htmlFor="prod-category">Category</label>
+              <select id="prod-category" value={form.category} onChange={(e) => set('category', e.target.value)}>
                 <option>Water Refill</option>
                 <option>Commercial Refill</option>
                 <option>Container</option>
@@ -257,8 +453,8 @@ export default function ProductCatalog({ onEvent }) {
               </select>
             </div>
             <div className="mgmt-field">
-              <label>Available Through</label>
-              <select value={form.availability} onChange={(e) => set('availability', e.target.value)}>
+              <label htmlFor="prod-availability">Available Through</label>
+              <select id="prod-availability" value={form.availability} onChange={(e) => set('availability', e.target.value)}>
                 <option>Walk-in &amp; Online</option>
                 <option>Ayala Commercial Accounts</option>
                 <option>Walk-in Only</option>
@@ -266,25 +462,18 @@ export default function ProductCatalog({ onEvent }) {
               </select>
             </div>
             <div className="mgmt-field">
-              <label>Refill Price (₱)</label>
-              <input type="number" min="0" step="1" value={form.price} onChange={(e) => set('price', e.target.value)} />
-            </div>
-            <div className="mgmt-field">
-              <label>New Bottle + Water Price (₱)</label>
-              <input type="number" min="0" step="1" value={form.purchasePrice} onChange={(e) => set('purchasePrice', e.target.value)} placeholder="e.g., 180 or 200" />
-            </div>
-            <div className="mgmt-field">
-              <label>Catalog Status</label>
-              <select value={form.active ? 'active' : 'inactive'} onChange={(e) => set('active', e.target.value === 'active')}>
+              <label htmlFor="prod-active">Catalog Status</label>
+              <select id="prod-active" value={form.active ? 'active' : 'inactive'} onChange={(e) => set('active', e.target.value === 'active')}>
                 <option value="active">Active (Visible in Customer &amp; POS)</option>
                 <option value="inactive">Inactive (Hidden from ordering)</option>
               </select>
             </div>
             <div className="mgmt-field owner-span">
-              <label>Description</label>
-              <textarea value={form.description} onChange={(e) => set('description', e.target.value)} rows="3" placeholder="Description shown in product catalog" />
+              <label htmlFor="prod-desc">Description</label>
+              <textarea id="prod-desc" value={form.description} onChange={(e) => set('description', e.target.value)} rows="2" placeholder="Description shown in product catalog" />
             </div>
           </div>
+
           <div className="owner-actions">
             <button type="button" className="mgmt-btn" disabled={saving} onClick={save}>
               <FiCheck /> {saving ? 'Saving…' : 'Save Product'}
@@ -295,45 +484,59 @@ export default function ProductCatalog({ onEvent }) {
       )}
 
       <div className="owner-product-list">
-        {products.map((p) => (
-          <article className="mgmt-card owner-product" key={p.id}>
-            <div className="owner-product-image">
-              {p.displayImage || p.image ? (
-                <img src={p.displayImage || p.image} alt={p.name} />
-              ) : (
-                <FiPackage size={25} />
-              )}
-            </div>
-            <div className="owner-product-info">
-              <strong>{p.name}</strong>
-              <p className="mgmt-sub">
-                {p.containerType || p.shape} · {p.category} · {p.availability}
-              </p>
-              {p.description && <p className="mgmt-sub" style={{ marginTop: 2 }}>{p.description}</p>}
-              <div className="owner-product-pricing">
-                <strong className="tnum">Refill: {formatMoney(p.price)}</strong>
-                {Number.isFinite(p.purchasePrice) && (
-                  <span className="mgmt-sub tnum"> · New Bottle + Water: {formatMoney(p.purchasePrice)}</span>
-                )}
+        {visibleProducts.map((p) => {
+          const waterType = inferWaterType(p.name, p.waterType);
+          const sizeLabel = inferSizeLabel(p.name, p.containerType || p.shape, p.sizeLabel);
+          const bottlePrice =
+            p.bottlePrice != null && Number.isFinite(Number(p.bottlePrice))
+              ? Number(p.bottlePrice)
+              : computeDefaultBottlePrice(p.purchasePrice, p.price);
+          return (
+            <article className="mgmt-card owner-product" key={p.id}>
+              <ProductVisualBadge product={p} size={68} />
+              <div className="owner-product-info">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <strong>{p.name}</strong>
+                  <span className={'owner-state ' + (p.active ? 'active' : '')}>{p.active ? 'Active' : 'Inactive'}</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span className="ab-activity-pill is-loyal">{waterType}</span>
+                  <span className="gallon-tag">{sizeLabel}</span>
+                  <span className="mgmt-sub">{p.category} · {p.availability}</span>
+                </div>
+                {p.description && <p className="mgmt-sub" style={{ marginTop: 2 }}>{p.description}</p>}
+                <div
+                  className="owner-product-pricing"
+                  style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', marginTop: 4, fontSize: 12.5 }}
+                >
+                  <span className="tnum"><strong>Refill Only:</strong> {formatPeso(p.price)}</span>
+                  <span className="tnum"><strong>Refill + Bottle:</strong> {formatPeso(p.purchasePrice)}</span>
+                  <span className="tnum mgmt-sub" style={{ fontSize: 12.5 }}>
+                    <strong>Bottle Price:</strong> {formatPeso(bottlePrice)}
+                  </span>
+                </div>
               </div>
-              <span className={'owner-state ' + (p.active ? 'active' : '')}>{p.active ? 'Active' : 'Inactive'}</span>
-            </div>
-            <div className="owner-product-actions">
-              <button type="button" className="mgmt-btn secondary" onClick={() => start(p)}><FiEdit2 /> Edit</button>
-              <button
-                type="button"
-                className="mgmt-btn secondary"
-                disabled={togglingId === p.id}
-                onClick={() => toggle(p)}
-              >
-                {togglingId === p.id ? 'Saving…' : p.active ? 'Deactivate' : 'Activate'}
-              </button>
-            </div>
-          </article>
-        ))}
-      </div>
-      <div className="mgmt-notice">
-        Free delivery inside Milan Residenze &amp; immediate Fairview vicinity. Optional delivery fee may be entered at POS or checkout for distant subdivisions. Existing sales records always preserve their original billed unit prices.
+              <div className="owner-product-actions">
+                <button type="button" className="mgmt-btn secondary" onClick={() => start(p)}>
+                  <FiEdit2 /> Edit
+                </button>
+                <button
+                  type="button"
+                  className="mgmt-btn secondary"
+                  disabled={togglingId === p.id}
+                  onClick={() => toggle(p)}
+                >
+                  {togglingId === p.id ? 'Updating…' : p.active ? 'Deactivate' : 'Activate'}
+                </button>
+              </div>
+            </article>
+          );
+        })}
+        {!visibleProducts.length && (
+          <div className="mgmt-card">
+            <p className="mgmt-sub" style={{ margin: 0 }}>No products in this filter.</p>
+          </div>
+        )}
       </div>
     </>
   );

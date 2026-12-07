@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { FiArrowRight, FiCheckCircle, FiCloudOff, FiFileText, FiMinus, FiPlus, FiSave, FiTruck, FiX } from 'react-icons/fi';
 import { BOTTLE_OWNERSHIP_CHOICES, bottleOptions } from './Component_Customer/orderData.js';
 import { formatMoney } from '../data/managerDemo.js';
-import { getDynamicUnitPrice } from '../services/productCatalogService.js';
+import { deduplicateCatalogProducts, getDynamicUnitPrice } from '../services/productCatalogService.js';
 import PaymentMethodSelector from '../components/PaymentMethodSelector.jsx';
+import ProductVisualBadge from '../components/ProductVisualBadge.jsx';
+import { WATER_TYPE_OPTIONS, computeDefaultBottlePrice, inferWaterType } from '../data/officialProductCatalog.js';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
 
 const Field = ({ label, children }) => (
@@ -84,7 +86,8 @@ export default function StaffPOS({
   onViewReceipt,
   onDismissLastSale
 }) {
-  const catalog = Array.isArray(products) && products.length ? products : bottleOptions;
+  const [posWaterFilter, setPosWaterFilter] = useState('All');
+  const catalog = deduplicateCatalogProducts(Array.isArray(products) && products.length ? products : bottleOptions);
   const isWalkInSource = sale.source === 'Walk-in';
   const isInstantWalkIn = isWalkInSource && (!sale.service || sale.service === 'Walk-in');
   const isCounterDropoffDelivery = isWalkInSource && sale.service === 'Drop-off for Delivery';
@@ -354,32 +357,86 @@ export default function StaffPOS({
         <Section title="2. Select Water &amp; Quantities" />
         <p className="mgmt-sub">
           {sale.ownership === 'sold'
-            ? 'Store-Owned Sold rates applied (₱180 Purified / ₱200 Alkaline — includes new bottle + water).'
+            ? 'Refill with Bottle (New Bottle + Water) rates applied dynamically per water type & container size.'
             : sale.ownership === 'lent'
-              ? 'Store-Owned Lent rates applied (refill price; container logged as With Customer).'
-              : 'Customer-Owned Refill rates applied (₱45 Purified / ₱65 Alkaline / ₱45 Ayala Commercial).'}
+              ? 'Store-Owned Lent rates applied (Refill Only price; container logged as With Customer).'
+              : 'Customer-Owned Refill Only rates applied per water type & container size.'}
         </p>
-        {catalog.map((p) => {
-          const unitPrice = getDynamicUnitPrice(p.id, sale.ownership, arrangement, catalog);
-          return (
-            <div className="mgmt-product" key={p.id}>
-              <img src={p.displayImage || p.image} alt={`${p.name} ${p.containerType || p.shape || ''}`} />
-              <div className="mgmt-product-info">
-                <strong>{p.name}</strong>
-                <small>{p.containerType || p.shape} · <span className="tnum">{formatMoney(unitPrice)}</span></small>
+        <div className="ab-history-filter-bar" role="group" aria-label="Select Staff POS water type" style={{ marginBottom: 10 }}>
+          {['All', ...WATER_TYPE_OPTIONS].map((wt) => {
+            const shortLabel = wt === 'All' ? 'All' : wt.replace(/\s+Water$/i, '');
+            const typeQty =
+              wt === 'All'
+                ? catalog.reduce((sum, p) => sum + (Number(sale.quantities[p.id]) || 0), 0)
+                : catalog
+                    .filter((p) => inferWaterType(p.name, p.waterType) === wt)
+                    .reduce((sum, p) => sum + (Number(sale.quantities[p.id]) || 0), 0);
+            return (
+              <button
+                key={wt}
+                type="button"
+                className={'ab-history-chip' + (posWaterFilter === wt ? ' is-active' : '')}
+                aria-pressed={posWaterFilter === wt}
+                onClick={() => setPosWaterFilter(wt)}
+              >
+                <span>{shortLabel}</span>
+                {typeQty > 0 && (
+                  <strong className="tnum" style={{ marginLeft: 6, fontSize: 11, opacity: 0.92 }}>
+                    ({typeQty})
+                  </strong>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        {(() => {
+          const otherSelected =
+            posWaterFilter === 'All'
+              ? []
+              : catalog.filter(
+                  (p) => (Number(sale.quantities[p.id]) || 0) > 0 && inferWaterType(p.name, p.waterType) !== posWaterFilter
+                );
+          return otherSelected.length > 0 ? (
+            <p className="mgmt-sub" style={{ margin: '0 0 8px' }}>
+              Also in cart:{' '}
+              <strong>{otherSelected.map((p) => `${sale.quantities[p.id]}× ${p.name}`).join(' · ')}</strong>
+            </p>
+          ) : null;
+        })()}
+        {catalog
+          .filter((p) => posWaterFilter === 'All' || inferWaterType(p.name, p.waterType) === posWaterFilter)
+          .map((p) => {
+            const unitPrice = getDynamicUnitPrice(p.id, sale.ownership, arrangement, catalog);
+            const bottlePrice =
+              p.bottlePrice != null && Number.isFinite(Number(p.bottlePrice))
+                ? Number(p.bottlePrice)
+                : computeDefaultBottlePrice(p.purchasePrice, p.price);
+            const displaySize = p.sizeLabel || p.containerType || p.shape;
+            return (
+              <div className="mgmt-product" key={p.id}>
+                <ProductVisualBadge product={p} size={54} />
+                <div className="mgmt-product-info">
+                  <strong>
+                    {p.id === 'ayala_commercial5' ? p.name : displaySize}{' '}
+                    <span style={{ fontWeight: 600, fontSize: 11.5, opacity: 0.72 }}>· {inferWaterType(p.name, p.waterType)}</span>
+                  </strong>
+                  <small>
+                    <strong className="tnum">{formatMoney(unitPrice)}</strong>
+                    {' '}· <span className="tnum">Bottle: {formatMoney(bottlePrice)}</span>
+                  </small>
+                </div>
+                <div className="mgmt-qty">
+                  <button type="button" onClick={() => quantity(p.id, -1)} disabled={!sale.quantities[p.id]} aria-label={'Remove ' + p.name}>
+                    <FiMinus />
+                  </button>
+                  <QuantityEditor value={sale.quantities[p.id] || 0} label={p.name} onSet={(value) => setQuantity(p.id, value)} />
+                  <button type="button" onClick={() => quantity(p.id, 1)} aria-label={'Add ' + p.name}>
+                    <FiPlus />
+                  </button>
+                </div>
               </div>
-              <div className="mgmt-qty">
-                <button type="button" onClick={() => quantity(p.id, -1)} disabled={!sale.quantities[p.id]} aria-label={'Remove ' + p.name}>
-                  <FiMinus />
-                </button>
-                <QuantityEditor value={sale.quantities[p.id] || 0} label={p.name} onSet={(value) => setQuantity(p.id, value)} />
-                <button type="button" onClick={() => quantity(p.id, 1)} aria-label={'Add ' + p.name}>
-                  <FiPlus />
-                </button>
-              </div>
-            </div>
-          );
-        })}
+            );
+          })}
       </div>
 
       <div className="mgmt-card" style={{ marginTop: 12 }}>

@@ -3,12 +3,13 @@ import {
   FiHome, FiMonitor, FiClipboard, FiMenu, FiDroplet, FiTruck,
   FiPackage, FiCreditCard, FiBarChart2, FiUsers, FiPlus, FiMinus, FiArrowRight,
   FiCheckCircle, FiClock, FiX, FiAlertTriangle, FiActivity,
-  FiEdit3, FiSave, FiLogOut, FiBell, FiChevronDown, FiChevronRight, FiLayers, FiSliders, FiMapPin, FiFileText, FiSearch
+  FiEdit3, FiSave, FiLogOut, FiBell, FiChevronDown, FiChevronRight, FiChevronsLeft, FiChevronsRight, FiLayers, FiSliders, FiMapPin, FiFileText, FiSearch, FiMessageSquare, FiRefreshCcw, FiCalendar
 } from 'react-icons/fi';
 import PesoIcon from '../components/PesoIcon.jsx';
 import logo from '../assets/AquaBest logo.png';
 import { BOTTLE_OWNERSHIP_CHOICES } from './Component_Customer/orderData.js';
 import {
+  deduplicateCatalogProducts,
   fetchLiveProducts,
   getCachedProducts,
   getDynamicUnitPrice,
@@ -27,6 +28,12 @@ import {
   resolveProduct
 } from '../data/managerDemo.js';
 import { useSmartScrollNav } from '../hooks/useSmartScrollNav.js';
+import { useSidebarLayout } from '../hooks/useSidebarLayout.js';
+import {
+  fetchRolloverAlerts,
+  loadRolloverAlerts,
+  subscribeRolloverAlerts
+} from '../services/rolloverAlertService.js';
 import ManagementHeaderActions from './ManagementHeaderActions.jsx';
 import ManagementNotifications from './ManagementNotifications.jsx';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
@@ -43,10 +50,15 @@ import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
 import DigitalReceiptModal from '../components/DigitalReceiptModal.jsx';
 import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
 import UnifiedOrderDetailModal from '../components/UnifiedOrderDetailModal.jsx';
+import OrderChatDrawer from '../components/OrderChatDrawer.jsx';
 import {
   HISTORY_PROCESS_FILTERS,
   buildCancellationNote,
   consolidateOrderHistory,
+  getEffectiveOrderStatus,
+  getOrderRef,
+  getPaymentStatusBadge,
+  getStaffInitials,
   isOrderCancelled,
   matchesHistoryProcessFilter,
   matchesOrderSearch,
@@ -54,14 +66,17 @@ import {
 } from '../utils/orderStatusWorkflow.js';
 import PaymentMethodSelector from '../components/PaymentMethodSelector.jsx';
 import { PaymentMethodIcon, formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
+import ProductVisualBadge from '../components/ProductVisualBadge.jsx';
+import { WATER_TYPE_OPTIONS, computeDefaultBottlePrice, inferWaterType } from '../data/officialProductCatalog.js';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
 import './managementWeb.css';
+import './desktopEnterprise.css';
 
 const managerModules = [
   ['dashboard', 'Dashboard', FiHome],
   ['pos', 'POS', FiMonitor],
   ['queue', 'Operations Queue', FiClipboard],
-  ['orders', 'Orders', FiClipboard],
+  ['orders', 'Orders & History', FiClipboard],
   ['customers', 'Customers', FiUsers],
   ['collections', 'Trips & Pickups', FiTruck],
   ['verification', 'Order Verification', FiCheckCircle],
@@ -111,7 +126,7 @@ const getSidebarGroups = (isOwner) => [
     items: [
       ['pos', 'POS', FiMonitor],
       ['queue', 'Operations Queue', FiClipboard],
-      ['orders', 'Orders', FiClipboard],
+      ['orders', 'Orders & History', FiClipboard],
       ['collections', 'Trips & Pickups', FiTruck],
       ['inventory', 'Inventory & Bottles', FiPackage],
       ...(!isOwner ? [['verification', 'Order Verification', FiCheckCircle]] : [])
@@ -179,7 +194,8 @@ const initialSale = () => ({
   paymentMethod: 'Cash',
   paymentStatus: 'Paid',
   reference: '',
-  notes: ''
+  notes: '',
+  redeliveryOfOrderId: null
 });
 
 const blankAsset = () => ({
@@ -192,7 +208,7 @@ const blankAsset = () => ({
   notes: ''
 });
 
-const statusKind = (s) => (['Completed', 'Paid', 'Delivered', 'Ready', 'Available', 'Returned'].includes(s) ? 'ok' : ['Pending Confirmation', 'Unpaid', 'Waiting', 'Damaged', 'Lost', 'Low Stock'].includes(s) ? 'warn' : '');
+const statusKind = (s) => (['Completed', 'Paid', 'Delivered', 'Picked Up', 'Ready', 'Available', 'Returned'].includes(s) ? 'ok' : ['Pending Confirmation', 'Unpaid', 'Waiting', 'Damaged', 'Lost', 'Low Stock', 'Cancelled', 'Pending Verification'].includes(s) ? 'warn' : '');
 const Pill = ({ children }) => <span className={'mgmt-pill ' + statusKind(children)}>{children}</span>;
 const Stat = ({ label, value, Icon }) => (
   <div className="mgmt-stat">
@@ -231,6 +247,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
     administration: true
   });
   const sidebarGroups = useMemo(() => getSidebarGroups(isOwner), [isOwner]);
+  const sidebar = useSidebarLayout('aquabest-mgmt-sidebar-v1');
   const toggleSidebarGroup = (groupId) =>
     setOpenGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
   const [orders, setOrders] = useState(() => (initialDemo ? initialDemo.orders : INITIAL_ORDERS));
@@ -245,8 +262,10 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
   const [customers, setCustomers] = useState([]);
   const [stockError, setStockError] = useState('');
   const [sale, setSale] = useState(initialSale);
+  const [posWaterFilter, setPosWaterFilter] = useState('All');
   const [filter, setFilter] = useState('All');
   const [orderProcessFilter, setOrderProcessFilter] = useState('All');
+  const [orderDateFilter, setOrderDateFilter] = useState('all');
   const [orderSearch, setOrderSearch] = useState('');
   const [selected, setSelected] = useState(null);
   const [notification, setNotification] = useState('');
@@ -261,6 +280,21 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
   const [notifOpen, setNotifOpen] = useState(false);
   const [readNoticeIds, setReadNoticeIds] = useState(() => readScopedArray(`${MGMT_ACTIVITY_NOTICES_KEY}:read`, currentUserId));
   const [activityNotices, setActivityNotices] = useState(() => loadActivityNotices(currentUserId));
+  const [rolloverAlerts, setRolloverAlerts] = useState(() => loadRolloverAlerts());
+
+  useEffect(() => {
+    let active = true;
+    fetchRolloverAlerts().then((rows) => {
+      if (active) setRolloverAlerts(rows);
+    });
+    const unsub = subscribeRolloverAlerts(() => {
+      if (active) setRolloverAlerts(loadRolloverAlerts());
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
 
   useEffect(() => {
     if (!currentUserId) return;
@@ -273,6 +307,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
   const [lastPosOrder, setLastPosOrder] = useState(null);
   const [mapOrder, setMapOrder] = useState(null);
   const [receiptOrder, setReceiptOrder] = useState(null);
+  const [chatOrder, setChatOrder] = useState(null);
   const [liveProducts, setLiveProducts] = useState(() => getCachedProducts({ activeOnly: true }));
 
   useEffect(() => {
@@ -489,10 +524,37 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
   };
   const updateQty = (id, delta) =>
     setSale((p) => ({ ...p, quantities: { ...p.quantities, [id]: Math.max(0, Math.min(99, (p.quantities[id] || 0) + delta)) } }));
-  const startSale = () => {
-    setSale(initialSale());
+  const reorderFromOrder = (order) => {
+    if (!order) return;
+    const base = initialSale();
+    const quantities = { ...base.quantities };
+    (order.items || []).forEach((it) => {
+      const key = it.sizeId || it.productId;
+      if (key) quantities[key] = (quantities[key] || 0) + (Number(it.quantity) || 0);
+    });
+    const isWalkInOrig = order.service === 'Walk-in' && order.source === 'Walk-in';
+    const nextSource = isWalkInOrig ? 'Walk-in' : ['Walk-in', 'Messenger', 'Phone'].includes(order.source) ? order.source : 'Phone';
+    const nextService = isWalkInOrig ? 'Walk-in' : order.service && order.service !== 'Walk-in' ? order.service : 'Delivery';
+    const refId = getOrderRef(order);
+    setSale({
+      ...base,
+      source: nextSource,
+      service: nextService,
+      customer: order.customer || '',
+      phone: order.phone || '',
+      address: order.address || '',
+      gallonLabel: order.gallonLabel || '',
+      ownership: order.ownership || 'own',
+      deliveryFee: Number(order.deliveryFee) || 0,
+      quantities,
+      paymentMethod: order.paymentMethod || 'Cash',
+      paymentStatus: isDigitalPaymentMethod(order.paymentMethod || 'Cash') ? 'Pending Verification' : isWalkInOrig ? 'Paid' : 'Unpaid',
+      notes: `Re-order / Redelivery of ${refId}`,
+      redeliveryOfOrderId: order.id || refId
+    });
     setLastPosOrder(null);
     go('pos');
+    setNotification(`Loaded ${refId} into POS for re-order / redelivery.`);
   };
 
   const saveSale = async () => {
@@ -502,7 +564,14 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
       return;
     }
     const isStoreStock = sale.ownership === 'lent' || sale.ownership === 'sold';
-    if (isStoreStock && Object.entries(sale.quantities).some(([id, q]) => q > (stock.find((x) => x.id === id)?.quantity || 0))) {
+    if (
+      isStoreStock &&
+      Object.entries(sale.quantities).some(([id, q]) => {
+        if (!q || q <= 0) return false;
+        const stockRow = stock.find((x) => x.id === id);
+        return stockRow ? q > Number(stockRow.quantity || 0) : false;
+      })
+    ) {
       setNotification('Insufficient AquaBest bottle stock for selected items.');
       return;
     }
@@ -524,6 +593,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
         paymentStatus: isWalkInSale ? (sale.paymentStatus || 'Paid') : sale.paymentStatus,
         reference: sale.reference,
         notes: combinedNotes,
+        redeliveryOfOrderId: sale.redeliveryOfOrderId || null,
         ownership: sale.ownership,
         arrangement: saleArrangement,
         deliveryFee: saleDeliveryFee,
@@ -719,24 +789,44 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
     setTrips((prev) => prev.map((t) => (t.id === tripId ? { ...t, remittance: decision } : t)));
   };
 
+  const handleRecordBottleReturnStockIn = async ({ productId = 'purified_round5', quantity = 0, reason = '' }) => {
+    const qty = Math.floor(Number(quantity) || 0);
+    if (qty <= 0) return;
+    const res = await managementDataAdapter.recordInventoryMovement({
+      productId,
+      type: 'IN',
+      quantity: qty,
+      reason: reason || 'Verified borrowed bottle return'
+    });
+    if (isDemo && res.workspace) applyWorkspace(res.workspace);
+    else await syncFromBackend();
+  };
+
   const consolidatedOrders = useMemo(() => consolidateOrderHistory(orders), [orders]);
   const filtered = useMemo(
     () =>
       consolidatedOrders.filter((o) => {
+        const effStatus = getEffectiveOrderStatus(o);
+        const cancelled = isOrderCancelled(o);
+        const orderDateKey = String(o.date || o.business_date || String(o.created_at || o.createdAt || '').slice(0, 10)).slice(0, 10);
+        const matchesDate = orderDateFilter === 'all' || orderDateKey === orderDateFilter;
         const matchesStatus =
           filter === 'All' ||
           (filter === 'Unpaid'
-            ? o.paymentStatus !== 'Paid' && !isOrderCancelled(o)
+            ? o.paymentStatus !== 'Paid' && !cancelled
             : filter === 'Cancelled'
-              ? isOrderCancelled(o)
-              : o.status === filter);
+              ? cancelled
+              : filter === 'Delivered / Completed' || filter === 'Completed'
+                ? !cancelled && ['Completed', 'Delivered', 'Picked Up'].includes(effStatus)
+                : effStatus === filter);
         return (
+          matchesDate &&
           matchesStatus &&
           matchesHistoryProcessFilter(o, orderProcessFilter) &&
           matchesOrderSearch(o, orderSearch)
         );
       }),
-    [consolidatedOrders, filter, orderProcessFilter, orderSearch]
+    [consolidatedOrders, filter, orderDateFilter, orderProcessFilter, orderSearch]
   );
 
   const popupNotices = useMemo(() => {
@@ -751,6 +841,22 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
         recipientUserId: a.recipientUserId,
         read: readNoticeIds.includes(a.id)
       }));
+    if (!isOwner) {
+      rolloverAlerts
+        .filter((a) => a.alertStatus === 'notified_pending_queue')
+        .forEach((a) => {
+          const nid = 'rollover-' + a.orderRef;
+          list.push({
+            id: nid,
+            title: 'Admin flagged unfinished order for queueing',
+            description: `${formatOrderTitle(a.customer, a.orderRef)}${a.daysOverdue > 0 ? ` · Carried over ${a.daysOverdue}d` : ''} · Needs queue action`,
+            target: 'queue',
+            icon: FiBell,
+            recipientUserId: currentUserId,
+            read: readNoticeIds.includes(nid)
+          });
+        });
+    }
     orders
       .filter((o) => o.source === 'Online' && o.status === 'Pending Confirmation')
       .forEach((o) => {
@@ -805,7 +911,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
         });
       });
     return list.filter((notice) => notice.recipientUserId === currentUserId);
-  }, [activityNotices, orders, stock, readNoticeIds, isOwner, currentUserId]);
+  }, [activityNotices, rolloverAlerts, orders, stock, readNoticeIds, isOwner, currentUserId]);
 
   const unreadAlertsCount = popupNotices.filter((n) => !n.read).length;
   const bottomNavVisible = useSmartScrollNav(Boolean(current || stockOpen || assetOpen || notifOpen), page);
@@ -844,12 +950,38 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
       </header>
 
       <div className="mgmt-body">
-        <aside className="mgmt-sidebar" aria-label="Management sections">
+        <aside
+          className={
+            'mgmt-sidebar ab-sidebar-resizable' +
+            (sidebar.collapsed ? ' is-collapsed' : '') +
+            (sidebar.isResizing ? ' is-resizing' : '')
+          }
+          style={{ '--ab-sidebar-w': `${sidebar.effectiveWidth}px` }}
+          aria-label="Management sections"
+        >
+          <div className="ab-sidebar-head">
+            {!sidebar.collapsed && (
+              <span className="ab-sidebar-head-label">{isOwner ? 'Admin Navigation' : 'Manager Navigation'}</span>
+            )}
+            <button
+              type="button"
+              className="ab-sidebar-toggle"
+              onClick={sidebar.toggleCollapsed}
+              aria-expanded={!sidebar.collapsed}
+              aria-label={sidebar.collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={sidebar.collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              {sidebar.collapsed ? <FiChevronsRight size={16} aria-hidden="true" /> : <FiChevronsLeft size={16} aria-hidden="true" />}
+            </button>
+          </div>
+
           <div className="mgmt-sidebar-scroll">
             <button
               type="button"
               className={'mgmt-sidebtn mgmt-sidebtn-top ' + (page === 'dashboard' ? 'active' : '')}
               onClick={() => go('dashboard')}
+              title="Dashboard"
+              aria-label="Dashboard"
             >
               <FiHome />
               <span className="mgmt-side-text">
@@ -865,22 +997,26 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
                   page === id ||
                   (id === 'settings' && (page === 'customize-dashboard' || page === 'dashboard-settings'))
               );
-              const isOpen = openGroups[group.id] ?? true;
+              const isOpen = sidebar.collapsed ? true : (openGroups[group.id] ?? true);
               return (
                 <div className={'mgmt-side-group ' + (hasActiveChild ? 'has-active' : '')} key={group.id}>
-                  <button
-                    type="button"
-                    className="mgmt-side-group-head"
-                    aria-expanded={isOpen}
-                    onClick={() => toggleSidebarGroup(group.id)}
-                  >
-                    <span className="mgmt-side-group-title">
-                      <GroupIcon size={15} aria-hidden="true" />
-                      <span>{group.label}</span>
-                      {hasActiveChild && <span className="mgmt-side-group-dot" aria-hidden="true" />}
-                    </span>
-                    {isOpen ? <FiChevronDown size={15} aria-hidden="true" /> : <FiChevronRight size={15} aria-hidden="true" />}
-                  </button>
+                  {sidebar.collapsed ? (
+                    <div className="ab-sidebar-group-divider" role="separator" aria-label={group.label} />
+                  ) : (
+                    <button
+                      type="button"
+                      className="mgmt-side-group-head"
+                      aria-expanded={isOpen}
+                      onClick={() => toggleSidebarGroup(group.id)}
+                    >
+                      <span className="mgmt-side-group-title">
+                        <GroupIcon size={15} aria-hidden="true" />
+                        <span>{group.label}</span>
+                        {hasActiveChild && <span className="mgmt-side-group-dot" aria-hidden="true" />}
+                      </span>
+                      {isOpen ? <FiChevronDown size={15} aria-hidden="true" /> : <FiChevronRight size={15} aria-hidden="true" />}
+                    </button>
+                  )}
                   {isOpen && (
                     <div className="mgmt-side-group-items">
                       {group.items.map(([id, label, Icon]) => {
@@ -893,6 +1029,8 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
                             key={id}
                             className={'mgmt-sidebtn mgmt-sidebtn-sub ' + (isItemActive ? 'active' : '')}
                             onClick={() => go(id)}
+                            title={label}
+                            aria-label={label}
                           >
                             <Icon />
                             <span className="mgmt-side-text">
@@ -909,10 +1047,31 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
             })}
           </div>
 
-          <button type="button" className="mgmt-sidebtn mgmt-logout-link" onClick={logout}>
+          <button
+            type="button"
+            className="mgmt-sidebtn mgmt-logout-link"
+            onClick={logout}
+            title="Log Out"
+            aria-label="Log Out"
+          >
             <FiLogOut />
             <span className="mgmt-side-text"><strong>Log Out</strong><small>Exit business workspace</small></span>
           </button>
+
+          <div
+            className="ab-sidebar-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize sidebar width (drag or use arrow keys; double-click to reset)"
+            aria-valuenow={sidebar.effectiveWidth}
+            aria-valuemin={72}
+            aria-valuemax={380}
+            tabIndex={0}
+            onPointerDown={sidebar.startResize}
+            onDoubleClick={sidebar.resetWidth}
+            onKeyDown={sidebar.handleResizerKeyDown}
+            title="Drag to resize sidebar · Double-click to reset"
+          />
         </aside>
 
         <main className="mgmt-main">
@@ -949,6 +1108,8 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
               onChangeOrder={changeOrder}
               onFinishManagerRefill={finishManagerRefill}
               onAcknowledgeRemittance={handleAcknowledgeRemittance}
+              onRecordBottleReturnStockIn={handleRecordBottleReturnStockIn}
+              onReorderToPos={reorderFromOrder}
               onNotice={setNotification}
             />
           )}
@@ -978,7 +1139,14 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
           )}
 
           {page === 'customers' && (
-            <CustomerDirectory customers={customers} orders={orders} lentAssets={lentAssets} />
+            <CustomerDirectory
+              customers={customers}
+              orders={orders}
+              lentAssets={lentAssets}
+              actorName={isOwner ? 'Owner / Admin' : 'Manager'}
+              onRecordBottleReturnStockIn={handleRecordBottleReturnStockIn}
+              onNotice={setNotification}
+            />
           )}
 
           {page === 'pos' && (
@@ -1015,7 +1183,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
                       onClick={() => {
                         const target = lastPosOrder.target;
                         setLastPosOrder(null);
-                        if (target === 'orders') setFilter('Completed');
+                        if (target === 'orders') setFilter('Delivered / Completed');
                         go(target);
                       }}
                     >
@@ -1113,25 +1281,81 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
               <div className="mgmt-card" style={{ marginTop: 12 }}>
                 <Section title="2. Select Water &amp; Quantities" />
                 <p className="mgmt-sub">
-                  Verified Milan Residenze pricing: Purified ₱45, Alkaline ₱65, Ayala Commercial ₱45 (New Bottle + Water: ₱180 / ₱200).
+                  Live station catalog: Purified, Mineral &amp; Alkaline Water across 5 Gallon, 1 Liter, 500 ml &amp; 350 ml (item-dependent Refill Only &amp; Refill with Bottle pricing).
                 </p>
-                {liveProducts.map((p) => {
-                  const unitPrice = getDynamicUnitPrice(p.id, sale.ownership, saleArrangement, liveProducts);
-                  return (
-                    <div className="mgmt-product" key={p.id}>
-                      <img src={p.displayImage || p.image} alt={`${p.name} ${p.containerType || p.shape || ''}`} />
-                      <div className="mgmt-product-info">
-                        <strong>{p.name}</strong>
-                        <small>{p.containerType || p.shape} · <span className="tnum">{formatMoney(unitPrice)}</span></small>
+                <div className="ab-history-filter-bar" role="group" aria-label="Select POS water type" style={{ marginBottom: 10 }}>
+                  {['All', ...WATER_TYPE_OPTIONS].map((wt) => {
+                    const shortLabel = wt === 'All' ? 'All' : wt.replace(/\s+Water$/i, '');
+                    const cleanPosList = deduplicateCatalogProducts(liveProducts);
+                    const typeQty =
+                      wt === 'All'
+                        ? cleanPosList.reduce((sum, p) => sum + (Number(sale.quantities[p.id]) || 0), 0)
+                        : cleanPosList
+                            .filter((p) => inferWaterType(p.name, p.waterType) === wt)
+                            .reduce((sum, p) => sum + (Number(sale.quantities[p.id]) || 0), 0);
+                    return (
+                      <button
+                        key={wt}
+                        type="button"
+                        className={'ab-history-chip' + (posWaterFilter === wt ? ' is-active' : '')}
+                        aria-pressed={posWaterFilter === wt}
+                        onClick={() => setPosWaterFilter(wt)}
+                      >
+                        <span>{shortLabel}</span>
+                        {typeQty > 0 && (
+                          <strong className="tnum" style={{ marginLeft: 6, fontSize: 11, opacity: 0.92 }}>
+                            ({typeQty})
+                          </strong>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                {(() => {
+                  const cleanPosList = deduplicateCatalogProducts(liveProducts);
+                  const otherSelected =
+                    posWaterFilter === 'All'
+                      ? []
+                      : cleanPosList.filter(
+                          (p) => (Number(sale.quantities[p.id]) || 0) > 0 && inferWaterType(p.name, p.waterType) !== posWaterFilter
+                        );
+                  return otherSelected.length > 0 ? (
+                    <p className="mgmt-sub" style={{ margin: '0 0 8px' }}>
+                      Also in cart:{' '}
+                      <strong>{otherSelected.map((p) => `${sale.quantities[p.id]}× ${p.name}`).join(' · ')}</strong>
+                    </p>
+                  ) : null;
+                })()}
+                {deduplicateCatalogProducts(liveProducts)
+                  .filter((p) => posWaterFilter === 'All' || inferWaterType(p.name, p.waterType) === posWaterFilter)
+                  .map((p) => {
+                    const unitPrice = getDynamicUnitPrice(p.id, sale.ownership, saleArrangement, liveProducts);
+                    const bottlePrice =
+                      p.bottlePrice != null && Number.isFinite(Number(p.bottlePrice))
+                        ? Number(p.bottlePrice)
+                        : computeDefaultBottlePrice(p.purchasePrice, p.price);
+                    const displaySize = p.sizeLabel || p.containerType || p.shape;
+                    return (
+                      <div className="mgmt-product" key={p.id}>
+                        <ProductVisualBadge product={p} size={54} />
+                        <div className="mgmt-product-info">
+                          <strong>
+                            {p.id === 'ayala_commercial5' ? p.name : displaySize}{' '}
+                            <span style={{ fontWeight: 600, fontSize: 11.5, opacity: 0.72 }}>· {inferWaterType(p.name, p.waterType)}</span>
+                          </strong>
+                          <small>
+                            <strong className="tnum">{formatMoney(unitPrice)}</strong>
+                            {' '}· <span className="tnum">Bottle: {formatMoney(bottlePrice)}</span>
+                          </small>
+                        </div>
+                        <div className="mgmt-qty">
+                          <button type="button" onClick={() => updateQty(p.id, -1)} disabled={!sale.quantities[p.id]} aria-label={'Remove ' + p.name}><FiMinus /></button>
+                          <span className="tnum">{sale.quantities[p.id] || 0}</span>
+                          <button type="button" onClick={() => updateQty(p.id, 1)} aria-label={'Add ' + p.name}><FiPlus /></button>
+                        </div>
                       </div>
-                      <div className="mgmt-qty">
-                        <button type="button" onClick={() => updateQty(p.id, -1)} disabled={!sale.quantities[p.id]} aria-label={'Remove ' + p.name}><FiMinus /></button>
-                        <span className="tnum">{sale.quantities[p.id] || 0}</span>
-                        <button type="button" onClick={() => updateQty(p.id, 1)} aria-label={'Add ' + p.name}><FiPlus /></button>
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
               </div>
 
               {(sale.ownership === 'lent' || sale.ownership === 'sold') && (
@@ -1209,9 +1433,9 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
 
           {page === 'orders' && (
             <>
-              <Heading kicker="Centralized order register" title="Orders &amp; History" subtitle="One consolidated card per Order Reference with process trail, payment status, and offline digital receipts." />
-              <div className="mgmt-field" style={{ marginBottom: 10 }}>
-                <label className="staffapp-search" style={{ margin: 0 }}>
+              <Heading kicker="Centralized order register" title="Orders &amp; History" subtitle="Compact order register with date, status, and process filters. Open any row to view full details, delivery map, and offline digital receipt." />
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 10 }}>
+                <label className="staffapp-search" style={{ margin: 0, flex: '1 1 280px' }}>
                   <FiSearch aria-hidden="true" />
                   <input
                     type="search"
@@ -1221,9 +1445,31 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
                     aria-label="Search orders"
                   />
                 </label>
+                <div className="ab-trips-date-controls">
+                  <button
+                    type="button"
+                    className={'ab-table-btn' + (orderDateFilter === 'all' ? ' primary' : '')}
+                    onClick={() => setOrderDateFilter('all')}
+                  >
+                    All Dates
+                  </button>
+                  <button
+                    type="button"
+                    className={'ab-table-btn' + (orderDateFilter === today() ? ' primary' : '')}
+                    onClick={() => setOrderDateFilter(today())}
+                  >
+                    <FiCalendar size={13} aria-hidden="true" /> Today
+                  </button>
+                  <input
+                    type="date"
+                    aria-label="Filter orders by date"
+                    value={orderDateFilter === 'all' ? '' : orderDateFilter}
+                    onChange={(e) => setOrderDateFilter(e.target.value || 'all')}
+                  />
+                </div>
               </div>
               <div className="mgmt-controls">
-                {['All', 'Pending Confirmation', 'Confirmed', 'Preparing', 'Out for Delivery', 'Completed', 'Cancelled', 'Unpaid'].map((f) => (
+                {['All', 'Delivered / Completed', 'Cancelled', 'Unpaid'].map((f) => (
                   <button type="button" key={f} className={filter === f ? 'active' : ''} onClick={() => setFilter(f)}>{f}</button>
                 ))}
               </div>
@@ -1242,40 +1488,135 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
                   );
                 })}
               </div>
-              {filtered.slice(0, 60).map((o) => (
-                <article className="mgmt-card mgmt-order" key={o.orderNumber || o.id}>
-                  <div className="mgmt-order-head">
-                    <strong className="ab-order-title" title={`${o.id} · ${o.customer}`}>
-                      {formatOrderTitle(o.customer, o.id)}
-                    </strong>
-                    <Pill>{isOrderCancelled(o) ? 'Cancelled' : o.status}</Pill>
+
+              {/* Desktop (>= 1024px) clean compact single-line rows: Order Ref | Customer | Items | Order Date | Status | Action */}
+              <div className="ab-desktop-only">
+                {filtered.length ? (
+                  <div className="ab-table-card">
+                    <table className="ab-data-table ab-compact-orders-table">
+                      <thead>
+                        <tr>
+                          <th>Order Reference</th>
+                          <th>Customer</th>
+                          <th>Items</th>
+                          <th>Order Date</th>
+                          <th>Status</th>
+                          <th style={{ textAlign: 'right' }}>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filtered.slice(0, 80).map((o) => {
+                          const effStatus = getEffectiveOrderStatus(o);
+                          const cancelled = isOrderCancelled(o);
+                          const payBadge = getPaymentStatusBadge(o);
+                          const canReorder = cancelled || ['Completed', 'Delivered', 'Picked Up'].includes(effStatus);
+                          return (
+                            <tr key={o.orderNumber || o.id}>
+                              <td style={{ whiteSpace: 'nowrap' }}>
+                                <strong className="tnum" style={{ color: 'var(--a-navy)' }}>{getOrderRef(o)}</strong>
+                              </td>
+                              <td>
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, maxWidth: 230 }}>
+                                  <span className="ab-avatar-badge sm" aria-hidden="true">{getStaffInitials(o.customer || 'WK')}</span>
+                                  <span style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {o.customer || 'Walk-in'}
+                                  </span>
+                                  {o.gallonLabel && <span className="gallon-tag">{o.gallonLabel}</span>}
+                                </div>
+                              </td>
+                              <td>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, maxWidth: 260 }}>
+                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{orderSummary(o.items)}</span>
+                                  <strong className="tnum" style={{ whiteSpace: 'nowrap' }}>{formatMoney(o.amount)}</strong>
+                                </div>
+                              </td>
+                              <td style={{ whiteSpace: 'nowrap' }}>
+                                <span className="tnum mgmt-sub">{o.date || formatShortTimestamp(o.created_at || o.createdAt)}</span>
+                              </td>
+                              <td style={{ whiteSpace: 'nowrap' }}>
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                  <Pill>{effStatus}</Pill>
+                                  <span className={`ab-meta-badge is-pay-${payBadge.tone}`}>{payBadge.label}</span>
+                                </div>
+                              </td>
+                              <td>
+                                <div className="ab-table-actions" style={{ flexWrap: 'nowrap' }}>
+                                  <button type="button" className="ab-table-btn" onClick={() => setChatOrder(o)} title="Order chat" aria-label={`Chat for ${getOrderRef(o)}`}>
+                                    <FiMessageSquare size={13} aria-hidden="true" />
+                                  </button>
+                                  {canReorder && (
+                                    <button type="button" className="ab-table-btn" onClick={() => reorderFromOrder(o)} title={cancelled ? 'Request Redelivery' : 'Re-order'}>
+                                      <FiRefreshCcw size={13} aria-hidden="true" />
+                                    </button>
+                                  )}
+                                  <button type="button" className="ab-table-btn primary" onClick={() => openOrder(o)}>
+                                    Details
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
-                  {o.gallonLabel && (
-                    <div className="gallon-tag-row">
-                      <span className="gallon-tag">{o.gallonLabel}</span>
-                    </div>
-                  )}
-                  <OrderMetaStrip order={o} />
-                  <p>{o.source} · {o.service} · {formatShortTimestamp(o.created_at || o.createdAt || o.date)}</p>
-                  <p>{orderSummary(o.items)}</p>
-                  <div className="mgmt-order-actions">
-                    <strong className="tnum">{formatMoney(o.amount)} <span className="mgmt-sub">({o.paymentStatus} · {formatPaymentMethodLabel(o.paymentMethod || 'Cash')})</span></strong>
-                    <div className="mgmt-order-btn-group">
-                      <button type="button" className="mgmt-btn secondary" onClick={() => setReceiptOrder(o)}>
-                        <FiFileText /> Receipt
-                      </button>
-                      {(o.service !== 'Walk-in' || o.address || o.latitude != null) && (
-                        <button type="button" className="mgmt-btn secondary ab-map-trigger-btn" onClick={() => setMapOrder(o)}>
-                          <FiMapPin /> Location &amp; Map
-                        </button>
+                ) : (
+                  <div className="mgmt-card">No orders match this filter.</div>
+                )}
+              </div>
+
+              {/* Mobile (< 1024px) card layout preserved intact */}
+              <div className="ab-mobile-only">
+                {filtered.slice(0, 60).map((o) => {
+                  const effStatus = getEffectiveOrderStatus(o);
+                  const cancelled = isOrderCancelled(o);
+                  const isHistoryOrder = cancelled || ['Completed', 'Delivered', 'Picked Up'].includes(effStatus);
+                  const canReorder = isHistoryOrder;
+                  return (
+                    <article className={'mgmt-card mgmt-order' + (isHistoryOrder ? ' ab-history-card' : '')} key={o.orderNumber || o.id}>
+                      <div className="mgmt-order-head">
+                        <strong className="ab-order-title" title={`${o.id} · ${o.customer}`}>
+                          {formatOrderTitle(o.customer, o.id)}
+                        </strong>
+                        <Pill>{effStatus}</Pill>
+                      </div>
+                      {o.gallonLabel && (
+                        <div className="gallon-tag-row">
+                          <span className="gallon-tag">{o.gallonLabel}</span>
+                        </div>
                       )}
-                      <button type="button" className="mgmt-btn secondary" onClick={() => openOrder(o)}>View Details <FiArrowRight /></button>
-                    </div>
-                  </div>
-                </article>
-              ))}
-              {!filtered.length && <div className="mgmt-card">No orders in this filter.</div>}
-              <button type="button" className="mgmt-btn full" onClick={startSale}><FiPlus /> Encode Manual / Walk-in Order</button>
+                      <OrderMetaStrip order={o} />
+                      <p>{o.source} · {o.service} · {formatShortTimestamp(o.created_at || o.createdAt || o.date)}</p>
+                      <p>{orderSummary(o.items)}</p>
+                      <div className="mgmt-order-actions" style={isHistoryOrder ? { flexDirection: 'column', alignItems: 'flex-start', gap: 10 } : undefined}>
+                        <strong className="tnum">{formatMoney(o.amount)} <span className="mgmt-sub">({o.paymentStatus} · {formatPaymentMethodLabel(o.paymentMethod || 'Cash')})</span></strong>
+                        <div className={isHistoryOrder ? 'ab-history-actions-left' : 'mgmt-order-btn-group'}>
+                          <button type="button" className="mgmt-btn secondary" onClick={() => openOrder(o)}>Details <FiArrowRight /></button>
+                          <button type="button" className="mgmt-btn secondary" onClick={() => setReceiptOrder(o)}>
+                            <FiFileText /> Receipt
+                          </button>
+                          {!isHistoryOrder && (o.service !== 'Walk-in' || o.address || o.latitude != null) && (
+                            <button type="button" className="mgmt-btn secondary ab-map-trigger-btn" onClick={() => setMapOrder(o)}>
+                              <FiMapPin /> Map
+                            </button>
+                          )}
+                          {!isHistoryOrder && (
+                            <button type="button" className="mgmt-btn secondary" onClick={() => setChatOrder(o)}>
+                              <FiMessageSquare /> Chat
+                            </button>
+                          )}
+                          {canReorder && (
+                            <button type="button" className="mgmt-btn secondary" onClick={() => reorderFromOrder(o)}>
+                              <FiRefreshCcw /> {cancelled ? 'Redeliver' : 'Re-order'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+                {!filtered.length && <div className="mgmt-card">No orders in this filter.</div>}
+              </div>
             </>
           )}
 
@@ -1430,7 +1771,15 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
           )}
 
           {page === 'notifications' && (
-            <ManagementNotifications isStaff={false} currentUserId={currentUserId} orders={orders} stock={stock} onNavigate={go} />
+            <ManagementNotifications
+              isStaff={false}
+              isOwner={isOwner}
+              currentUserId={currentUserId}
+              orders={orders}
+              stock={stock}
+              rolloverAlerts={rolloverAlerts}
+              onNavigate={go}
+            />
           )}
 
           {isManager && page === 'more' && (
@@ -1572,7 +1921,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
           const actorLabel = isOwner ? 'Owner / Admin' : 'Manager';
           const nowIso = new Date().toISOString();
           const mergedNotes = buildCancellationNote(ord.notes, reason, note, actorLabel);
-          await updateOrder(ord.id, {
+          await changeOrder(ord.id, {
             status: 'Cancelled',
             actualCashCollected: 0,
             cancelReason: reason,
@@ -1596,6 +1945,16 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
         onClose={() => setReceiptOrder(null)}
       />
       <OrderLocationMapModal order={mapOrder} onClose={() => setMapOrder(null)} />
+      <OrderChatDrawer
+        order={chatOrder}
+        senderRole={isOwner ? 'owner' : 'manager'}
+        senderName={isOwner ? 'Owner / Admin' : 'Manager'}
+        onClose={() => setChatOrder(null)}
+        onRequestRedelivery={(ord) => {
+          setChatOrder(null);
+          reorderFromOrder(ord);
+        }}
+      />
     </div>
   );
 }

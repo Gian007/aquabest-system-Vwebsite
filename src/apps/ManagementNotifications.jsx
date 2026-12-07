@@ -2,7 +2,15 @@ import { useMemo, useState } from 'react';
 import { FiBell, FiClipboard, FiDroplet, FiPackage, FiCheck, FiCheckCircle, FiArrowRight, FiInbox } from 'react-icons/fi';
 import { formatOrderTitle, resolveProduct } from '../data/managerDemo.js';
 
-export default function ManagementNotifications({ isStaff, currentUserId, orders = [], stock = [], onNavigate }) {
+export default function ManagementNotifications({
+  isStaff,
+  isOwner = false,
+  currentUserId,
+  orders = [],
+  stock = [],
+  rolloverAlerts = [],
+  onNavigate
+}) {
   const [readIds, setReadIds] = useState([]);
   const [filter, setFilter] = useState('unread');
 
@@ -34,6 +42,20 @@ export default function ManagementNotifications({ isStaff, currentUserId, orders
           });
         });
     } else {
+      if (!isOwner) {
+        (Array.isArray(rolloverAlerts) ? rolloverAlerts : [])
+          .filter((a) => a.alertStatus === 'notified_pending_queue')
+          .forEach((a) => {
+            list.push({
+              id: 'rollover-' + a.orderRef,
+              category: 'Rollover Queue',
+              title: 'Admin flagged unfinished order for queueing',
+              description: `${formatOrderTitle(a.customer, a.orderRef)}${a.gallonLabel ? ` · ${a.gallonLabel}` : ''}${a.daysOverdue > 0 ? ` · Carried over ${a.daysOverdue}d` : ''} · Requested by ${a.actorName || 'Admin'}`,
+              target: 'queue',
+              icon: FiBell,
+            });
+          });
+      }
       orders
         .filter((o) => o.source === 'Online' && o.status === 'Pending Confirmation')
         .forEach((o) => {
@@ -76,7 +98,7 @@ export default function ManagementNotifications({ isStaff, currentUserId, orders
       });
 
     return list.map((notice) => ({ ...notice, recipientUserId: currentUserId })).filter((notice) => notice.recipientUserId === currentUserId);
-  }, [isStaff, currentUserId, orders, stock]);
+  }, [isStaff, isOwner, currentUserId, orders, stock, rolloverAlerts]);
 
   const unread = notices.filter((n) => !readIds.includes(n.id)).length;
   const visible = filter === 'unread' ? notices.filter((n) => !readIds.includes(n.id)) : notices;

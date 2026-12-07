@@ -251,11 +251,199 @@ export function isOrderCancelled(order) {
   if (!order || typeof order !== 'object') return false;
   const status = String(order.status || '').trim().toLowerCase();
   const stage = String(order.stage || '').trim().toLowerCase();
+  const notes = String(order.notes || '');
+  const hasCancelNote = /\bCancelled(?:\s+by\s+[^(:|]+)?\s*(?:\([^)]+\)|:)/i.test(notes);
   return (
     status === 'cancelled' ||
     stage === 'cancelled' ||
-    (stage === 'failed' && Boolean(order.cancelReason || order.cancelledAt || /cancelled/i.test(String(order.notes || ''))))
+    Boolean(order.cancelReason || order.cancelledAt || order.cancelled_at) ||
+    hasCancelNote ||
+    (stage === 'failed' && Boolean(order.issueReason && /cancel/i.test(String(order.issueReason))))
   );
+}
+
+export function getEffectiveOrderStatus(order) {
+  if (!order || typeof order !== 'object') return 'Pending Confirmation';
+  if (isOrderCancelled(order)) return 'Cancelled';
+  const stage = String(order.stage || '').trim();
+  if (stage === 'delivered') return 'Delivered';
+  if (stage === 'picked') return 'Picked Up';
+  if (stage === 'walkin_completed') return 'Completed';
+  return String(order.status || 'Pending Confirmation').trim() || 'Pending Confirmation';
+}
+
+export function isOrderFinishedOrCancelled(order) {
+  if (!order || typeof order !== 'object') return false;
+  if (isOrderCancelled(order)) return true;
+  const status = String(order.status || '').trim();
+  const stage = String(order.stage || '').trim();
+  return (
+    ['Delivered', 'Picked Up', 'Completed', 'Cancelled'].includes(status) ||
+    ['delivered', 'picked', 'walkin_completed', 'failed'].includes(stage)
+  );
+}
+
+export function isActiveOperationalOrder(order) {
+  if (!order || typeof order !== 'object') return false;
+  if (isOrderFinishedOrCancelled(order)) return false;
+  const type = getOrderWorkflowType(order);
+  if (type === 'walkin') return false;
+  return true;
+}
+
+export function extractPreferredDeliveryDate(order) {
+  if (!order || typeof order !== 'object') return '';
+  const explicit = String(
+    order.rescheduleRequestedDate ||
+      order.reschedule_requested_date ||
+      order.preferredDeliveryDate ||
+      order.preferred_delivery_date ||
+      ''
+  ).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(explicit)) return explicit;
+
+  const notes = String(order.notes || '');
+  const noteDateMatch = notes.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+  if (noteDateMatch) return noteDateMatch[1];
+
+  const orderDate = String(order.date || order.business_date || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(orderDate)) return orderDate;
+  return '';
+}
+
+export function isFutureScheduledOrder(order, todayStr = '') {
+  if (!order || typeof order !== 'object') return false;
+  if (isOrderFinishedOrCancelled(order)) return false;
+  const today = todayStr || new Date().toLocaleDateString('en-CA');
+  const preferred = extractPreferredDeliveryDate(order);
+  return Boolean(preferred && /^\d{4}-\d{2}-\d{2}$/.test(preferred) && preferred > today);
+}
+
+export function getCustomerActivityBadge(orders = [], referenceDateStr = '') {
+  const validOrders = (Array.isArray(orders) ? orders : []).filter((o) => !isOrderCancelled(o));
+  const refDate = referenceDateStr ? new Date(`${referenceDateStr}T12:00:00`) : new Date();
+  const latestMs = validOrders.reduce((max, o) => {
+    const raw = o.created_at || o.createdAt || o.date || o.business_date || '';
+    const parsed = Date.parse(String(raw));
+    return Number.isFinite(parsed) && parsed > max ? parsed : max;
+  }, 0);
+
+  if (!validOrders.length || !latestMs) {
+    return { label: 'Inactive — No Orders', shortLabel: 'Inactive', tone: 'inactive', daysSinceLast: null };
+  }
+
+  const daysSinceLast = Math.max(0, Math.floor((refDate.getTime() - latestMs) / (1000 * 60 * 60 * 24)));
+  if (daysSinceLast >= 90) {
+    return { label: 'Inactive — 3+ mos no order', shortLabel: 'Inactive (3+ mos)', tone: 'inactive', daysSinceLast };
+  }
+  if (validOrders.length >= 5) {
+    return { label: 'Loyal Customer', shortLabel: 'Loyal', tone: 'loyal', daysSinceLast };
+  }
+  return { label: 'Active', shortLabel: 'Active', tone: 'active', daysSinceLast };
+}
+
+export function getStaffInitials(name = '') {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'ST';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+export function buildDailyRiderTally(orders = [], trips = [], dateStr = '') {
+  const targetDate = String(dateStr || '').trim();
+  const byRider = new Map();
+  const seenOrders = new Set();
+
+  const matchesDate = (raw) => {
+    if (!targetDate || targetDate === 'all') return true;
+    const str = String(raw || '').trim();
+    if (!str) return false;
+    if (str.startsWith(targetDate)) return true;
+    const parsed = new Date(str);
+    if (Number.isNaN(parsed.getTime())) return false;
+    return parsed.toLocaleDateString('en-CA') === targetDate;
+  };
+
+  const bump = (riderName, orderId, qty = 0) => {
+    const cleanRider = String(riderName || '').trim();
+    if (!cleanRider || ['Unassigned', 'Station Counter'].includes(cleanRider)) return;
+    if (orderId && seenOrders.has(orderId)) return;
+    if (orderId) seenOrders.add(orderId);
+    const key = cleanRider.toLowerCase();
+    if (!byRider.has(key)) {
+      byRider.set(key, { name: cleanRider, initials: getStaffInitials(cleanRider), deliveries: 0, gallons: 0 });
+    }
+    const row = byRider.get(key);
+    row.deliveries += 1;
+    row.gallons += Number(qty) || 0;
+  };
+
+  for (const o of Array.isArray(orders) ? orders : []) {
+    if (!o || isOrderCancelled(o)) continue;
+    const isDelivered = o.stage === 'delivered' || o.status === 'Delivered';
+    if (!isDelivered) continue;
+    if (!matchesDate(o.completed_at || o.deliveredAt || o.date || o.created_at || o.createdAt)) continue;
+    const rider = o.deliveredBy || o.claimedBy || o.assigned || '';
+    const qty = Array.isArray(o.items)
+      ? o.items.reduce((s, it) => s + (Number(it.quantity) || 0), 0)
+      : Number(o.quantity) || 0;
+    bump(rider, o.id, qty);
+  }
+
+  for (const t of Array.isArray(trips) ? trips : []) {
+    if (!t || t.status !== 'Delivered') continue;
+    if (!matchesDate(t.date || t.startedAt)) continue;
+    bump(t.driver, t.orderId || t.id, Number(t.quantity) || 0);
+  }
+
+  return [...byRider.values()].sort((a, b) => b.deliveries - a.deliveries || a.name.localeCompare(b.name));
+}
+
+export function buildPaymentPendingByDate(orders = [], trips = []) {
+  const byDate = new Map();
+  const bump = (dateKey, kind, amount = 0) => {
+    if (!dateKey || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return;
+    if (!byDate.has(dateKey)) {
+      byDate.set(dateKey, { date: dateKey, pendingDigital: 0, pendingCod: 0, pendingAmount: 0, totalPending: 0 });
+    }
+    const row = byDate.get(dateKey);
+    if (kind === 'digital') row.pendingDigital += 1;
+    else row.pendingCod += 1;
+    row.pendingAmount += Number(amount) || 0;
+    row.totalPending = row.pendingDigital + row.pendingCod;
+  };
+
+  const seenCodOrderIds = new Set();
+
+  for (const t of Array.isArray(trips) ? trips : []) {
+    if (!t) continue;
+    const dateKey = String(t.date || String(t.startedAt || '').slice(0, 10)).slice(0, 10);
+    if (t.paymentStatus === 'Pending Verification') {
+      bump(dateKey, 'digital', t.amount);
+    }
+    if (t.remittance === 'Awaiting Remittance' && Number(t.collectedCash || 0) > 0) {
+      if (t.orderId) seenCodOrderIds.add(t.orderId);
+      bump(dateKey, 'cod', t.collectedCash);
+    }
+  }
+
+  for (const o of Array.isArray(orders) ? orders : []) {
+    if (!o || isOrderCancelled(o)) continue;
+    const dateKey = String(o.date || o.business_date || String(o.created_at || o.createdAt || '').slice(0, 10)).slice(0, 10);
+    if (o.paymentStatus === 'Pending Verification') {
+      bump(dateKey, 'digital', o.amount);
+    }
+    const isUnremittedCodOrder =
+      String(o.paymentMethod || 'Cash').toLowerCase() === 'cash' &&
+      (o.status === 'Delivered' || o.stage === 'delivered') &&
+      o.paymentStatus !== 'Paid' &&
+      !seenCodOrderIds.has(o.id);
+    if (isUnremittedCodOrder) {
+      bump(dateKey, 'cod', o.amount);
+    }
+  }
+
+  return byDate;
 }
 
 export function canCustomerSelfCancel(order) {
@@ -313,7 +501,9 @@ export function getPaymentStatusBadge(order) {
 export function parseCancellationMeta(order) {
   if (!order || typeof order !== 'object') return null;
   const notes = String(order.notes || '');
-  const noteMatch = notes.match(/Cancelled(?:\s+by\s+([^(:|]+?))?\s*\(([^)]+)\)(?::\s*([^|]+))?/i);
+  const noteMatch =
+    notes.match(/Cancelled(?:\s+by\s+([^(:|]+?))?\s*\(([^)]+)\)(?::\s*([^|]+))?/i) ||
+    notes.match(/Cancelled(?:\s+by\s+([^(:|]+?))?\s*:\s*([^|]+)/i);
   const cancelled = isOrderCancelled(order) || Boolean(noteMatch) || order.stage === 'failed';
   if (!cancelled) return null;
 
@@ -507,4 +697,142 @@ export function matchesOrderSearch(order, query = '') {
     .join(' ')
     .toLowerCase();
   return haystack.includes(clean);
+}
+
+// ============================================================================
+// Unfinished End-of-Day / Carried-Over Queue & Trip Stop Detection
+// ============================================================================
+
+function toIsoDateOnly(value) {
+  if (!value) return '';
+  const str = String(value).trim();
+  const isoMatch = str.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoMatch) return isoMatch[1];
+  const parsed = Date.parse(str);
+  if (Number.isNaN(parsed)) return '';
+  return new Date(parsed).toLocaleDateString('en-CA');
+}
+
+export function getOrderBusinessDate(order) {
+  if (!order || typeof order !== 'object') return '';
+  return (
+    toIsoDateOnly(order.date) ||
+    toIsoDateOnly(order.business_date) ||
+    toIsoDateOnly(order.createdAtISO) ||
+    toIsoDateOnly(order.created_at) ||
+    toIsoDateOnly(order.createdAt) ||
+    ''
+  );
+}
+
+export function getCarryOverAgeDays(order, todayStr = new Date().toLocaleDateString('en-CA')) {
+  const orderDate = getOrderBusinessDate(order);
+  const refToday = toIsoDateOnly(todayStr);
+  if (!orderDate || !refToday || orderDate >= refToday) return 0;
+  const diffMs = Date.parse(`${refToday}T12:00:00Z`) - Date.parse(`${orderDate}T12:00:00Z`);
+  return Math.max(0, Math.round(diffMs / 86400000));
+}
+
+export function isUnfinishedCarriedOverOrder(order, todayStr = new Date().toLocaleDateString('en-CA')) {
+  if (!order || typeof order !== 'object') return false;
+  if (isOrderCancelled(order)) return false;
+
+  const stage = String(order.stage || '').trim();
+  if (['delivered', 'picked', 'walkin_completed', 'failed'].includes(stage)) return false;
+
+  const status = getEffectiveOrderStatus(order);
+  if (['Delivered', 'Picked Up', 'Completed', 'Cancelled'].includes(status)) return false;
+
+  // Future scheduled orders are intentionally planned ahead, not unfinished EOD carry-overs
+  if (isFutureScheduledOrder(order, todayStr)) return false;
+
+  if (order.carriedOver === true || status === 'Needs Attention' || status === 'Failed Delivery') {
+    return true;
+  }
+
+  const ageDays = getCarryOverAgeDays(order, todayStr);
+  return ageDays > 0 && isActiveOperationalOrder(order);
+}
+
+export function collectUnfinishedRolloverItems({
+  orders = [],
+  trips = [],
+  todayStr = new Date().toLocaleDateString('en-CA')
+} = {}) {
+  const byRef = new Map();
+  const safeToday = toIsoDateOnly(todayStr) || new Date().toLocaleDateString('en-CA');
+
+  for (const o of Array.isArray(orders) ? orders : []) {
+    if (!isUnfinishedCarriedOverOrder(o, safeToday)) continue;
+    const ref = getOrderRef(o);
+    if (!ref) continue;
+    const key = ref.toLowerCase();
+    const orderDate = getOrderBusinessDate(o);
+    const daysOverdue = getCarryOverAgeDays(o, safeToday);
+    byRef.set(key, {
+      id: o.id || ref,
+      orderRef: ref,
+      customer: o.customer || 'Station Customer',
+      gallonLabel: o.gallonLabel || '',
+      address: o.address || '',
+      service: o.service || 'Delivery',
+      status: getEffectiveOrderStatus(o),
+      stage: o.stage || '',
+      orderDate,
+      daysOverdue,
+      assigned: o.deliveredBy || o.claimedBy || o.assigned || 'Unassigned',
+      isPriorDay: daysOverdue > 0,
+      isIncompleteTrip: Boolean(o.tripId || o.status === 'Failed Delivery' || o.status === 'Needs Attention'),
+      failureReason: o.issueReason || o.failureReason || '',
+      rawOrder: o
+    });
+  }
+
+  for (const t of Array.isArray(trips) ? trips : []) {
+    if (!t || typeof t !== 'object') continue;
+    const tStatus = String(t.status || '').trim();
+    if (['Delivered', 'Completed', 'Cancelled', 'closed'].includes(tStatus)) continue;
+    const tripDate = toIsoDateOnly(t.date || t.startedAt || t.created_at || t.createdAt);
+    const ageDays = tripDate && tripDate < safeToday
+      ? Math.max(0, Math.round((Date.parse(`${safeToday}T12:00:00Z`) - Date.parse(`${tripDate}T12:00:00Z`)) / 86400000))
+      : 0;
+    const isFailed = tStatus === 'Failed Delivery' || Boolean(t.failureReason);
+    if (ageDays <= 0 && !isFailed) continue;
+
+    const ref = String(t.orderId || t.id || '').trim();
+    if (!ref) continue;
+    const key = ref.toLowerCase();
+    if (byRef.has(key)) {
+      const existing = byRef.get(key);
+      byRef.set(key, {
+        ...existing,
+        isIncompleteTrip: true,
+        failureReason: existing.failureReason || t.failureReason || ''
+      });
+      continue;
+    }
+
+    byRef.set(key, {
+      id: t.orderId || t.id,
+      orderRef: ref,
+      customer: t.customer || 'Delivery Stop',
+      gallonLabel: t.gallonLabel || '',
+      address: t.address || '',
+      service: 'Delivery',
+      status: tStatus || 'Incomplete Trip',
+      stage: 'out',
+      orderDate: tripDate,
+      daysOverdue: ageDays,
+      assigned: t.driver || 'Unassigned',
+      isPriorDay: ageDays > 0,
+      isIncompleteTrip: true,
+      failureReason: t.failureReason || '',
+      rawOrder: null
+    });
+  }
+
+  return [...byRef.values()].sort((a, b) => {
+    if (b.daysOverdue !== a.daysOverdue) return b.daysOverdue - a.daysOverdue;
+    return String(a.orderDate || '').localeCompare(String(b.orderDate || ''));
+  });
 }

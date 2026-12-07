@@ -7,13 +7,15 @@ import {
   formatDistanceLabel,
   getActiveStationLocation,
   haversineDistanceKm,
-  normalizeCoordinate
+  normalizeCoordinate,
+  reverseGeocodeNominatim
 } from '../utils/stationMapConfig.js';
 
 export default function CustomerLocationPinPicker({
   latitude,
   longitude,
   onChange,
+  onAddressResolved,
   compactHint = 'Pin your exact gate or tower for faster delivery routing.',
   defaultExpanded = false
 }) {
@@ -37,7 +39,18 @@ export default function CustomerLocationPinPicker({
   const customerMarkerRef = useRef(null);
   const connectorLineRef = useRef(null);
   const onChangeRef = useRef(onChange);
+  const onAddressResolvedRef = useRef(onAddressResolved);
   onChangeRef.current = onChange;
+  onAddressResolvedRef.current = onAddressResolved;
+
+  const resolveCoordsAddress = async (lat, lng) => {
+    if (!onAddressResolvedRef.current) return;
+    const resolved = await reverseGeocodeNominatim(lat, lng);
+    if (resolved) {
+      onAddressResolvedRef.current(resolved);
+      setGeoMessage('Location detected — address fields pre-filled. Review or adjust any details before saving.');
+    }
+  };
 
   const pinnedCoords = useMemo(() => normalizeCoordinate(latitude, longitude), [latitude, longitude]);
   const distanceKm = pinnedCoords ? haversineDistanceKm(station, pinnedCoords) : null;
@@ -96,6 +109,7 @@ export default function CustomerLocationPinPicker({
               ]);
             }
             onChangeRef.current?.(next.latitude, next.longitude);
+            resolveCoordsAddress(next.latitude, next.longitude);
           }
         });
         customerMarkerRef.current = marker;
@@ -120,6 +134,7 @@ export default function CustomerLocationPinPicker({
 
       if (shouldNotify) {
         onChangeRef.current?.(normalized.latitude, normalized.longitude);
+        resolveCoordsAddress(normalized.latitude, normalized.longitude);
       }
     };
 
@@ -220,6 +235,7 @@ export default function CustomerLocationPinPicker({
         if (next) {
           onChange?.(next.latitude, next.longitude);
           setExpanded(true);
+          resolveCoordsAddress(next.latitude, next.longitude);
         }
       },
       () => {
@@ -267,7 +283,7 @@ export default function CustomerLocationPinPicker({
             title="Use current GPS location"
           >
             <FiCrosshair size={14} aria-hidden="true" />
-            <span>{locating ? 'Locating…' : 'Use GPS'}</span>
+            <span>{locating ? 'Locating…' : 'Use My Current Location'}</span>
           </button>
           <button
             type="button"

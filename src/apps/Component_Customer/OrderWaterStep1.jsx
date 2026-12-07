@@ -1,4 +1,6 @@
+import { useMemo, useState } from 'react';
 import { FiArrowRight, FiCheckCircle, FiMinus, FiPlus, FiTruck, FiHome } from 'react-icons/fi';
+import ProductVisualBadge from '../../components/ProductVisualBadge.jsx';
 import {
   BOTTLE_OWNERSHIP_CHOICES,
   bottleOptions,
@@ -7,10 +9,20 @@ import {
   formatCustomerMoney,
   isDelivery
 } from './orderData.js';
-import { getDynamicUnitPrice } from '../../services/productCatalogService.js';
+import {
+  WATER_TYPE_OPTIONS,
+  computeDefaultBottlePrice,
+  inferSizeLabel,
+  inferWaterType
+} from '../../data/officialProductCatalog.js';
+import { deduplicateCatalogProducts, getDynamicUnitPrice } from '../../services/productCatalogService.js';
 
 export default function OrderWaterStep1({ draft, updateDraft, onNext, products = null }) {
-  const catalog = Array.isArray(products) && products.length ? products : bottleOptions;
+  const [waterFilter, setWaterFilter] = useState('All');
+  const catalog = useMemo(
+    () => deduplicateCatalogProducts(Array.isArray(products) && products.length ? products : bottleOptions),
+    [products]
+  );
   const arrangement = draft.ownership === 'sold' ? 'purchase' : draft.ownership === 'lent' ? 'returnable' : 'refill';
   const total = countBottles(draft.quantities);
   const pickedItems = catalog.filter((item) => (draft.quantities[item.id] || 0) > 0);
@@ -19,6 +31,31 @@ export default function OrderWaterStep1({ draft, updateDraft, onNext, products =
     0
   );
   const isPurchase = draft.ownership === 'sold';
+
+  const qtyByWaterType = useMemo(() => {
+    const counts = {};
+    WATER_TYPE_OPTIONS.forEach((wt) => {
+      counts[wt] = 0;
+    });
+    catalog.forEach((item) => {
+      const q = Number(draft.quantities[item.id]) || 0;
+      if (q > 0) {
+        const wt = inferWaterType(item.name, item.waterType);
+        counts[wt] = (counts[wt] || 0) + q;
+      }
+    });
+    return counts;
+  }, [catalog, draft.quantities]);
+
+  const visibleCatalog = useMemo(() => {
+    if (waterFilter === 'All') return catalog;
+    return catalog.filter((item) => inferWaterType(item.name, item.waterType) === waterFilter);
+  }, [catalog, waterFilter]);
+
+  const otherTypePicked =
+    waterFilter === 'All'
+      ? []
+      : pickedItems.filter((item) => inferWaterType(item.name, item.waterType) !== waterFilter);
 
   const setQuantity = (id, amount) => {
     updateDraft({
@@ -42,7 +79,7 @@ export default function OrderWaterStep1({ draft, updateDraft, onNext, products =
       <div className="order-page-heading">
         <span className="order-step-pill">Step 1 of 3</span>
         <h1 id="order-water-title">Order Water</h1>
-        <p>Verified Milan Residenze pricing: Purified ₱45, Alkaline ₱65, Ayala Commercial ₱45.</p>
+        <p>Official AquaBest catalog: Purified, Mineral &amp; Alkaline Water across 5 Gallon, 1 Liter, 500 ml, and 350 ml sizes.</p>
       </div>
 
       <div className="order-panel">
@@ -65,30 +102,74 @@ export default function OrderWaterStep1({ draft, updateDraft, onNext, products =
       </div>
 
       <div className="order-panel">
-        <h2>2. Select water type &amp; quantities</h2>
+        <h2>2. Select water type, size &amp; quantities</h2>
         <p className="panel-hint">
           {isPurchase
-            ? 'New container + water rates applied (₱180 Purified / ₱200 Alkaline).'
+            ? 'Refill with Bottle (New Bottle + Water) rates applied per selected item and container size.'
             : draft.ownership === 'lent'
-              ? 'Store-owned lent container rates applied (refill price; container logged for return).'
-              : 'Standard refill rates applied for your own clean containers.'}
+              ? 'Store-owned lent container rates applied (Refill Only price; container logged for return).'
+              : 'Refill Only rates applied for your own clean containers.'}
         </p>
+
+        <div className="ab-history-filter-bar" role="group" aria-label="Select water type" style={{ marginBottom: 12 }}>
+          {['All', ...WATER_TYPE_OPTIONS].map((wt) => {
+            const shortLabel = wt === 'All' ? 'All' : wt.replace(/\s+Water$/i, '');
+            const typeQty = wt === 'All' ? total : (qtyByWaterType[wt] || 0);
+            return (
+              <button
+                key={wt}
+                type="button"
+                className={'ab-history-chip' + (waterFilter === wt ? ' is-active' : '')}
+                aria-pressed={waterFilter === wt}
+                onClick={() => setWaterFilter(wt)}
+              >
+                <span>{shortLabel}</span>
+                {typeQty > 0 && (
+                  <strong className="tnum" style={{ marginLeft: 6, fontSize: 11, opacity: 0.92 }}>
+                    ({typeQty})
+                  </strong>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {otherTypePicked.length > 0 && (
+          <p className="panel-hint" style={{ marginTop: -4, marginBottom: 10 }}>
+            Also in your order:{' '}
+            <strong>
+              {otherTypePicked.map((item) => `${draft.quantities[item.id]}× ${item.name}`).join(' · ')}
+            </strong>
+          </p>
+        )}
+
         <div className="bottle-rows">
-          {catalog.map((item) => {
+          {visibleCatalog.map((item) => {
             const qty = draft.quantities[item.id] || 0;
             const unitPrice = getDynamicUnitPrice(item.id, draft.ownership, arrangement, catalog);
+            const refillPrice = getDynamicUnitPrice(item.id, 'own', 'refill', catalog);
+            const withBottlePrice = getDynamicUnitPrice(item.id, 'sold', 'purchase', catalog);
+            const bottlePrice =
+              item.bottlePrice != null && Number.isFinite(Number(item.bottlePrice))
+                ? Number(item.bottlePrice)
+                : computeDefaultBottlePrice(withBottlePrice, refillPrice);
             const lineTotal = qty * unitPrice;
-            const imgSrc = item.displayImage || item.image;
+            const sizeLabel = inferSizeLabel(item.name, item.containerType || item.shape, item.sizeLabel);
+            const waterLabel = inferWaterType(item.name, item.waterType);
             return (
               <div className={'bottle-row ' + (qty > 0 ? 'is-picked' : '')} key={item.id}>
-                <img src={imgSrc} alt={`${item.name} ${item.shape || item.containerType || ''}`} className="bottle-thumbnail" />
+                <ProductVisualBadge product={item} size={58} />
                 <div className="bottle-info">
-                  <strong>{item.name}</strong>
-                  <small>{item.containerType || item.shape}</small>
-                  {item.description && <small className="panel-hint">{item.description}</small>}
+                  <strong>
+                    {sizeLabel}{' '}
+                    <span style={{ fontWeight: 600, fontSize: 12, opacity: 0.72 }}>· {waterLabel}</span>
+                  </strong>
+                  <small>
+                    Refill {formatCustomerMoney(refillPrice)} · With Bottle {formatCustomerMoney(withBottlePrice)} (Bottle: {formatCustomerMoney(bottlePrice)})
+                  </small>
                   <span className="bottle-price-line">
                     <span className="bottle-unit-price tabular-money">
-                      {formatCustomerMoney(unitPrice)} / {isPurchase ? 'new bottle + water' : 'refill'}
+                      {formatCustomerMoney(unitPrice)} / {isPurchase ? 'refill + bottle' : 'refill'}
                     </span>
                     {qty > 0 && (
                       <span className="bottle-line-subtotal tabular-money">
@@ -137,7 +218,7 @@ export default function OrderWaterStep1({ draft, updateDraft, onNext, products =
       <div className="order-mini-summary">
         <div className="order-mini-head">
           <strong>Order summary</strong>
-          <span className="tabular-money">{total} container{total === 1 ? '' : 's'}</span>
+          <span className="tabular-money">{total} item{total === 1 ? '' : 's'}</span>
         </div>
         {pickedItems.map((item) => {
           const qty = draft.quantities[item.id];
@@ -145,7 +226,7 @@ export default function OrderWaterStep1({ draft, updateDraft, onNext, products =
           const lineTotal = qty * unitPrice;
           return (
             <p key={item.id}>
-              <span>{item.name} · {item.containerType || item.shape} ({formatCustomerMoney(unitPrice)} × {qty})</span>
+              <span>{item.name} ({formatCustomerMoney(unitPrice)} × {qty})</span>
               <b className="tabular-money">{formatCustomerMoney(lineTotal)}</b>
             </p>
           );
@@ -156,7 +237,7 @@ export default function OrderWaterStep1({ draft, updateDraft, onNext, products =
             <strong className="tabular-money">{formatCustomerMoney(totalAmount)}</strong>
           </div>
         ) : (
-          <p>Select at least one 5-gallon water product to continue.</p>
+          <p>Select at least one water product to continue.</p>
         )}
       </div>
 

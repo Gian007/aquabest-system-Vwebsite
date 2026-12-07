@@ -95,3 +95,411 @@ html[data-theme="dark"] .customer-account-back { color: #7eb8ff; }
 html[data-theme="dark"] .customer-account-address { color: #a6cbff; background: #151c27; border-color: #364458; }
 html[data-theme="dark"] .customer-account-success { color: #66d4a5; }
 @media (min-width: 768px) { .customer-account-actions { grid-template-columns: 1fr 1fr; } }
+
+/* Facebook-inspired clean Customer Top Navigation + Profile Avatar Menu */
+.ab-fb-navbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ab-fb-center-nav {
+  display: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.ab-fb-desktop-only {
+  display: none;
+}
+
+.ab-fb-mobile-only {
+  display: inline-flex;
+}
+
+.ab-fb-right-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (min-width: 768px) {
+  .ab-fb-center-nav {
+    display: flex;
+  }
+
+  .ab-fb-desktop-only {
+    display: inline-flex;
+  }
+
+  .ab-fb-mobile-only {
+    display: none;
+  }
+}
+
+.ab-fb-nav-tab {
+  position: relative;
+  border: 0;
+  background: transparent;
+  color: #4f627e;
+  min-height: 44px;
+  padding: 8px 18px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.ab-fb-nav-tab:hover {
+  background: #edf4ff;
+  color: #1b2f63;
+}
+
+.ab-fb-nav-tab.is-active {
+  color: #244ea3;
+  background: #eaf1ff;
+}
+
+.ab-fb-nav-tab.is-active::after {
+  content: '';
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: -10px;
+  height: 3px;
+  border-radius: 999px;
+  background: #244ea3;
+}
+
+.ab-fb-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #244ea3;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.ab-fb-profile-wrap {
+  position: relative;
+}
+
+.ab-fb-avatar-btn {
+  border: 1px solid #d7e3f3;
+  background: #f5f9ff;
+  color: #1b2f63;
+  min-height: 42px;
+  padding: 4px 12px 4px 5px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.ab-fb-avatar-btn:hover,
+.ab-fb-avatar-btn.is-open {
+  background: #eaf2ff;
+  border-color: #9ec0ed;
+}
+
+.ab-fb-avatar-circle {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #1b4ea3, #2aa9c5);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ab-fb-avatar-circle.lg {
+  width: 44px;
+  height: 44px;
+  font-size: 15px;
+}
+
+.ab-fb-profile-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 10px);
+  width: 290px;
+  background: #ffffff;
+  border: 1px solid #d9e2ec;
+  border-radius: 16px;
+  box-shadow: 0 18px 42px rgba(15, 36, 78, 0.16);
+  padding: 8px;
+  z-index: 60;
+  display: grid;
+  gap: 2px;
+}
+
+.ab-fb-profile-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+}
+
+.ab-fb-profile-card strong {
+  display: block;
+  font-size: 14px;
+  color: #1b2f63;
+}
+
+.ab-fb-profile-card small {
+  display: block;
+  font-size: 11.5px;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ab-fb-menu-divider {
+  height: 1px;
+  background: #edf2f8;
+  margin: 5px 6px;
+}
+
+.ab-fb-profile-menu button,
+.ab-fb-profile-menu a {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: #1b2f63;
+  text-decoration: none;
+  text-align: left;
+  padding: 10px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 650;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ab-fb-profile-menu button:hover,
+.ab-fb-profile-menu a:hover {
+  background: #eef4ff;
+}
+
+.ab-fb-profile-menu button.is-danger {
+  color: #b42318;
+}
+
+.ab-fb-profile-menu button.is-danger:hover {
+  background: #fef2f2;
+}
+
+.ab-fb-mobile-drawer button,
+.ab-fb-mobile-drawer a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ab-fb-mobile-drawer button.is-active {
+  background: #eaf1ff;
+  color: #244ea3;
+  font-weight: 750;
+}
+
+/* Smart Location Type Selector (Milan Residence / Ayala Commercial / Other Location) */
+.ab-loc-type-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+@media (min-width: 640px) {
+  .ab-loc-type-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.ab-loc-type-pill {
+  border: 1px solid #d4e0f0;
+  background: #f8fbff;
+  color: #1b2f63;
+  border-radius: 12px;
+  padding: 10px 11px;
+  text-align: left;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.ab-loc-type-pill strong {
+  display: block;
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+
+.ab-loc-type-pill small {
+  display: block;
+  font-size: 10.5px;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.ab-loc-type-pill.is-active {
+  border-color: #244ea3;
+  background: #eaf2ff;
+  box-shadow: 0 0 0 2px rgba(36, 78, 163, 0.14);
+}
+
+.ab-addr-preview {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #eef6ff;
+  border: 1px solid #cfe1fa;
+  font-size: 12px;
+  color: #1b2f63;
+}
+
+/* Expanded Water Tips 4-6 gradients */
+.tip-card:nth-child(4) { background: linear-gradient(135deg, #0d6e8f, #1fa3b8); }
+.tip-card:nth-child(5) { background: linear-gradient(135deg, #1d428a, #2c74c9); }
+.tip-card:nth-child(6) { background: linear-gradient(135deg, #16326b, #238ea8); }
+
+/* Rich coordinated Dark Mode for Customer Portal, Product/Bottle Cards & FB Nav */
+html[data-theme="dark"] .customer-site,
+html[data-theme="dark"] .customer-main {
+  background: #0c121d;
+  color: #e6edf5;
+}
+
+html[data-theme="dark"] .customer-header {
+  background: rgba(15, 22, 36, 0.94);
+  border-bottom-color: #253348;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35);
+}
+
+html[data-theme="dark"] .ab-fb-nav-tab {
+  color: #9cb0cb;
+}
+
+html[data-theme="dark"] .ab-fb-nav-tab:hover {
+  background: rgba(88, 166, 255, 0.12);
+  color: #e6edf5;
+}
+
+html[data-theme="dark"] .ab-fb-nav-tab.is-active {
+  background: rgba(88, 166, 255, 0.18);
+  color: #79c0ff;
+}
+
+html[data-theme="dark"] .ab-fb-nav-tab.is-active::after {
+  background: #58a6ff;
+}
+
+html[data-theme="dark"] .ab-fb-avatar-btn {
+  background: #172235;
+  border-color: #2b3c56;
+  color: #e6edf5;
+}
+
+html[data-theme="dark"] .ab-fb-avatar-btn:hover,
+html[data-theme="dark"] .ab-fb-avatar-btn.is-open {
+  background: #1e2d45;
+  border-color: #58a6ff;
+}
+
+html[data-theme="dark"] .ab-fb-profile-menu {
+  background: #141d2d;
+  border-color: #2a3a52;
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.55);
+}
+
+html[data-theme="dark"] .ab-fb-profile-card strong,
+html[data-theme="dark"] .ab-fb-profile-menu button,
+html[data-theme="dark"] .ab-fb-profile-menu a {
+  color: #e6edf5;
+}
+
+html[data-theme="dark"] .ab-fb-profile-menu button:hover,
+html[data-theme="dark"] .ab-fb-profile-menu a:hover {
+  background: rgba(88, 166, 255, 0.14);
+}
+
+html[data-theme="dark"] .ab-fb-menu-divider {
+  background: #253348;
+}
+
+html[data-theme="dark"] .product-card,
+html[data-theme="dark"] .bulk-card,
+html[data-theme="dark"] .why-care-card {
+  background: linear-gradient(160deg, #151f31 0%, #111927 100%);
+  border-color: #26354d;
+  color: #e6edf5;
+}
+
+html[data-theme="dark"] .product-illustration {
+  background: radial-gradient(circle at 50% 42%, rgba(42, 169, 197, 0.28) 0%, rgba(36, 78, 163, 0.24) 55%, rgba(15, 23, 38, 0.85) 100%);
+  border: 1px solid rgba(88, 166, 255, 0.18);
+}
+
+html[data-theme="dark"] .product-card h3,
+html[data-theme="dark"] .bulk-card h2,
+html[data-theme="dark"] .section-title,
+html[data-theme="dark"] .why-care-card h3 {
+  color: #f0f6fc;
+}
+
+html[data-theme="dark"] .product-card p,
+html[data-theme="dark"] .bulk-card p,
+html[data-theme="dark"] .why-care-card p {
+  color: #9cb0cb;
+}
+
+html[data-theme="dark"] .why-section {
+  background: linear-gradient(160deg, #131d2e 0%, #0f1726 100%);
+  border: 1px solid #24344d;
+}
+
+html[data-theme="dark"] .why-item span {
+  background: #1a2942;
+  color: #79c0ff;
+  border: 1px solid #2b4166;
+}
+
+html[data-theme="dark"] .ab-loc-type-pill {
+  background: #151f30;
+  border-color: #2b3c56;
+  color: #e6edf5;
+}
+
+html[data-theme="dark"] .ab-loc-type-pill small {
+  color: #93a6c1;
+}
+
+html[data-theme="dark"] .ab-loc-type-pill.is-active {
+  background: rgba(88, 166, 255, 0.16);
+  border-color: #58a6ff;
+}
+
+html[data-theme="dark"] .ab-addr-preview {
+  background: rgba(88, 166, 255, 0.12);
+  border-color: rgba(88, 166, 255, 0.3);
+  color: #cfe4ff;
+}

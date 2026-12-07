@@ -4,11 +4,18 @@ import {
   FiZoomIn, FiZoomOut, FiRefreshCw,
   FiPieChart, FiShoppingBag, FiSearch, FiFileText,
   FiCheckCircle, FiChevronDown, FiChevronUp, FiInfo, FiDownload,
-  FiTruck, FiAlertCircle
+  FiTruck, FiAlertCircle, FiEye, FiX
 } from 'react-icons/fi';
-import { formatMoney, formatOrderTitle } from '../data/managerDemo.js';
+import { formatMoney, formatOrderTitle, orderSummary } from '../data/managerDemo.js';
 import { PaymentMethodIcon, formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
-import { buildSalesReportData } from '../utils/buildSalesReportData.js';
+import DigitalReceiptModal from '../components/DigitalReceiptModal.jsx';
+import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
+import { getEffectiveOrderStatus, isOrderCancelled } from '../utils/orderStatusWorkflow.js';
+import {
+  OPERATIONAL_AREAS,
+  buildSalesReportData,
+  classifyOperationalArea
+} from '../utils/buildSalesReportData.js';
 import { buildSalesChartData } from '../utils/buildSalesChartData.js';
 import {
   ALL_SERIES_KEY,
@@ -25,6 +32,42 @@ import {
   generateCompleteFinancialReportPDF
 } from '../utils/generateSalesReportPDF.js';
 import './salesReports.css';
+
+const SOURCE_CHART_COLORS = {
+  'Walk-in': '#244ea3',
+  Online: '#2aa9c5',
+  Messenger: '#7c3aed',
+  Phone: '#16a34a'
+};
+
+const buildSmoothAreaPaths = (pts, baselineY, minY) => {
+  if (!pts.length) return { lineD: '', areaD: '' };
+  if (pts.length === 1) {
+    const p = pts[0];
+    const lineD = `M ${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+    return { lineD, areaD: '' };
+  }
+  const tension = 0.22;
+  let lineD = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+    const segMinY = Math.max(minY, Math.min(p1.y, p2.y));
+    const segMaxY = Math.min(baselineY, Math.max(p1.y, p2.y));
+    const clampY = (y) => Math.max(segMinY, Math.min(segMaxY, y));
+    const cp1x = p1.x + (p2.x - p0.x) * tension;
+    const cp1y = clampY(p1.y + (p2.y - p0.y) * tension);
+    const cp2x = p2.x - (p3.x - p1.x) * tension;
+    const cp2y = clampY(p2.y - (p3.y - p1.y) * tension);
+    lineD += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  }
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  const areaD = `${lineD} L ${last.x.toFixed(1)} ${baselineY.toFixed(1)} L ${first.x.toFixed(1)} ${baselineY.toFixed(1)} Z`;
+  return { lineD, areaD };
+};
 
 export default function SalesReports({
   orders = [],
@@ -48,12 +91,15 @@ export default function SalesReports({
   const customStart = dateSelection.startDate;
   const customEnd = dateSelection.endDate;
 
-  const [chartMetric, setChartMetric] = useState('revenue');
+  const chartMetric = 'revenue';
   const [chartBreakdown, setChartBreakdown] = useState('source');
+  const [areaFilter, setAreaFilter] = useState('All');
   const [selectedSeries, setSelectedSeries] = useState(ALL_SERIES_KEY);
   const [zoomLevel, setZoomLevel] = useState(1);
   const [activePoint, setActivePoint] = useState(null);
   const [searchTx, setSearchTx] = useState('');
+  const [selectedTx, setSelectedTx] = useState(null);
+  const [receiptTx, setReceiptTx] = useState(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(null);
 
@@ -101,9 +147,30 @@ export default function SalesReports({
     return getPeriodFilename(period, anchorDate);
   }, [period, anchorDate, customStart, customEnd]);
 
+  const areaScopedOrders = useMemo(
+    () => (areaFilter === 'All' ? orders : orders.filter((o) => classifyOperationalArea(o) === areaFilter)),
+    [orders, areaFilter]
+  );
+
+  // Period-wide area revenue totals so Location Revenue pills stay comparable while filtering
+  const allAreasRevenueMap = useMemo(() => {
+    const scopedOrders = period === 'Custom' ? filterByDateRange(orders, customStart, customEnd) : orders;
+    const allRep = buildSalesReportData({
+      orders: scopedOrders,
+      expenses: [],
+      period: period === 'Custom' ? 'All Time' : period,
+      anchorDate
+    });
+    const map = { All: allRep.grossSales || 0 };
+    (allRep.areaBreakdown || []).forEach((b) => {
+      map[b.area] = b.revenue || 0;
+    });
+    return map;
+  }, [orders, period, anchorDate, customStart, customEnd]);
+
   // One shared calculation source powers the visible report and PDF payload.
   const reportData = useMemo(() => {
-    const scopedOrders = period === 'Custom' ? filterByDateRange(orders, customStart, customEnd) : orders;
+    const scopedOrders = period === 'Custom' ? filterByDateRange(areaScopedOrders, customStart, customEnd) : areaScopedOrders;
     const scopedExpenses = period === 'Custom' ? filterByDateRange(expenses, customStart, customEnd) : expenses;
     return buildSalesReportData({
       orders: scopedOrders,
@@ -111,7 +178,7 @@ export default function SalesReports({
       period: period === 'Custom' ? 'All Time' : period,
       anchorDate
     });
-  }, [orders, expenses, period, anchorDate, customStart, customEnd]);
+  }, [areaScopedOrders, expenses, period, anchorDate, customStart, customEnd]);
 
   const {
     periodOrders,
@@ -141,6 +208,7 @@ export default function SalesReports({
     serviceBreakdown,
     productBreakdown,
     sourceBreakdown,
+    areaBreakdown,
     receivablesList,
     transactionsList,
     expensesList
@@ -149,7 +217,7 @@ export default function SalesReports({
   // Multi-series completed sales chart engine (Asia/Manila, Source & Fulfillment breakdowns)
   const salesChart = useMemo(
     () => buildSalesChartData({
-      orders,
+      orders: areaScopedOrders,
       period,
       anchorDate,
       customStart,
@@ -158,7 +226,7 @@ export default function SalesReports({
       metric: chartMetric,
       todayStr
     }),
-    [orders, period, anchorDate, customStart, customEnd, chartBreakdown, chartMetric, todayStr]
+    [areaScopedOrders, period, anchorDate, customStart, customEnd, chartBreakdown, chartMetric, todayStr]
   );
 
   // Zoom Handlers
@@ -368,25 +436,47 @@ export default function SalesReports({
         </div>
       </div>
 
-      {/* 2. Single Compact Date Range Dropdown */}
-      <div className="sales-filter-row">
+      {/* 2. Compact Date Range + Location Revenue Filter (All Areas / Milan / Ayala / Other) */}
+      <div className="sales-filter-row" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
         <DateRangeSelector
           value={dateSelection}
           onChange={handleDateSelectionChange}
           records={orders}
           todayStr={todayStr}
         />
+        <div className="ab-history-filter-bar" style={{ margin: 0, alignItems: 'center' }} role="group" aria-label="Filter revenue by operational location">
+          {['All', ...OPERATIONAL_AREAS].map((area) => {
+            const areaRev = allAreasRevenueMap[area] || 0;
+            return (
+              <button
+                key={area}
+                type="button"
+                className={'ab-history-chip' + (areaFilter === area ? ' is-active' : '')}
+                onClick={() => {
+                  setAreaFilter(area);
+                  setActivePoint(null);
+                }}
+              >
+                <span>{area === 'All' ? 'All Areas' : area}</span>
+                <strong className="tnum" style={{ marginLeft: 6, fontSize: 11, opacity: 0.9 }}>
+                  {formatMoney(areaRev)}
+                </strong>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* 3. Four Primary KPI Cards (2x2 Grid) */}
+      {/* 3. Four Primary KPI Cards (Combined Revenue & Orders cleanly) */}
       <div className="sales-kpi-grid">
         <div className="sales-kpi-card">
           <div className="sales-kpi-icon blue">
             <FiBarChart2 />
           </div>
           <div className="sales-kpi-content">
-            <span className="sales-kpi-label">Completed Sales</span>
-            <strong className="sales-kpi-amount">{formatMoney(completedSales)}</strong>
+            <span className="sales-kpi-label">Revenue &amp; Orders</span>
+            <strong className="sales-kpi-amount tnum">{formatMoney(completedSales)}</strong>
+            <small className="mgmt-sub tnum">{totalOrders} {totalOrders === 1 ? 'order' : 'orders'}{areaFilter !== 'All' ? ` · ${areaFilter}` : ''}</small>
           </div>
         </div>
 
@@ -479,7 +569,7 @@ export default function SalesReports({
             </div>
           </div>
 
-          {/* Mobile-first grouped controls: Breakdown + Metric */}
+          {/* Breakdown dimension controls (Revenue-focused chart; order counts live inside chart details & lower breakdown) */}
           <div className="sales-chart-controls">
             <div className="sales-segmented-group" role="group" aria-label="Chart breakdown dimension">
               <button
@@ -499,45 +589,22 @@ export default function SalesReports({
                 Fulfillment Mode
               </button>
             </div>
-
-            <div className="sales-segmented-group" role="group" aria-label="Chart metric">
-              <button
-                type="button"
-                className={`sales-seg-btn ${chartMetric === 'revenue' ? 'active' : ''}`}
-                aria-pressed={chartMetric === 'revenue'}
-                onClick={() => { setChartMetric('revenue'); setActivePoint(null); }}
-              >
-                Revenue
-              </button>
-              <button
-                type="button"
-                className={`sales-seg-btn ${chartMetric === 'orders' ? 'active' : ''}`}
-                aria-pressed={chartMetric === 'orders'}
-                onClick={() => { setChartMetric('orders'); setActivePoint(null); }}
-              >
-                Order Count
-              </button>
-            </div>
           </div>
         </div>
 
-        {/* Structured Sales Summary Hero (Zero Inline Overlap) */}
+        {/* Structured Sales Summary Hero (Revenue headline + order count context) */}
         <div className="sales-summary-block">
           <div className="sales-summary-main">
             <span className="sales-summary-label">
               {seriesView.isFiltered && seriesView.activeSeriesMeta
-                ? `${seriesView.activeSeriesMeta.label} · Completed Sales`
-                : `Completed Sales · ${period === 'Daily' && dateSelection.preset === 'today' ? 'Today' : periodLabel}`}
+                ? `${seriesView.activeSeriesMeta.label} · ${areaFilter === 'All' ? 'All Areas' : areaFilter} Revenue`
+                : `${areaFilter === 'All' ? 'All Areas' : areaFilter} Revenue · ${period === 'Daily' && dateSelection.preset === 'today' ? 'Today' : periodLabel}`}
             </span>
-            <strong className="sales-summary-value">
-              {chartMetric === 'revenue'
-                ? formatMoney(seriesView.displayedRevenue)
-                : `${seriesView.displayedOrders} ${seriesView.displayedOrders === 1 ? 'order' : 'orders'}`}
+            <strong className="sales-summary-value tnum">
+              {formatMoney(seriesView.displayedRevenue)}
             </strong>
-            <span className="sales-summary-meta">
-              {chartMetric === 'revenue'
-                ? `${seriesView.displayedOrders} ${seriesView.displayedOrders === 1 ? 'completed sale' : 'completed sales'}`
-                : `Completed sales value: ${formatMoney(seriesView.displayedRevenue)}`}
+            <span className="sales-summary-meta tnum">
+              {seriesView.displayedOrders} {seriesView.displayedOrders === 1 ? 'completed sale' : 'completed sales'}
             </span>
           </div>
           {salesChart.totalOrders === 0 && orders.length > 0 && defaultDate && defaultDate !== anchorDate && (
@@ -551,7 +618,7 @@ export default function SalesReports({
           )}
         </div>
 
-        {/* Color-Coded Interactive Series Filter Chips (All + Individual Isolation) */}
+        {/* Color-Coded Interactive Series Filter Chips (channel totals & counts live in lower Sales Breakdown without duplication) */}
         <div
           className="sales-series-filter"
           role="group"
@@ -570,39 +637,6 @@ export default function SalesReports({
               >
                 <span className="sales-series-dot" style={{ backgroundColor: opt.color }} aria-hidden="true" />
                 <span>{opt.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Responsive Breakdown Rows / Cards (Label Left, Tabular Amount Right) */}
-        <div className="sales-breakdown-grid" aria-label="Series sales breakdown">
-          {visibleSeries.map(s => {
-            const isIsolated = seriesView.activeKey === s.key;
-            return (
-              <button
-                key={s.key}
-                type="button"
-                className={`sales-breakdown-item ${isIsolated ? 'active' : ''}`}
-                onClick={() => handleSeriesSelect(isIsolated ? ALL_SERIES_KEY : s.key)}
-                title={isIsolated ? 'Tap to show all series' : `Isolate ${s.label}`}
-              >
-                <span className="sales-breakdown-left">
-                  <span className="sales-legend-swatch" style={{ backgroundColor: s.color }} aria-hidden="true" />
-                  <span className="sales-breakdown-name">{s.label}</span>
-                </span>
-                <span className="sales-breakdown-right">
-                  <strong>
-                    {chartMetric === 'revenue'
-                      ? formatMoney(s.totalRevenue)
-                      : `${s.totalOrders} ${s.totalOrders === 1 ? 'order' : 'orders'}`}
-                  </strong>
-                  <small>
-                    {chartMetric === 'revenue'
-                      ? `${s.totalOrders} ${s.totalOrders === 1 ? 'sale' : 'sales'}`
-                      : formatMoney(s.totalRevenue)}
-                  </small>
-                </span>
               </button>
             );
           })}
@@ -728,24 +762,42 @@ export default function SalesReports({
                   />
                 )}
 
-                {/* Visible Series Lines & Data Points */}
+                {/* Translucent area gradient definitions for smooth curves */}
+                <defs>
+                  {visibleSeries.map((s) => (
+                    <linearGradient key={`grad-${s.key}`} id={`sales-area-grad-${s.key}`} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor={s.color} stopOpacity="0.24" />
+                      <stop offset="100%" stopColor={s.color} stopOpacity="0.02" />
+                    </linearGradient>
+                  ))}
+                </defs>
+
+                {/* Visible Series Smooth Curves, Translucent Area Fills & Data Points */}
                 {seriesView.hasVisibleData && visibleSeries.map(s => {
-                  const pathD = chartBuckets.map((bucket, i) => {
+                  const pts = chartBuckets.map((bucket, i) => {
                     const val = chartMetric === 'revenue'
                       ? (bucket.bySeries[s.key]?.revenue || 0)
                       : (bucket.bySeries[s.key]?.orders || 0);
-                    const { x, y } = getCoordinates(i, val);
-                    return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
-                  }).join(' ');
+                    return getCoordinates(i, val);
+                  });
+                  const baselineY = chartHeight - paddingBottom;
+                  const { lineD, areaD } = buildSmoothAreaPaths(pts, baselineY, paddingTop);
 
                   return (
                     <g key={s.key}>
+                      {chartBuckets.length > 1 && areaD && (
+                        <path
+                          d={areaD}
+                          fill={`url(#sales-area-grad-${s.key})`}
+                          stroke="none"
+                        />
+                      )}
                       {chartBuckets.length > 1 && (
                         <path
-                          d={pathD}
+                          d={lineD}
                           fill="none"
                           stroke={s.color}
-                          strokeWidth={seriesView.isFiltered ? '2.8' : '2.2'}
+                          strokeWidth={seriesView.isFiltered ? '2.8' : '2.3'}
                           strokeLinecap="round"
                           strokeLinejoin="round"
                         />
@@ -755,7 +807,7 @@ export default function SalesReports({
                           ? (bucket.bySeries[s.key]?.revenue || 0)
                           : (bucket.bySeries[s.key]?.orders || 0);
                         if (val === 0 && activePoint !== i) return null;
-                        const { x, y } = getCoordinates(i, val);
+                        const { x, y } = pts[i];
                         const isSelected = activePoint === i;
                         return (
                           <circle
@@ -801,10 +853,11 @@ export default function SalesReports({
                 <div className="sales-tooltip-card" role="status" aria-live="polite">
                   <div className="sales-tooltip-card-head">
                     <span className="sales-tooltip-date">{b.fullLabel}</span>
-                    <strong className="sales-tooltip-val">
-                      {chartMetric === 'revenue'
-                        ? formatMoney(bucketSum.revenue)
-                        : `${bucketSum.orders} ${bucketSum.orders === 1 ? 'order' : 'orders'}`}
+                    <strong className="sales-tooltip-val tnum">
+                      {formatMoney(bucketSum.revenue)}{' '}
+                      <small style={{ fontWeight: 600, opacity: 0.78 }}>
+                        ({bucketSum.orders} {bucketSum.orders === 1 ? 'order' : 'orders'})
+                      </small>
                     </strong>
                   </div>
                   <div className="sales-tooltip-rows">
@@ -816,10 +869,11 @@ export default function SalesReports({
                             <i style={{ backgroundColor: s.color }} aria-hidden="true" />
                             <span>{s.label}</span>
                           </span>
-                          <strong>
-                            {chartMetric === 'revenue'
-                              ? formatMoney(cell.revenue)
-                              : `${cell.orders} ${cell.orders === 1 ? 'order' : 'orders'}`}
+                          <strong className="tnum">
+                            {formatMoney(cell.revenue)}{' '}
+                            <small style={{ fontWeight: 600, opacity: 0.75 }}>
+                              · {cell.orders} {cell.orders === 1 ? 'order' : 'orders'}
+                            </small>
                           </strong>
                         </div>
                       );
@@ -881,6 +935,141 @@ export default function SalesReports({
 
         {breakdownOpen && (
           <div className="sales-accordion-body">
+            {/* Ranked Best-Selling Containers (Top of Breakdown) */}
+            <div className="sales-inner-card">
+              <div className="sales-inner-title">
+                <span>Best-Selling Containers (Ranked)</span>
+                <FiShoppingBag />
+              </div>
+              {productBreakdown.maxQty > 0 ? (() => {
+                const ranked = [...productBreakdown.list].sort((a, b) => b.quantity - a.quantity);
+                const totalQty = ranked.reduce((s, p) => s + (Number(p.quantity) || 0), 0);
+                return (
+                  <div className="ab-ranked-list">
+                    {ranked.map((prod, idx) => {
+                      const pct = (prod.quantity / productBreakdown.maxQty) * 100;
+                      const sharePct = totalQty > 0 ? Math.round((prod.quantity / totalQty) * 100) : 0;
+                      const countLabel = prod.quantity === 1 ? '1 container' : `${prod.quantity} containers`;
+                      return (
+                        <div key={prod.id} className="ab-ranked-row">
+                          <div className="ab-ranked-head">
+                            <span style={{ display: 'inline-flex', alignItems: 'center', minWidth: 0 }}>
+                              <span className={'ab-rank-badge' + (idx === 0 ? ' is-top' : '')}>#{idx + 1}</span>
+                              <strong style={{ fontSize: 13 }}>{prod.label}</strong>
+                              <span className="mgmt-sub" style={{ marginLeft: 6 }}>· {prod.shape}</span>
+                            </span>
+                            <strong className="tnum" style={{ whiteSpace: 'nowrap' }}>
+                              {countLabel} <span className="mgmt-sub">({sharePct}%)</span>
+                            </strong>
+                          </div>
+                          <div className="sales-progress-bar">
+                            <div className="sales-progress-fill" style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })() : (
+                <p className="mgmt-sub" style={{ margin: 0 }}>No containers sold in this period.</p>
+              )}
+            </div>
+
+            {/* Sales by Order Source — Donut / Pie Chart + Compact Breakdown */}
+            <div className="sales-inner-card">
+              <div className="sales-inner-title">
+                <span>Sales by Order Source</span>
+                <FiPieChart />
+              </div>
+              {(() => {
+                const sourceTotal = sourceBreakdown.reduce((s, item) => s + (Number(item.total) || 0), 0);
+                const sourceOrders = sourceBreakdown.reduce((s, item) => s + (Number(item.count) || 0), 0);
+                const radius = 58;
+                const circumference = 2 * Math.PI * radius;
+                let cumulativeOffset = 0;
+                const slices = sourceBreakdown.map((item, idx) => {
+                  const ratio = sourceTotal > 0 ? (Number(item.total) || 0) / sourceTotal : 0;
+                  const dash = ratio * circumference;
+                  const offset = cumulativeOffset;
+                  cumulativeOffset += dash;
+                  const color = SOURCE_CHART_COLORS[item.source] || ['#244ea3', '#2aa9c5', '#7c3aed', '#16a34a', '#f59e0b'][idx % 5];
+                  return { ...item, ratio, pct: Math.round(ratio * 100), dash, offset, color };
+                });
+                return (
+                  <div className="ab-donut-layout">
+                    <div className="ab-donut-svg-wrap">
+                      <svg width="164" height="164" viewBox="0 0 164 164" role="img" aria-label="Sales by order source donut chart">
+                        <circle cx="82" cy="82" r={radius} fill="none" stroke="rgba(148,163,184,0.2)" strokeWidth="22" />
+                        {sourceTotal > 0 && slices.map((sl) =>
+                          sl.dash > 0 ? (
+                            <circle
+                              key={sl.source}
+                              cx="82"
+                              cy="82"
+                              r={radius}
+                              fill="none"
+                              stroke={sl.color}
+                              strokeWidth="22"
+                              strokeDasharray={`${sl.dash.toFixed(2)} ${(circumference - sl.dash).toFixed(2)}`}
+                              strokeDashoffset={(-sl.offset).toFixed(2)}
+                              transform="rotate(-90 82 82)"
+                            />
+                          ) : null
+                        )}
+                        <text x="82" y="77" textAnchor="middle" fill="currentColor" style={{ fontSize: 13, fontWeight: 800 }}>
+                          {formatMoney(sourceTotal)}
+                        </text>
+                        <text x="82" y="95" textAnchor="middle" fill="#64748b" style={{ fontSize: 10, fontWeight: 700 }}>
+                          {sourceOrders} {sourceOrders === 1 ? 'order' : 'orders'}
+                        </text>
+                      </svg>
+                    </div>
+                    <div className="ab-donut-legend">
+                      {slices.map((sl) => (
+                        <div key={sl.source} className="ab-donut-legend-row">
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                            <span style={{ width: 10, height: 10, borderRadius: 999, background: sl.color, display: 'inline-block', flexShrink: 0 }} aria-hidden="true" />
+                            <span>
+                              <strong style={{ display: 'block', fontSize: 12.5 }}>{sl.source}</strong>
+                              <span className="mgmt-sub">{sl.count === 1 ? '1 order' : `${sl.count} orders`} · {formatMoney(sl.paid)} verified</span>
+                            </span>
+                          </span>
+                          <span style={{ textAlign: 'right' }}>
+                            <strong className="tnum" style={{ display: 'block', fontSize: 13 }}>{formatMoney(sl.total)}</strong>
+                            <span className="mgmt-sub tnum">{sl.pct}%</span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* Operational Area Breakdown (3 Simple Buckets: Milan / Ayala / Other) */}
+            <div className="sales-inner-card">
+              <div className="sales-inner-title">
+                <span>Operational Areas (Milan · Ayala · Other)</span>
+                <FiTruck />
+              </div>
+              <div className="ab-ranked-list">
+                {areaBreakdown.map((bucket) => {
+                  const pct = grossSales > 0 ? (bucket.revenue / grossSales) * 100 : 0;
+                  return (
+                    <div key={bucket.area} className="ab-ranked-row">
+                      <div className="ab-ranked-head">
+                        <strong>{bucket.area} <span className="mgmt-sub">({bucket.orders} {bucket.orders === 1 ? 'order' : 'orders'})</span></strong>
+                        <strong className="tnum">{formatMoney(bucket.revenue)} <span className="mgmt-sub">({Math.round(pct)}%)</span></strong>
+                      </div>
+                      <div className="sales-progress-bar">
+                        <div className="sales-progress-fill" style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Payment Methods */}
             <div className="sales-inner-card">
               <div className="sales-inner-title">
@@ -944,54 +1133,6 @@ export default function SalesReports({
                 <p className="mgmt-sub" style={{ margin: 0 }}>No service records for this period.</p>
               )}
             </div>
-
-            {/* Best-Selling Containers */}
-            <div className="sales-inner-card">
-              <div className="sales-inner-title">
-                <span>Best-Selling Containers</span>
-                <FiShoppingBag />
-              </div>
-              {productBreakdown.maxQty > 0 ? (
-                productBreakdown.list.map(prod => {
-                  const pct = (prod.quantity / productBreakdown.maxQty) * 100;
-                  const countLabel = prod.quantity === 1 ? '1 container' : `${prod.quantity} containers`;
-                  return (
-                    <div key={prod.id} style={{ marginBottom: 8 }}>
-                      <div className="mgmt-row">
-                        <span className="mgmt-sub">{prod.label} · {prod.shape}</span>
-                        <strong>{countLabel}</strong>
-                      </div>
-                      <div className="sales-progress-bar">
-                        <div className="sales-progress-fill" style={{ width: `${pct}%` }} />
-                      </div>
-                    </div>
-                  );
-                })
-              ) : (
-                <p className="mgmt-sub" style={{ margin: 0 }}>No containers sold in this period.</p>
-              )}
-            </div>
-
-            {/* Sales by Source */}
-            <div className="sales-inner-card">
-              <div className="sales-inner-title">
-                <span>Sales by Order Source</span>
-                <FiPieChart />
-              </div>
-              <div className="mgmt-grid" style={{ gap: 8 }}>
-                {sourceBreakdown.map(item => (
-                  <div key={item.source} className="mgmt-card" style={{ padding: 10, borderRadius: 12 }}>
-                    <div className="mgmt-row-title">{item.source}</div>
-                    <div style={{ margin: '4px 0', fontSize: 16, fontWeight: 800, color: 'var(--ab-navy)' }}>
-                      {formatMoney(item.total)}
-                    </div>
-                    <div className="mgmt-sub" style={{ fontSize: 10 }}>
-                      {item.count === 1 ? '1 order' : `${item.count} orders`} ({formatMoney(item.paid)} verified)
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
           </div>
         )}
       </div>
@@ -1033,25 +1174,38 @@ export default function SalesReports({
 
             <div>
               {filteredTransactions.length > 0 ? (
-                filteredTransactions.map(o => (
-                  <div key={o.id} className="sales-tx-row">
-                    <div className="sales-tx-row-info">
-                      <strong className="ab-order-title" title={`${o.id} · ${o.customer || 'Walk-in'}`}>{formatOrderTitle(o.customer || 'Walk-in', o.id)}</strong>
-                      <small>
-                        {o.source} • {o.service} • {formatDateLabel(o.date)}
-                        {o.status === 'Cancelled' ? ' • CANCELLED' : ''}
-                      </small>
+                filteredTransactions.map(o => {
+                  const cancelled = isOrderCancelled(o);
+                  const effStatus = getEffectiveOrderStatus(o);
+                  return (
+                    <div key={o.id} className="sales-tx-row">
+                      <div className="sales-tx-row-info">
+                        <strong className="ab-order-title" title={`${o.id} · ${o.customer || 'Walk-in'}`}>{formatOrderTitle(o.customer || 'Walk-in', o.id)}</strong>
+                        <small>
+                          {o.source} • {o.service} • {formatDateLabel(o.date)}
+                          {cancelled ? ' • CANCELLED' : ` • ${effStatus}`}
+                        </small>
+                      </div>
+                      <div className="sales-tx-row-amount" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        <div style={{ textAlign: 'right' }}>
+                          <strong className="tnum" style={{ display: 'block', textDecoration: cancelled ? 'line-through' : 'none' }}>
+                            {formatMoney(o.amount)}
+                          </strong>
+                          <span className={`mgmt-pill ${cancelled ? 'warn' : o.paymentStatus === 'Paid' ? 'ok' : o.paymentStatus === 'Unpaid' ? 'warn' : ''}`}>
+                            {cancelled ? 'Cancelled' : o.paymentStatus || 'Not Recorded'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="ab-table-btn"
+                          onClick={() => setSelectedTx(o)}
+                        >
+                          <FiEye size={13} aria-hidden="true" /> View Details
+                        </button>
+                      </div>
                     </div>
-                    <div className="sales-tx-row-amount">
-                      <strong style={{ textDecoration: o.status === 'Cancelled' ? 'line-through' : 'none' }}>
-                        {formatMoney(o.amount)}
-                      </strong>
-                      <span className={`mgmt-pill ${o.status === 'Cancelled' ? 'warn' : o.paymentStatus === 'Paid' ? 'ok' : o.paymentStatus === 'Unpaid' ? 'warn' : ''}`}>
-                        {o.status === 'Cancelled' ? 'Cancelled' : o.paymentStatus || 'Not Recorded'}
-                      </span>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               ) : (
                 <p className="mgmt-sub" style={{ textAlign: 'center', padding: '12px 0', margin: 0 }}>
                   No transactions match your search filter.
@@ -1112,6 +1266,72 @@ export default function SalesReports({
           <strong>AquaBest Accounting Note:</strong> Totals reflect the selected period&apos;s synchronized station orders and recorded operating expenses.
         </div>
       </div>
+
+      {selectedTx && (
+        <div className="mgmt-drawer" role="presentation" onClick={() => setSelectedTx(null)}>
+          <div className="mgmt-sheet" role="dialog" aria-modal="true" aria-label={`Transaction details for ${selectedTx.id}`} onClick={(e) => e.stopPropagation()}>
+            <div className="mgmt-sheet-head">
+              <h2>Transaction Details</h2>
+              <button type="button" className="mgmt-icobtn" aria-label="Close transaction details" onClick={() => setSelectedTx(null)}>
+                <FiX />
+              </button>
+            </div>
+            <div style={{ display: 'grid', gap: 10 }}>
+              <div>
+                <strong style={{ fontSize: 15, color: 'var(--a-navy)' }}>
+                  {formatOrderTitle(selectedTx.customer || 'Walk-in', selectedTx.id)}
+                </strong>
+                {selectedTx.gallonLabel && (
+                  <div className="gallon-tag-row" style={{ marginTop: 4 }}>
+                    <span className="gallon-tag">{selectedTx.gallonLabel}</span>
+                  </div>
+                )}
+              </div>
+              <OrderMetaStrip order={selectedTx} />
+              <div className="ab-cust-metrics" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+                <div>
+                  <small>Total Amount</small>
+                  <strong className="tnum">{formatMoney(selectedTx.amount)}</strong>
+                </div>
+                <div>
+                  <small>Payment Method</small>
+                  <strong>{formatPaymentMethodLabel(selectedTx.paymentMethod || 'Cash')}</strong>
+                </div>
+                <div>
+                  <small>Order Source &amp; Service</small>
+                  <strong>{selectedTx.source} · {selectedTx.service}</strong>
+                </div>
+                <div>
+                  <small>Order Date</small>
+                  <strong className="tnum">{formatDateLabel(selectedTx.date)}</strong>
+                </div>
+              </div>
+              <div style={{ fontSize: 12.5, lineHeight: 1.55 }}>
+                <div><strong>Items:</strong> {orderSummary(selectedTx.items)}</div>
+                {selectedTx.address && <div><strong>Address:</strong> {selectedTx.address}</div>}
+                {selectedTx.phone && <div><strong>Phone:</strong> {selectedTx.phone}</div>}
+                <div><strong>Handled By:</strong> {selectedTx.deliveredBy || selectedTx.refilledBy || selectedTx.assigned || 'Station Counter'}</div>
+                {selectedTx.reference && <div><strong>Payment Ref:</strong> <span className="tnum">{selectedTx.reference}</span></div>}
+                {selectedTx.notes && <div><strong>Notes:</strong> {selectedTx.notes}</div>}
+              </div>
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 6 }}>
+                <button
+                  type="button"
+                  className="mgmt-btn"
+                  onClick={() => {
+                    const target = selectedTx;
+                    setSelectedTx(null);
+                    setReceiptTx(target);
+                  }}
+                >
+                  <FiFileText /> View &amp; Download Receipt
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      <DigitalReceiptModal order={receiptTx} onClose={() => setReceiptTx(null)} />
     </div>
   );
 }

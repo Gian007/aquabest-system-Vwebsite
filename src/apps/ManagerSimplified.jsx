@@ -1,10 +1,20 @@
-import { useEffect, useMemo, useState } from 'react';
-import { FiAlertCircle, FiArrowRight, FiCamera, FiCheckCircle, FiClipboard, FiDroplet, FiFileText, FiMapPin, FiPackage, FiSearch, FiTruck, FiUsers, FiChevronDown, FiCheck, FiFilter, FiX, FiXCircle } from 'react-icons/fi';
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { FiAlertCircle, FiArrowRight, FiBell, FiCalendar, FiCamera, FiCheckCircle, FiClipboard, FiClock, FiDroplet, FiFileText, FiMapPin, FiMessageSquare, FiPackage, FiSearch, FiTruck, FiUsers, FiChevronDown, FiCheck, FiFilter, FiX, FiXCircle } from 'react-icons/fi';
 import PesoIcon from '../components/PesoIcon.jsx';
 import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
+import DailySummaryReminderCard from '../components/DailySummaryReminderCard.jsx';
+import OrderChatDrawer from '../components/OrderChatDrawer.jsx';
 import { formatMoney, formatOrderTitle, formatShortTimestamp, orderSummary } from '../data/managerDemo.js';
 import { STAFF_DEMO_KEYS } from '../services/staffDemoAdapter.js';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
+import { getManagerChatAttentionMap, subscribeOrderChat } from '../services/orderChatService.js';
+import {
+  fetchBottleCollectionTasks,
+  isActiveCollectionQueueTask,
+  loadBottleCollectionTasks,
+  subscribeBottleCollection,
+  verifyBottleCollectionReturn
+} from '../services/bottleCollectionService.js';
 import { saveLocalProof } from './staffProofStorage.js';
 import { formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
@@ -12,16 +22,35 @@ import DigitalReceiptModal from '../components/DigitalReceiptModal.jsx';
 import UnifiedOrderDetailModal from '../components/UnifiedOrderDetailModal.jsx';
 import { shareReceipt } from '../services/nativeBridge.js';
 import {
+  acknowledgeRolloverAlert,
+  fetchRolloverAlerts,
+  getRolloverAlertForOrder,
+  loadRolloverAlerts,
+  notifyManagerToQueue,
+  subscribeRolloverAlerts
+} from '../services/rolloverAlertService.js';
+import {
   CANCEL_DELIVERY_REASONS,
   DEFAULT_CANCEL_REASON,
   buildCancellationNote,
+  buildDailyRiderTally,
+  collectUnfinishedRolloverItems,
+  extractPreferredDeliveryDate,
+  getCarryOverAgeDays,
   getExactCodAmount,
+  getOrderRef,
+  getStaffInitials,
+  isActiveOperationalOrder,
   isActiveQueueOrder,
+  isFutureScheduledOrder,
+  isOrderCancelled,
+  isUnfinishedCarriedOverOrder,
   unifiedStatusToStaffStage
 } from '../utils/orderStatusWorkflow.js';
 import './managerControl.css';
 import './staffOperations.css';
 import './managerSimplified.css';
+import './desktopEnterprise.css';
 
 // Unified Manager Workspace (consolidates Dashboard, Operations Queue, Trips & Pickups, Staff Monitoring, and Cash Remittance).
 const REMIT_KEY = 'aquabest-manager-remittance-v2';
@@ -65,6 +94,7 @@ const STATUS = {
   delivered: 'Delivered',
   picked: 'Picked Up',
   walkin_completed: 'Completed (Walk-in)',
+  cancelled: 'Cancelled',
   failed: 'Needs Attention'
 };
 const roleLabelFor = (role) => ({
@@ -87,12 +117,14 @@ const group = (stage) =>
             : ['delivered', 'picked', 'walkin_completed'].includes(stage)
               ? 'Completed'
               : 'Issues';
-const isFinished = (o) => ['delivered', 'picked', 'walkin_completed'].includes(o.stage);
+const isFinished = (o) => ['delivered', 'picked', 'walkin_completed', 'cancelled'].includes(o.stage) || isOrderCancelled(o);
 const fromManager = (o) => {
   const isCollectReturn = o.service === 'Collect & Return (Same Bottles)';
   const isPickup = o.service === 'Drop-off for Later Pickup' || o.service === 'Pickup';
-  const stage =
-    o.status === 'Pending Confirmation'
+  const cancelled = isOrderCancelled(o);
+  const stage = cancelled
+    ? 'cancelled'
+    : o.status === 'Pending Confirmation'
       ? 'waiting'
       : o.status === 'Confirmed'
         ? (isCollectReturn && !(Number(o.actualEmptiesCollected) > 0) ? 'collection' : 'pending')
@@ -106,16 +138,24 @@ const fromManager = (o) => {
                 ? 'delivered'
                 : o.status === 'Completed'
                   ? (o.source === 'Walk-in' ? 'walkin_completed' : 'picked')
-                  : o.status === 'Cancelled'
-                    ? 'failed'
-                    : 'pending';
+                  : 'pending';
   return {
     ...o,
+    status: cancelled ? 'Cancelled' : o.status,
     sourceWorkspace: 'manager',
     collectionRequired: isCollectReturn,
     quantity: quantity(o),
     stage
   };
+};
+const matchesIsoDate = (raw, targetDate) => {
+  if (!targetDate || targetDate === 'all') return true;
+  const str = String(raw || '').trim();
+  if (!str) return false;
+  if (str.startsWith(targetDate)) return true;
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) return false;
+  return parsed.toLocaleDateString('en-CA') === targetDate;
 };
 const dateNum = (val) => {
   const n = Date.parse(val || '');
@@ -141,6 +181,8 @@ export default function ManagerSimplified({
   onChangeOrder,
   onFinishManagerRefill,
   onAcknowledgeRemittance,
+  onRecordBottleReturnStockIn,
+  onReorderToPos,
   onNotice,
   isOwner = false,
   readOnly = false
@@ -174,6 +216,111 @@ export default function ManagerSimplified({
   const [ownerCancelNote, setOwnerCancelNote] = useState('');
   const [ownerDeliverySaving, setOwnerDeliverySaving] = useState(false);
   const [receiptOrder, setReceiptOrder] = useState(null);
+  const [chatOrder, setChatOrder] = useState(null);
+  const [chatTick, setChatTick] = useState(0);
+  const [todayStr] = useState(() => new Date().toLocaleDateString('en-CA'));
+  const [tripsDate, setTripsDate] = useState(() => new Date().toLocaleDateString('en-CA'));
+  const [bottleTasks, setBottleTasks] = useState(() => loadBottleCollectionTasks());
+  const [bottleReturnQtys, setBottleReturnQtys] = useState({});
+  const [bottleShortageNotes, setBottleShortageNotes] = useState({});
+  const [verifyingBottleId, setVerifyingBottleId] = useState('');
+  const [rolloverAlerts, setRolloverAlerts] = useState(() => loadRolloverAlerts());
+  const [notifyingRolloverRef, setNotifyingRolloverRef] = useState('');
+
+  useEffect(() => subscribeOrderChat(() => setChatTick((n) => n + 1)), []);
+  useEffect(() => {
+    let active = true;
+    fetchRolloverAlerts().then((rows) => {
+      if (active) setRolloverAlerts(rows);
+    });
+    const unsub = subscribeRolloverAlerts(() => {
+      if (active) setRolloverAlerts(loadRolloverAlerts());
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+  useEffect(() => {
+    let active = true;
+    fetchBottleCollectionTasks().then((rows) => {
+      if (active) setBottleTasks(rows);
+    });
+    const unsub = subscribeBottleCollection(() => {
+      if (active) setBottleTasks(loadBottleCollectionTasks());
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  const handleManagerVerifyBottleReturn = async (task) => {
+    if (!task || verifyingBottleId) return;
+    const rawQty = bottleReturnQtys[task.id] !== undefined ? bottleReturnQtys[task.id] : String(task.remainingQty);
+    setVerifyingBottleId(task.id);
+    try {
+      const res = await verifyBottleCollectionReturn({
+        taskId: task.id,
+        returnedQty: Number(rawQty),
+        shortageNote: bottleShortageNotes[task.id] || '',
+        verifiedBy: actor,
+        onStockIn: onRecordBottleReturnStockIn
+      });
+      setBottleTasks(loadBottleCollectionTasks());
+      onNotice?.(
+        res.duplicatePrevented
+          ? 'Return already verified — duplicate stock-in prevented.'
+          : res.shortageNotice ||
+              `Verified ${rawQty} returned bottle(s) for ${task.customerName} and stocked into inventory.`
+      );
+    } catch (err) {
+      onNotice?.(err?.message || 'Could not verify bottle return.');
+    } finally {
+      setVerifyingBottleId('');
+    }
+  };
+
+  const handleAdminNotifyManagerRollover = async (item) => {
+    if (!item || notifyingRolloverRef) return;
+    const ref = item.orderRef || getOrderRef(item);
+    setNotifyingRolloverRef(ref);
+    try {
+      const res = await notifyManagerToQueue({
+        orderId: item.id,
+        orderRef: ref,
+        customer: item.customer,
+        gallonLabel: item.gallonLabel,
+        service: item.service,
+        status: item.status,
+        orderDate: item.orderDate,
+        daysOverdue: item.daysOverdue,
+        actorName: actor
+      });
+      setRolloverAlerts(loadRolloverAlerts());
+      onNotice?.(
+        res.alreadyNotified
+          ? `Manager was already notified about ${ref} — waiting for queue action.`
+          : `Manager notified to queue unfinished order ${ref} (${item.customer}).`
+      );
+    } catch (err) {
+      onNotice?.(err?.message || 'Could not notify Manager.');
+    } finally {
+      setNotifyingRolloverRef('');
+    }
+  };
+
+  const handleManagerAcknowledgeRollover = async (item) => {
+    const ref = item.orderRef || getOrderRef(item);
+    await acknowledgeRolloverAlert({ orderRef: ref, actorName: actor, markQueued: true });
+    setRolloverAlerts(loadRolloverAlerts());
+    onNotice?.(`Marked ${ref} (${item.customer}) as queued for today's operations.`);
+    if (item.rawOrder) {
+      openOrder(item.rawOrder);
+    } else {
+      go('queue');
+    }
+  };
 
   const refresh = () => {
     setStaffOrders(readList(STAFF_DEMO_KEYS.orders));
@@ -197,12 +344,12 @@ export default function ManagerSimplified({
 
   // In API Mode, central backend orders are the single source of truth across all devices.
   // In Demo Mode, merge non-walk-in Manager orders with browser-local Staff queue.
-  const queue = useMemo(() => {
+  const allOpsOrders = useMemo(() => {
     if (isApiMode) {
       const localById = new Map(staffOrders.map((o) => [o.id, o]));
       return orders
         .filter((o) => o.source !== 'Walk-in' && o.service !== 'Walk-in')
-        .slice(0, 60)
+        .slice(0, 120)
         .map((o) => {
           const base = fromManager(o);
           const local = localById.get(o.id);
@@ -224,23 +371,153 @@ export default function ManagerSimplified({
     const staffIds = new Set(staffMapped.map((o) => o.id));
     const managerMapped = orders
       .filter((o) => isActiveQueueOrder(o) && !staffIds.has(o.id))
-      .slice(0, 40)
+      .slice(0, 60)
       .map(fromManager);
     return [...staffMapped, ...managerMapped];
   }, [staffOrders, orders, isApiMode]);
 
-  const selectedTask = queue.find((o) => o.id === staffTask);
-  const pending = queue.filter((o) => !isFinished(o) && o.stage !== 'failed');
-  const issues = queue.filter((o) => o.stage === 'failed' || o.issueReason || o.issue);
+  // Strict Queue vs. History separation: Operations Queue ONLY includes active/in-progress orders (never Delivered/Completed/Cancelled)
+  const queue = useMemo(
+    () => allOpsOrders.filter((o) => isActiveOperationalOrder(o)),
+    [allOpsOrders]
+  );
+  const scheduledFutureQueue = useMemo(
+    () => queue.filter((o) => isFutureScheduledOrder(o, todayStr)),
+    [queue, todayStr]
+  );
+  const todayActiveQueue = useMemo(
+    () => queue.filter((o) => !isFutureScheduledOrder(o, todayStr)),
+    [queue, todayStr]
+  );
 
-  const filtered = queue
+  const selectedTask = allOpsOrders.find((o) => o.id === staffTask);
+  const pending = todayActiveQueue;
+  const issues = allOpsOrders.filter((o) => !isOrderCancelled(o) && (o.stage === 'failed' || o.issueReason || o.issue));
+
+  const chatAttentionMap = useMemo(() => {
+    void chatTick;
+    return getManagerChatAttentionMap(queue);
+  }, [queue, chatTick]);
+
+  const unfinishedRolloverItems = useMemo(
+    () => collectUnfinishedRolloverItems({ orders: allOpsOrders, trips: workspaceTrips, todayStr }),
+    [allOpsOrders, workspaceTrips, todayStr]
+  );
+
+  const renderRolloverPanel = () => {
+    if (!unfinishedRolloverItems.length) return null;
+    return (
+      <section className="manager-control-panel" aria-label="Unfinished End-of-Day Carried-Over Tasks" style={{ marginBottom: 14 }}>
+        <div className="manager-control-order-head" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 14, color: 'var(--a-navy)' }}>
+            <FiClock size={15} aria-hidden="true" />
+            Unfinished / Carried-Over Tasks ({unfinishedRolloverItems.length})
+          </strong>
+          <span className="manager-control-tag danger">End-of-Day Rollover</span>
+        </div>
+        <p className="manager-control-help" style={{ margin: '0 0 8px' }}>
+          Open orders or incomplete trip stops from previous days stay visible here until queued, completed, or cancelled.
+        </p>
+        <div style={{ display: 'grid', gap: 8 }}>
+          {unfinishedRolloverItems.map((item) => {
+            const alert = getRolloverAlertForOrder(rolloverAlerts, item.orderRef);
+            const isNotified = alert?.alertStatus === 'notified_pending_queue';
+            const isQueuedAck = alert?.alertStatus === 'queued';
+            return (
+              <div
+                key={item.orderRef}
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 12,
+                  border: '1px solid var(--a-line, #d9e2ec)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap'
+                }}
+              >
+                <div style={{ minWidth: 0, flex: '1 1 240px', display: 'grid', gap: 3 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <strong className="ab-order-title">{formatOrderTitle(item.customer, item.orderRef)}</strong>
+                    {item.gallonLabel && <span className="gallon-tag">{item.gallonLabel}</span>}
+                    <span className="mgmt-pill warn">
+                      {item.daysOverdue > 0
+                        ? `Carried over · ${item.daysOverdue}d ago (${item.orderDate})`
+                        : item.status}
+                    </span>
+                    {isNotified && (
+                      <span className="mgmt-pill" title={`Notified ${formatShortTimestamp(alert.notifiedAt)}`}>
+                        Manager Notified · Needs Queueing
+                      </span>
+                    )}
+                    {isQueuedAck && (
+                      <span className="mgmt-pill ok">Queued for Action</span>
+                    )}
+                  </div>
+                  <small className="mgmt-sub">
+                    {item.service} · Status: <strong>{item.status}</strong>
+                    {item.assigned ? ` · ${item.assigned}` : ''}
+                    {item.address ? ` · ${item.address}` : ''}
+                    {item.failureReason ? ` · Note: ${item.failureReason}` : ''}
+                  </small>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {item.rawOrder && (
+                    <button type="button" className="ab-table-btn" onClick={() => openOrder(item.rawOrder)}>
+                      Details
+                    </button>
+                  )}
+                  {isOwner ? (
+                    <button
+                      type="button"
+                      className={'ab-table-btn' + (isNotified ? '' : ' primary')}
+                      disabled={isNotified || notifyingRolloverRef === item.orderRef}
+                      onClick={() => handleAdminNotifyManagerRollover(item)}
+                      title={
+                        isNotified
+                          ? `Manager notified ${formatShortTimestamp(alert.notifiedAt)} (duplicate alerts prevented)`
+                          : 'Notify Manager to queue and schedule this unfinished item'
+                      }
+                    >
+                      <FiBell size={13} aria-hidden="true" />{' '}
+                      {notifyingRolloverRef === item.orderRef
+                        ? 'Notifying…'
+                        : isNotified
+                          ? 'Manager Notified'
+                          : 'Notify Manager to Queue'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={'ab-table-btn' + (isNotified ? ' primary' : '')}
+                      onClick={() => handleManagerAcknowledgeRollover(item)}
+                    >
+                      <FiCheckCircle size={13} aria-hidden="true" />{' '}
+                      {isQueuedAck ? 'Open Queued Task' : 'Queue & Schedule Now'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    );
+  };
+
+  const filtered = (filter === 'Scheduled'
+    ? scheduledFutureQueue
+    : filter === 'Issues'
+      ? issues
+      : todayActiveQueue
+  )
     .filter(
       (o) =>
-        (filter === 'All' || group(o.stage) === filter) &&
+        (filter === 'All' || filter === 'Scheduled' || filter === 'Issues' || group(o.stage) === filter) &&
         (queueStatus === 'all' ||
           (queueStatus === 'available' && ['waiting', 'collection', 'pending', 'ready', 'pickup'].includes(o.stage) && !o.claimedBy) ||
-          (queueStatus === 'inprogress' && ['collectionClaimed', 'collectionTransit', 'refilling', 'delivery', 'out'].includes(o.stage)) ||
-          (queueStatus === 'finished' && isFinished(o))) &&
+          (queueStatus === 'inprogress' && ['collectionClaimed', 'collectionTransit', 'refilling', 'delivery', 'out'].includes(o.stage))) &&
         [o.id, o.customer, o.gallonLabel, o.address, o.claimedBy, o.refilledBy, o.deliveredBy, o.source]
           .join(' ')
           .toLowerCase()
@@ -253,17 +530,24 @@ export default function ManagerSimplified({
     });
 
   const queueCategories = [
-    { id: 'All', label: 'All', Icon: FiClipboard },
+    { id: 'All', label: 'Active Today', Icon: FiClipboard },
     { id: 'Collection', label: 'Collect', Icon: FiPackage },
     { id: 'Refill', label: 'Refill', Icon: FiDroplet },
     { id: 'Delivery', label: 'Delivery', Icon: FiTruck },
     { id: 'Pickup', label: 'Pickup', Icon: FiCheckCircle },
     { id: 'Waiting', label: 'Awaiting Confirmation', Icon: FiClipboard },
-    { id: 'Completed', label: 'Completed', Icon: FiCheckCircle },
+    { id: 'Scheduled', label: 'Scheduled / Future', Icon: FiCalendar },
     { id: 'Issues', label: 'Issues', Icon: FiAlertCircle }
   ];
 
-  const categoryCount = (id) => (id === 'All' ? queue.length : queue.filter((o) => group(o.stage) === id).length);
+  const categoryCount = (id) =>
+    id === 'All'
+      ? todayActiveQueue.length
+      : id === 'Scheduled'
+        ? scheduledFutureQueue.length
+        : id === 'Issues'
+          ? issues.length
+          : todayActiveQueue.filter((o) => group(o.stage) === id).length;
   const chosenCategory = queueCategories.find((x) => x.id === filter) || queueCategories[0];
   const openQueueCategory = () => {
     setQueueCategoryOpen((v) => !v);
@@ -651,16 +935,16 @@ export default function ManagerSimplified({
   };
 
   const events = useMemo(() => {
-    const work = queue.flatMap((o) =>
+    const work = allOpsOrders.flatMap((o) =>
       [
         o.collectedAt ? { id: `${o.id}-collected`, employee: o.collectedBy || o.claimedBy || 'Staff', action: 'Collected containers', orderId: o.id, quantity: Number(o.collectedQty) || quantity(o), at: o.collectedAt } : null,
         o.refillCompletedAt ? { id: `${o.id}-refilled`, employee: o.refilledBy || 'Staff', action: 'Refill completed', orderId: o.id, quantity: quantity(o), at: o.refillCompletedAt } : null,
-        o.deliveredAt ? { id: `${o.id}-delivered`, employee: o.deliveredBy || 'Staff', action: 'Delivery completed', orderId: o.id, quantity: quantity(o), at: o.deliveredAt } : null,
+        o.deliveredAt ? { id: `${o.id}-delivered`, employee: o.deliveredBy || o.assigned || 'Staff', action: 'Delivery completed', orderId: o.id, quantity: quantity(o), at: o.deliveredAt } : null,
         o.releasedAt ? { id: `${o.id}-released`, employee: o.releasedBy || 'Staff', action: 'Pickup completed', orderId: o.id, quantity: quantity(o), at: o.releasedAt } : null
       ].filter(Boolean)
     );
     return [...work, ...history.filter((x) => !work.some((e) => e.orderId === x.orderId && e.action === x.action))].sort((a, b) => dateNum(b.at) - dateNum(a.at));
-  }, [queue, history]);
+  }, [allOpsOrders, history]);
 
   const people = useMemo(() => {
     const names = new Set(
@@ -669,13 +953,13 @@ export default function ManagerSimplified({
         .map((employee) => employee.fullName || employee.name || [employee.firstName, employee.lastName].filter(Boolean).join(' '))
         .filter((name) => name && !['Staff A', 'Staff B'].includes(name))
     );
-    queue.forEach((o) => {
+    allOpsOrders.forEach((o) => {
       [o.claimedBy, o.collectedBy, o.refilledBy, o.deliveredBy, o.releasedBy, o.assigned].forEach((n) => {
         if (n && !['Manager', 'Super Admin', 'Unassigned', 'Station Counter', 'Staff A', 'Staff B'].includes(n)) names.add(n);
       });
     });
     return [...names];
-  }, [employees, queue]);
+  }, [employees, allOpsOrders]);
   const employeeRolesByName = useMemo(() => new Map(
     employees.map((employee) => [
       String(employee.fullName || employee.name || '').trim().toLowerCase(),
@@ -685,10 +969,29 @@ export default function ManagerSimplified({
 
   const staffTasks = (name) => queue.filter((o) => assigned(o) === name && !isFinished(o) && o.stage !== 'failed');
   const personEvents = (name) => events.filter((x) => x.employee === name);
-  const pickups = queue.filter((o) => o.collectionRequired || ['collection', 'collectionClaimed', 'collectionTransit'].includes(o.stage));
+  const completedTodayCount = (name) => {
+    const fromEvents = personEvents(name).filter((x) => x.action.includes('completed') && matchesIsoDate(x.at, todayStr)).length;
+    const fromDelivered = allOpsOrders.filter(
+      (o) => !isOrderCancelled(o) && o.stage === 'delivered' && (o.deliveredBy === name || o.assigned === name) && matchesIsoDate(o.completed_at || o.deliveredAt || o.date, todayStr)
+    ).length;
+    return Math.max(fromEvents, fromDelivered);
+  };
+
+  const allPickups = allOpsOrders.filter((o) => !isOrderCancelled(o) && (o.collectionRequired || ['collection', 'collectionClaimed', 'collectionTransit'].includes(o.stage)));
+  const pickups = allPickups.filter((o) => matchesIsoDate(o.collectedAt || o.date || o.created_at || o.createdAt, tripsDate));
   const pickupExpected = pickups.reduce((n, o) => n + quantity(o), 0);
   const pickupActual = pickups.reduce((n, o) => n + (o.collectedQty == null ? 0 : Number(o.collectedQty) || 0), 0);
-  const trips = staffTrips.map((t) => ({ ...t, orders: queue.filter((o) => o.tripId === t.id || (Array.isArray(t.orderIds) && t.orderIds.includes(o.id))) }));
+  const trips = staffTrips
+    .filter((t) => matchesIsoDate(t.startedAt || t.date, tripsDate))
+    .map((t) => ({ ...t, orders: allOpsOrders.filter((o) => o.tripId === t.id || (Array.isArray(t.orderIds) && t.orderIds.includes(o.id))) }));
+  const filteredWorkspaceTrips = workspaceTrips.filter((t) => matchesIsoDate(t.date || t.startedAt, tripsDate));
+  const deliveredOrdersForDate = allOpsOrders.filter(
+    (o) => !isOrderCancelled(o) && o.stage === 'delivered' && matchesIsoDate(o.completed_at || o.deliveredAt || o.date || o.created_at, tripsDate)
+  );
+  const dailyRiderTally = useMemo(
+    () => buildDailyRiderTally(allOpsOrders, workspaceTrips, tripsDate),
+    [allOpsOrders, workspaceTrips, tripsDate]
+  );
 
   const confirmOnlineOrder = (o) => {
     if (!onChangeOrder) return;
@@ -699,9 +1002,19 @@ export default function ManagerSimplified({
   const cards = (list, empty) => (
     <div className="manager-simple-cards staffapp manager-staff-queue">
       {list.length ? (
-        list.map((o) => (
+        list.map((o) => {
+          const isHistoryCard = isFinished(o);
+          const isCarriedOver = !isHistoryCard && isUnfinishedCarriedOverOrder(o, todayStr);
+          const carryAge = isCarriedOver ? getCarryOverAgeDays(o, todayStr) : 0;
+          const cardRolloverAlert = isCarriedOver ? getRolloverAlertForOrder(rolloverAlerts, getOrderRef(o)) : null;
+          const cardAlreadyNotified = cardRolloverAlert?.alertStatus === 'notified_pending_queue';
+          return (
           <article
-            className={'staffapp-order manager-staff-order staffapp-type-' + (group(o.stage) === 'Collection' ? 'collection' : group(o.stage) === 'Refill' ? 'refill' : group(o.stage) === 'Pickup' ? 'pickup' : 'delivery') + ' manager-simple-' + group(o.stage).toLowerCase()}
+            className={
+              isHistoryCard
+                ? 'staffapp-order manager-staff-order ab-history-card'
+                : 'staffapp-order manager-staff-order staffapp-type-' + (group(o.stage) === 'Collection' ? 'collection' : group(o.stage) === 'Refill' ? 'refill' : group(o.stage) === 'Pickup' ? 'pickup' : 'delivery') + ' manager-simple-' + group(o.stage).toLowerCase()
+            }
             key={o.id}
           >
             <div className="staffapp-compact-row staffapp-compact-head">
@@ -722,16 +1035,81 @@ export default function ManagerSimplified({
               <span>{o.items ? orderSummary(o.items) : `${quantity(o)} gallons`} · {o.address || o.service || 'Station'}</span>
               <span>{formatShortTimestamp(o.created_at || o.createdAt || o.date)}</span>
             </div>
-            <div className="manager-staff-state"><small>{STATUS[o.stage] || o.stage} · {assigned(o)}</small></div>
-            <div className="staffapp-compact-row staffapp-compact-actions">
-              <button type="button" className="staffapp-secondary" onClick={() => openOrder(o)}>Details <FiChevronDown /></button>
-              <button type="button" className="staffapp-secondary" onClick={() => setReceiptOrder(o)}>
-                <FiFileText /> Receipt
-              </button>
-              {(o.service !== 'Walk-in' || o.address || o.latitude != null) && (
-                <button type="button" className="staffapp-secondary ab-map-trigger-btn" onClick={() => setMapOrder(o)} title="View map, route & contact info">
-                  <FiMapPin /> Map
-                </button>
+            <div className="manager-staff-state" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+              <small>{STATUS[o.stage] || o.stage} · {assigned(o)}</small>
+              {isCarriedOver && (
+                <span className="mgmt-pill warn" style={{ fontSize: 10.5 }}>
+                  <FiClock size={10} aria-hidden="true" />{' '}
+                  {carryAge > 0 ? `Carried over · ${carryAge}d` : 'Unfinished / Carry-over'}
+                </span>
+              )}
+              {cardAlreadyNotified && (
+                <span className="mgmt-pill" style={{ fontSize: 10.5 }}>
+                  {isOwner ? 'Manager Notified' : 'Admin Flagged · Needs Queueing'}
+                </span>
+              )}
+              {isFutureScheduledOrder(o, todayStr) && (
+                <span className="ab-activity-pill is-loyal">
+                  <FiCalendar size={11} aria-hidden="true" /> Scheduled: {extractPreferredDeliveryDate(o)}
+                </span>
+              )}
+              {chatAttentionMap.has(o.id) && (
+                <span className="ab-chat-alert-badge">
+                  <span className="ab-red-dot" aria-hidden="true" />
+                  {chatAttentionMap.get(o.id)?.hasRescheduleRequest
+                    ? 'Reschedule request'
+                    : chatAttentionMap.get(o.id)?.isUnclaimed
+                      ? 'Unclaimed · Customer msg'
+                      : 'Unread customer msg'}
+                </span>
+              )}
+            </div>
+            <div className={'staffapp-compact-row staffapp-compact-actions' + (isHistoryCard ? ' is-history-actions' : '')}>
+              {isHistoryCard ? (
+                <>
+                  <button type="button" className="staffapp-secondary" onClick={() => openOrder(o)}>Details <FiChevronDown /></button>
+                  <button type="button" className="staffapp-secondary" onClick={() => setReceiptOrder(o)}>
+                    <FiFileText /> Receipt
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button type="button" className="staffapp-secondary" onClick={() => setChatOrder(o)}>
+                    <FiMessageSquare /> Chat {chatAttentionMap.has(o.id) && <span className="ab-red-dot" aria-hidden="true" />}
+                  </button>
+                  <button type="button" className="staffapp-secondary" onClick={() => setReceiptOrder(o)}>
+                    <FiFileText /> Receipt
+                  </button>
+                  {(o.service !== 'Walk-in' || o.address || o.latitude != null) && (
+                    <button type="button" className="staffapp-secondary ab-map-trigger-btn" onClick={() => setMapOrder(o)} title="View map, route & contact info">
+                      <FiMapPin /> Map
+                    </button>
+                  )}
+                  <button type="button" className="staffapp-secondary" onClick={() => openOrder(o)}>Details <FiChevronDown /></button>
+                  {isOwner && isCarriedOver && (
+                    <button
+                      type="button"
+                      className="staffapp-secondary"
+                      disabled={cardAlreadyNotified || notifyingRolloverRef === getOrderRef(o)}
+                      onClick={() =>
+                        handleAdminNotifyManagerRollover({
+                          id: o.id,
+                          orderRef: getOrderRef(o),
+                          customer: o.customer,
+                          gallonLabel: o.gallonLabel,
+                          service: o.service,
+                          status: STATUS[o.stage] || o.status || o.stage,
+                          orderDate: o.date || '',
+                          daysOverdue: carryAge,
+                          rawOrder: o
+                        })
+                      }
+                      title={cardAlreadyNotified ? 'Manager already notified' : 'Notify Manager to queue this carried-over order'}
+                    >
+                      <FiBell /> {cardAlreadyNotified ? 'Manager Notified' : 'Notify Manager'}
+                    </button>
+                  )}
+                </>
               )}
               {o.stage === 'waiting' && o.sourceWorkspace === 'manager' && onChangeOrder && (
                 <button type="button" className="staffapp-primary" onClick={() => confirmOnlineOrder(o)}>Confirm Order</button>
@@ -752,7 +1130,8 @@ export default function ManagerSimplified({
               {isOwner && o.sourceWorkspace === 'staff' && o.stage === 'pickup' && <button type="button" className="staffapp-primary" onClick={() => confirmOwnerPickup(o)}>Confirm Pickup</button>}
             </div>
           </article>
-        ))
+          );
+        })
       ) : (
         <p className="manager-control-empty">{empty}</p>
       )}
@@ -782,6 +1161,32 @@ export default function ManagerSimplified({
             <button type="button" onClick={() => go('remittance')}><PesoIcon /> Cash Remittance <FiArrowRight /></button>
             <button type="button" onClick={() => go('inventory')}><FiPackage /> Bottles &amp; Lent Assets <FiArrowRight /></button>
           </div>
+          {renderRolloverPanel()}
+          {chatAttentionMap.size > 0 && (
+            <div className="mgmt-notice" role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                <span className="ab-red-dot" aria-hidden="true" />
+                <strong>{chatAttentionMap.size} customer order message{chatAttentionMap.size === 1 ? '' : 's'}</strong> need attention (unanswered or unclaimed).
+              </span>
+              <button
+                type="button"
+                className="ab-table-btn primary"
+                onClick={() => {
+                  const firstEntry = [...chatAttentionMap.values()][0];
+                  if (firstEntry?.order) setChatOrder(firstEntry.order);
+                }}
+              >
+                <FiMessageSquare size={13} aria-hidden="true" /> Open Latest Chat
+              </button>
+            </div>
+          )}
+          <DailySummaryReminderCard
+            orders={orders}
+            trips={workspaceTrips}
+            roleLabel={isOwner ? 'Owner / Admin & Manager' : 'Manager & Admin'}
+            compact
+            onNavigateVerification={() => go(isOwner ? 'approvals' : 'remittance')}
+          />
           <div className="manager-dash-section">
             <div className="manager-control-sectionhead">
               <h2>Work in Progress</h2>
@@ -803,9 +1208,42 @@ export default function ManagerSimplified({
           <div className="staffapp-title manager-queue-title">
             <div>
               <h1>Operations Queue</h1>
-              <p>Collection, refill, delivery &amp; drop-off pickup (Walk-in counter sales complete immediately)</p>
+              <p>Active orders only (Collection, Refill, Ready, Out for Delivery). Delivered and Cancelled orders move immediately to Orders &amp; History.</p>
             </div>
+            <button type="button" className="ab-table-btn" onClick={() => go('orders')}>
+              Completed &amp; Cancelled History <FiArrowRight size={13} aria-hidden="true" />
+            </button>
           </div>
+          {renderRolloverPanel()}
+          {chatAttentionMap.size > 0 && (
+            <div className="mgmt-notice" role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                <span className="ab-red-dot" aria-hidden="true" />
+                <strong>{chatAttentionMap.size} order chat{chatAttentionMap.size === 1 ? '' : 's'}</strong> have unanswered customer messages or reschedule requests.
+              </span>
+              <button
+                type="button"
+                className="ab-table-btn primary"
+                onClick={() => {
+                  const first = [...chatAttentionMap.values()][0];
+                  if (first?.order) setChatOrder(first.order);
+                }}
+              >
+                <FiMessageSquare size={13} aria-hidden="true" /> Open Chat
+              </button>
+            </div>
+          )}
+          {scheduledFutureQueue.length > 0 && filter !== 'Scheduled' && (
+            <div className="ab-trips-toolbar" style={{ marginBottom: 4 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--a-navy)', display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                <FiCalendar size={14} aria-hidden="true" />
+                {scheduledFutureQueue.length} future-dated order{scheduledFutureQueue.length === 1 ? '' : 's'} grouped separately from today&apos;s active queue.
+              </span>
+              <button type="button" className="ab-table-btn" onClick={() => setFilter('Scheduled')}>
+                View Scheduled ({scheduledFutureQueue.length})
+              </button>
+            </div>
+          )}
           <div className="staffapp-filter-controls">
             <div className="staffapp-category-wrap">
               <button type="button" className="staffapp-category-trigger" aria-expanded={queueCategoryOpen} aria-haspopup="listbox" onClick={openQueueCategory}>
@@ -850,10 +1288,9 @@ export default function ManagerSimplified({
               <label>
                 Status
                 <select value={queueStatus} onChange={(e) => setQueueStatus(e.target.value)}>
-                  <option value="all">All statuses</option>
+                  <option value="all">All active statuses</option>
                   <option value="available">Available / Unclaimed</option>
                   <option value="inprogress">In progress</option>
-                  <option value="finished">Completed</option>
                 </select>
               </label>
               <label>
@@ -884,6 +1321,11 @@ export default function ManagerSimplified({
             <h1>Cash Remittance</h1>
             <p>Count physical COD cash handed over by delivery staff and verify it against delivered order totals.</p>
           </div>
+          <DailySummaryReminderCard
+            orders={orders}
+            trips={workspaceTrips}
+            roleLabel="Manager & Admin"
+          />
           <div className="manager-control-kpis">
             <Metric label="Awaiting Check" value={remittanceItems.filter((i) => i.status !== 'Verified').length} Icon={PesoIcon} />
             <Metric label="Pending Cash" value={formatMoney(remittanceItems.filter((i) => i.status !== 'Verified').reduce((s, i) => s + i.submittedCash, 0))} Icon={FiTruck} />
@@ -962,15 +1404,73 @@ export default function ManagerSimplified({
           <div className="manager-control-title">
             <span>{isOwner ? 'SUPER ADMIN OPERATIONS' : 'DELIVERY OPERATIONS'}</span>
             <h1>Trips &amp; Pickups</h1>
-            <p>Review active delivery trips, customer bottle collections, and delivery stop outcomes.</p>
+            <p>Review daily rider deliveries, customer bottle collections, and who handled each stop.</p>
           </div>
+
+          <div className="ab-trips-toolbar">
+            <div className="ab-trips-date-controls">
+              <strong style={{ fontSize: 13, color: 'var(--a-navy)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <FiCalendar size={14} aria-hidden="true" /> Filter by Date:
+              </strong>
+              <button
+                type="button"
+                className={'ab-table-btn' + (tripsDate === todayStr ? ' primary' : '')}
+                onClick={() => setTripsDate(todayStr)}
+              >
+                Today
+              </button>
+              <input
+                type="date"
+                aria-label="Filter trips and pickups by date"
+                value={tripsDate === 'all' ? '' : tripsDate}
+                onChange={(e) => setTripsDate(e.target.value || 'all')}
+              />
+              <button
+                type="button"
+                className={'ab-table-btn' + (tripsDate === 'all' ? ' primary' : '')}
+                onClick={() => setTripsDate('all')}
+              >
+                All Dates
+              </button>
+            </div>
+            <span className="mgmt-sub">
+              Showing: <strong>{tripsDate === 'all' ? 'All recorded dates' : tripsDate === todayStr ? `Today (${todayStr})` : tripsDate}</strong>
+            </span>
+          </div>
+
           <div className="manager-control-kpis">
             <Metric label="Pickup Orders" value={pickups.length} Icon={FiClipboard} />
             <Metric label="Expected Gallons" value={pickupExpected} Icon={FiPackage} />
             <Metric label="Collected Recorded" value={pickupActual} Icon={FiCheckCircle} />
-            <Metric label="Trips Recorded" value={trips.length + workspaceTrips.length} Icon={FiTruck} />
+            <Metric label="Delivered Stops" value={deliveredOrdersForDate.length + filteredWorkspaceTrips.filter((t) => t.status === 'Delivered').length} Icon={FiTruck} />
           </div>
-          <h2>Delivery Trips</h2>
+
+          {renderRolloverPanel()}
+
+          <h2>Daily Rider Delivery Tally</h2>
+          {dailyRiderTally.length ? (
+            <div className="ab-rider-tally-grid">
+              {dailyRiderTally.map((r) => (
+                <div className="ab-rider-tally-card" key={r.name}>
+                  <span className="ab-avatar-badge" aria-hidden="true">{r.initials}</span>
+                  <div>
+                    <strong>{r.name}</strong>
+                    <small className="tnum">{r.gallons} gallons delivered</small>
+                  </div>
+                  <div className="ab-rider-tally-count">
+                    <strong className="tnum">{r.deliveries}</strong>
+                    <small>{r.deliveries === 1 ? 'delivery' : 'deliveries'}</small>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="manager-control-panel">
+              <p className="manager-control-empty">No completed rider deliveries recorded for {tripsDate === 'all' ? 'any date yet' : tripsDate}.</p>
+            </div>
+          )}
+
+          <h2>Delivery Trips &amp; Completed Stops</h2>
           {trips.length ? (
             trips.slice().reverse().map((t) => (
               <article className="manager-control-panel" key={t.id}>
@@ -981,59 +1481,174 @@ export default function ManagerSimplified({
                 <p className="manager-control-help">
                   {t.orders.length} linked stops · {t.orders.filter((o) => o.stage === 'delivered').length} delivered · {t.orders.filter((o) => o.stage === 'failed').length} with issues
                 </p>
-                {t.orders.map((o) => (
-                  <div className="manager-simple-triprow" key={o.id}>
-                    <span>{o.customer}{o.gallonLabel ? ` (${o.gallonLabel})` : ''} · {quantity(o)} gal</span>
-                    <strong>{STATUS[o.stage] || o.stage}</strong>
-                  </div>
-                ))}
+                {t.orders.map((o) => {
+                  const handler = o.deliveredBy || o.claimedBy || o.assigned || 'Unassigned';
+                  return (
+                    <div className="manager-simple-triprow" key={o.id}>
+                      <span>
+                        {o.customer}{o.gallonLabel ? ` (${o.gallonLabel})` : ''} · {quantity(o)} gal ·{' '}
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, verticalAlign: 'middle' }}>
+                          <span className="ab-avatar-badge sm" aria-hidden="true">{getStaffInitials(handler)}</span>
+                          <strong>{handler}</strong>
+                        </span>
+                      </span>
+                      <strong>{STATUS[o.stage] || o.stage}</strong>
+                    </div>
+                  );
+                })}
               </article>
             ))
-          ) : workspaceTrips.length ? (
-            workspaceTrips.map((t) => (
-              <article className="manager-control-panel" key={t.id}>
-                <div className="manager-control-order-head">
-                  <strong className="ab-order-title" title={`${t.id} · ${t.customer}`}>{formatOrderTitle(t.customer, t.orderId || t.id)}</strong>
-                  <span className="manager-control-tag">{t.status}</span>
-                </div>
-                {t.gallonLabel && (
-                  <div className="gallon-tag-row">
-                    <span className="gallon-tag">{t.gallonLabel}</span>
-                  </div>
-                )}
-                <p className="manager-control-help">{t.driver} · {t.items} · {t.address}</p>
-                {t.failureReason && <p className="manager-control-reason">{t.failureReason}</p>}
-              </article>
-            ))
+          ) : filteredWorkspaceTrips.length || deliveredOrdersForDate.length ? (
+            <>
+              {filteredWorkspaceTrips.map((t) => {
+                const rider = t.driver || 'Unassigned';
+                return (
+                  <article className="manager-control-panel" key={t.id}>
+                    <div className="manager-control-order-head">
+                      <strong className="ab-order-title" title={`${t.id} · ${t.customer}`}>{formatOrderTitle(t.customer, t.orderId || t.id)}</strong>
+                      <span className="manager-control-tag">{t.status}</span>
+                    </div>
+                    {t.gallonLabel && (
+                      <div className="gallon-tag-row">
+                        <span className="gallon-tag">{t.gallonLabel}</span>
+                      </div>
+                    )}
+                    <p className="manager-control-help" style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                      <span className="ab-avatar-badge sm" aria-hidden="true">{getStaffInitials(rider)}</span>
+                      <strong>Delivered by: {rider}</strong>
+                      <span>· {t.items} · {t.address}</span>
+                    </p>
+                    {t.failureReason && <p className="manager-control-reason">{t.failureReason}</p>}
+                  </article>
+                );
+              })}
+              {deliveredOrdersForDate
+                .filter((o) => !filteredWorkspaceTrips.some((t) => t.orderId === o.id))
+                .map((o) => {
+                  const rider = o.deliveredBy || o.claimedBy || o.assigned || 'Unassigned';
+                  return (
+                    <article className="manager-control-panel" key={`del-${o.id}`}>
+                      <div className="manager-control-order-head">
+                        <strong className="ab-order-title" title={`${o.id} · ${o.customer}`}>{formatOrderTitle(o.customer, o.id)}</strong>
+                        <span className="manager-control-tag ok">Delivered</span>
+                      </div>
+                      {o.gallonLabel && (
+                        <div className="gallon-tag-row">
+                          <span className="gallon-tag">{o.gallonLabel}</span>
+                        </div>
+                      )}
+                      <p className="manager-control-help" style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                        <span className="ab-avatar-badge sm" aria-hidden="true">{getStaffInitials(rider)}</span>
+                        <strong>Delivered by: {rider}</strong>
+                        <span>· {orderSummary(o.items)} · {o.address || o.service}</span>
+                      </p>
+                    </article>
+                  );
+                })}
+            </>
           ) : (
             <div className="manager-control-panel">
-              <p className="manager-control-empty">No trips dispatched yet.</p>
+              <p className="manager-control-empty">No trips or deliveries recorded for this date.</p>
             </div>
           )}
+
+          <h2>Borrowed Bottle Collection Queue (Collect-Only)</h2>
+          {bottleTasks.filter((t) => isActiveCollectionQueueTask(t)).length ? (
+            bottleTasks
+              .filter((t) => isActiveCollectionQueueTask(t))
+              .map((task) => (
+                <article className="manager-control-panel" key={task.id}>
+                  <div className="manager-control-order-head">
+                    <strong className="ab-order-title">{task.customerName} · {task.id}</strong>
+                    <span className="manager-control-tag danger">{task.status}</span>
+                  </div>
+                  {task.gallonLabel && (
+                    <div className="gallon-tag-row">
+                      <span className="gallon-tag">{task.gallonLabel}</span>
+                    </div>
+                  )}
+                  {(task.customerReplyNote || task.preferredWindow) && (
+                    <p className="manager-control-help" style={{ margin: '4px 0 8px' }}>
+                      Confirmed pickup{task.preferredWindow ? ` · ${task.preferredWindow}` : ''}
+                      {task.customerReplyNote ? ` — ${task.customerReplyNote}` : ''}
+                    </p>
+                  )}
+                  <div className="manager-control-compare">
+                    <div><span>Expected</span><strong className="tnum">{task.expectedQty}</strong></div>
+                    <div><span>Verified Returned</span><strong className="tnum">{task.returnedQty}</strong></div>
+                    <div><span>Remaining Balance</span><strong className="tnum">{task.remainingQty}</strong></div>
+                  </div>
+                  {task.shortageNote && <p className="manager-control-reason">Shortage note: {task.shortageNote}</p>}
+                  <div className="mgmt-formgrid" style={{ marginTop: 10 }}>
+                    <label className="manager-control-field">
+                      <span>Returned bottles to stock in (0–{task.remainingQty})</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max={task.remainingQty}
+                        step="1"
+                        value={bottleReturnQtys[task.id] ?? String(task.remainingQty)}
+                        onChange={(e) => setBottleReturnQtys((p) => ({ ...p, [task.id]: e.target.value }))}
+                      />
+                    </label>
+                    <label className="manager-control-field">
+                      <span>Shortage / return note (optional)</span>
+                      <input
+                        value={bottleShortageNotes[task.id] || ''}
+                        onChange={(e) => setBottleShortageNotes((p) => ({ ...p, [task.id]: e.target.value }))}
+                        placeholder="Record partial return or missing container reason"
+                      />
+                    </label>
+                    <div className="manager-review-actions" style={{ gridColumn: '1 / -1' }}>
+                      <button
+                        type="button"
+                        className="manager-control-primary"
+                        disabled={verifyingBottleId === task.id}
+                        onClick={() => handleManagerVerifyBottleReturn(task)}
+                      >
+                        <FiCheckCircle /> {verifyingBottleId === task.id ? 'Verifying…' : 'Verify Return & Stock In'}
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              ))
+          ) : (
+            <div className="manager-control-panel">
+              <p className="manager-control-empty">No pending Collect-Only borrowed bottle retrieval tasks. Queue one from Customers &amp; Borrowed Bottles.</p>
+            </div>
+          )}
+
           <h2>Customer Collection Results</h2>
           {pickups.length ? (
-            pickups.map((o) => (
-              <article className="manager-control-panel" key={o.id}>
-                <div className="manager-control-order-head">
-                  <strong className="ab-order-title" title={`${o.id} · ${o.customer}`}>{formatOrderTitle(o.customer, o.id)}</strong>
-                  <span className="manager-control-tag">{STATUS[o.stage] || o.stage}</span>
-                </div>
-                {o.gallonLabel && (
-                  <div className="gallon-tag-row">
-                    <span className="gallon-tag">{o.gallonLabel}</span>
+            pickups.map((o) => {
+              const handler = o.collectedBy || o.claimedBy || o.assigned || 'Unassigned';
+              return (
+                <article className="manager-control-panel" key={o.id}>
+                  <div className="manager-control-order-head">
+                    <strong className="ab-order-title" title={`${o.id} · ${o.customer}`}>{formatOrderTitle(o.customer, o.id)}</strong>
+                    <span className="manager-control-tag">{STATUS[o.stage] || o.stage}</span>
                   </div>
-                )}
-                <p className="manager-control-help">{o.address || 'Address not recorded'}</p>
-                <div className="manager-control-compare">
-                  <div><span>Expected</span><strong className="tnum">{quantity(o)}</strong></div>
-                  <div><span>Collected</span><strong className="tnum">{o.collectedQty ?? '—'}</strong></div>
-                  <div><span>Difference</span><strong className="tnum">{o.collectedQty == null ? '—' : quantity(o) - Number(o.collectedQty)}</strong></div>
-                </div>
-                {o.issueReason && <p className="manager-control-reason">{o.issueReason}</p>}
-              </article>
-            ))
+                  {o.gallonLabel && (
+                    <div className="gallon-tag-row">
+                      <span className="gallon-tag">{o.gallonLabel}</span>
+                    </div>
+                  )}
+                  <p className="manager-control-help" style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                    <span className="ab-avatar-badge sm" aria-hidden="true">{getStaffInitials(handler)}</span>
+                    <strong>Handled by: {handler}</strong>
+                    <span>· {o.address || 'Address not recorded'}</span>
+                  </p>
+                  <div className="manager-control-compare">
+                    <div><span>Expected</span><strong className="tnum">{quantity(o)}</strong></div>
+                    <div><span>Collected</span><strong className="tnum">{o.collectedQty ?? '—'}</strong></div>
+                    <div><span>Difference</span><strong className="tnum">{o.collectedQty == null ? '—' : quantity(o) - Number(o.collectedQty)}</strong></div>
+                  </div>
+                  {o.issueReason && <p className="manager-control-reason">{o.issueReason}</p>}
+                </article>
+              );
+            })
           ) : (
-            <p className="manager-control-empty">No collection tasks currently queued.</p>
+            <p className="manager-control-empty">No collection tasks recorded for this date.</p>
           )}
         </>
       )}
@@ -1043,32 +1658,117 @@ export default function ManagerSimplified({
           <div className="manager-control-title">
             <span>{isOwner ? 'SUPER ADMIN TEAM VIEW' : 'TEAM COORDINATION'}</span>
             <h1>Staff Monitoring</h1>
-            <p>Active workload, completed refills, and delivery outcomes per operations staff member.</p>
+            <p>Active workload, completed refills and deliveries today, and issues per operations staff member.</p>
           </div>
-          {people.length ? people.map((name) => (
-            <article className="manager-control-panel manager-simple-person" key={name}>
-              <div className="manager-control-order-head">
-                <strong>{name}</strong>
-                <span className="manager-control-tag">{roleLabelFor(employeeRolesByName.get(name.trim().toLowerCase()))}</span>
+
+          {/* Desktop (>= 1024px) structured team monitoring table */}
+          <div className="ab-desktop-only">
+            {people.length ? (
+              <div className="ab-table-card">
+                <table className="ab-data-table">
+                  <thead>
+                    <tr>
+                      <th>Staff Member</th>
+                      <th>Role</th>
+                      <th>In Progress</th>
+                      <th>Completed Today</th>
+                      <th>Issues</th>
+                      <th style={{ textAlign: 'right' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {people.map((name) => {
+                      const activeTasks = staffTasks(name);
+                      const completedToday = completedTodayCount(name);
+                      const totalCompleted = personEvents(name).filter((x) => x.action.includes('completed')).length;
+                      const staffIssueCount = issues.filter((o) => assigned(o) === name).length;
+                      const expanded = person === name;
+                      return (
+                        <Fragment key={name}>
+                          <tr>
+                            <td>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                                <span className="ab-avatar-badge" aria-hidden="true">{getStaffInitials(name)}</span>
+                                <strong>{name}</strong>
+                              </div>
+                            </td>
+                            <td>
+                              <span className="manager-control-tag">{roleLabelFor(employeeRolesByName.get(name.trim().toLowerCase()))}</span>
+                            </td>
+                            <td className="tnum"><strong>{activeTasks.length}</strong></td>
+                            <td className="tnum">
+                              <strong>{completedToday}</strong>
+                              <span className="mgmt-sub" style={{ marginLeft: 6 }}>({totalCompleted} total)</span>
+                            </td>
+                            <td className="tnum">
+                              <strong style={{ color: staffIssueCount > 0 ? '#b42318' : undefined }}>{staffIssueCount}</strong>
+                            </td>
+                            <td>
+                              <div className="ab-table-actions">
+                                <button
+                                  type="button"
+                                  className={'ab-table-btn' + (expanded ? ' primary' : '')}
+                                  onClick={() => setPerson(expanded ? '' : name)}
+                                >
+                                  {expanded ? 'Hide Activity' : 'View Activity'} <FiArrowRight size={13} aria-hidden="true" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                          {expanded && (
+                            <tr>
+                              <td colSpan={6} style={{ background: 'transparent' }}>
+                                <div className="manager-simple-activity" style={{ borderTop: 0, paddingTop: 4 }}>
+                                  <h3>Current Tasks ({activeTasks.length})</h3>
+                                  {activeTasks.length ? activeTasks.map((o) => (
+                                    <p key={o.id}>{formatOrderTitle(o.customer, o.id)} · {STATUS[o.stage] || o.stage}</p>
+                                  )) : <p>No currently active tasks.</p>}
+                                  <h3>Completed &amp; Recent Activity ({personEvents(name).length})</h3>
+                                  {personEvents(name).length ? personEvents(name).slice(0, 12).map((e) => (
+                                    <p key={e.id}><FiCheckCircle /> <span>{e.action} · {e.orderId} · {e.quantity} gal <small>{e.at}</small></span></p>
+                                  )) : <p>No recorded history yet.</p>}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
-              <div className="manager-simple-person-stats">
-                <div><strong className="tnum">{staffTasks(name).length}</strong><small>In progress</small></div>
-                <div><strong className="tnum">{personEvents(name).filter((x) => x.action.includes('completed')).length}</strong><small>Completed actions</small></div>
-                <div><strong className="tnum">{queue.filter((o) => o.stage === 'failed' && assigned(o) === name).length}</strong><small>Issues</small></div>
-              </div>
-              <button type="button" className="manager-control-secondary" onClick={() => setPerson(person === name ? '' : name)}>
-                {person === name ? 'Hide Activity' : 'View Activity'} <FiArrowRight />
-              </button>
-              {person === name && (
-                <div className="manager-simple-activity">
-                  <h3>Current Tasks</h3>
-                  {staffTasks(name).length ? staffTasks(name).map((o) => <p key={o.id}>{formatOrderTitle(o.customer, o.id)} · {STATUS[o.stage] || o.stage}</p>) : <p>No currently active tasks.</p>}
-                  <h3>Completed &amp; Recent Activity</h3>
-                  {personEvents(name).length ? personEvents(name).map((e) => <p key={e.id}><FiCheckCircle /> <span>{e.action} · {e.orderId} · {e.quantity} gal<small>{e.at}</small></span></p>) : <p>No recorded history yet.</p>}
+            ) : (
+              <p className="manager-control-empty">No active employee accounts are available to monitor.</p>
+            )}
+          </div>
+
+          {/* Mobile (< 1024px) stacked staff cards preserved intact */}
+          <div className="ab-mobile-only">
+            {people.length ? people.map((name) => (
+              <article className="manager-control-panel manager-simple-person" key={name}>
+                <div className="manager-control-order-head">
+                  <strong>{name}</strong>
+                  <span className="manager-control-tag">{roleLabelFor(employeeRolesByName.get(name.trim().toLowerCase()))}</span>
                 </div>
-              )}
-            </article>
-          )) : <p className="manager-control-empty">No active employee accounts are available to monitor.</p>}
+                <div className="manager-simple-person-stats">
+                  <div><strong className="tnum">{staffTasks(name).length}</strong><small>In progress</small></div>
+                  <div><strong className="tnum">{completedTodayCount(name)}</strong><small>Completed today</small></div>
+                  <div><strong className="tnum">{issues.filter((o) => assigned(o) === name).length}</strong><small>Issues</small></div>
+                </div>
+                <button type="button" className="manager-control-secondary" onClick={() => setPerson(person === name ? '' : name)}>
+                  {person === name ? 'Hide Activity' : 'View Activity'} <FiArrowRight />
+                </button>
+                {person === name && (
+                  <div className="manager-simple-activity">
+                    <h3>Current Tasks</h3>
+                    {staffTasks(name).length ? staffTasks(name).map((o) => <p key={o.id}>{formatOrderTitle(o.customer, o.id)} · {STATUS[o.stage] || o.stage}</p>) : <p>No currently active tasks.</p>}
+                    <h3>Completed &amp; Recent Activity</h3>
+                    {personEvents(name).length ? personEvents(name).map((e) => <p key={e.id}><FiCheckCircle /> <span>{e.action} · {e.orderId} · {e.quantity} gal<small>{e.at}</small></span></p>) : <p>No recorded history yet.</p>}
+                  </div>
+                )}
+              </article>
+            )) : <p className="manager-control-empty">No active employee accounts are available to monitor.</p>}
+          </div>
         </>
       )}
 
@@ -1209,6 +1909,32 @@ export default function ManagerSimplified({
       )}
       <DigitalReceiptModal order={receiptOrder} onClose={() => setReceiptOrder(null)} />
       <OrderLocationMapModal order={mapOrder} onClose={() => setMapOrder(null)} />
+      <OrderChatDrawer
+        order={chatOrder}
+        senderRole={isOwner ? 'owner' : 'manager'}
+        senderName={actor}
+        onClose={() => setChatOrder(null)}
+        onReschedule={(ord, nextDate) => {
+          if (ord.sourceWorkspace === 'manager' && onChangeOrder) {
+            onChangeOrder(ord.id, {
+              preferredDeliveryDate: nextDate,
+              rescheduleRequestedDate: nextDate,
+              notes: `${ord.notes ? `${ord.notes} | ` : ''}Rescheduled to ${nextDate}`
+            });
+          } else {
+            saveStaffOrder(ord.id, {
+              preferredDeliveryDate: nextDate,
+              rescheduleRequestedDate: nextDate,
+              notes: `${ord.notes ? `${ord.notes} | ` : ''}Rescheduled to ${nextDate}`
+            });
+          }
+          onNotice(`Order ${ord.id} rescheduled to ${nextDate} (moved to Scheduled / Future).`);
+        }}
+        onRequestRedelivery={(ord) => {
+          setChatOrder(null);
+          onReorderToPos?.(ord);
+        }}
+      />
     </div>
   );
 }

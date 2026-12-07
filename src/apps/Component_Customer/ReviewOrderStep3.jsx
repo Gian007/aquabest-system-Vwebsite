@@ -9,6 +9,7 @@ import {
 } from './orderData.js';
 import { getDynamicUnitPrice } from '../../services/productCatalogService.js';
 import { PaymentMethodIcon } from '../../components/PaymentMethodIcons.jsx';
+import ProductVisualBadge from '../../components/ProductVisualBadge.jsx';
 
 export default function ReviewOrderStep3({
   draft,
@@ -70,7 +71,7 @@ export default function ReviewOrderStep3({
           const lineTotal = qty * unitPrice;
           return (
             <div className="review-item" key={item.id}>
-              <img src={item.displayImage || item.image} alt="" />
+              <ProductVisualBadge product={item} size={46} />
               <span>
                 <strong>{item.name} · {item.containerType || item.shape}</strong>
                 <small>
@@ -90,8 +91,16 @@ export default function ReviewOrderStep3({
           );
         })}
         <div className="review-count"><span>Total containers</span><strong className="tabular-money">{total}</strong></div>
-        {deliveryFee > 0 && (
-          <div className="review-count"><span>Distant subdivision delivery fee</span><strong className="tabular-money">{formatCustomerMoney(deliveryFee)}</strong></div>
+        {delivery && (
+          <div className="review-count">
+            <span>
+              Delivery fee
+              {draft.deliveryDistanceKm != null ? ` (${Number(draft.deliveryDistanceKm).toFixed(2)} km)` : ''}
+            </span>
+            <strong className="tabular-money">
+              {deliveryFee > 0 ? formatCustomerMoney(deliveryFee) : 'Free (₱0)'}
+            </strong>
+          </div>
         )}
         <div className="review-total-amount"><span>Total Amount</span><strong className="tabular-money">{formatCustomerMoney(totalAmount)}</strong></div>
       </div>
@@ -140,7 +149,19 @@ export default function ReviewOrderStep3({
             </strong>
           </div>
           {draft.paymentReference && <div><span>Reference</span><strong>{draft.paymentReference}</strong></div>}
-          <div><span>Delivery Fee</span><strong className="tabular-money">{deliveryFee > 0 ? formatCustomerMoney(deliveryFee) : 'Free (₱0)'}</strong></div>
+          <div>
+            <span>
+              Delivery Fee
+              {delivery && draft.deliveryDistanceKm != null ? ` (${Number(draft.deliveryDistanceKm).toFixed(2)} km)` : ''}
+            </span>
+            <strong className="tabular-money">{deliveryFee > 0 ? formatCustomerMoney(deliveryFee) : 'Free (₱0)'}</strong>
+          </div>
+          {delivery && draft.deliveryFeeBreakdown && (
+            <div style={{ fontSize: 12, opacity: 0.78 }}>
+              <span>Distance Breakdown</span>
+              <span className="tnum" style={{ textAlign: 'right' }}>{draft.deliveryFeeBreakdown}</span>
+            </div>
+          )}
           <div><span>Total Payable</span><strong className="tabular-money">{formatCustomerMoney(totalAmount)}</strong></div>
         </div>
       </div>

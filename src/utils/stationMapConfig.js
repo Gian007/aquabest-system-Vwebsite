@@ -351,3 +351,158 @@ export async function fetchOsrmDrivingRoute(origin, destination, { signal, timeo
     if (signal) signal.removeEventListener('abort', onAbort);
   }
 }
+
+export const LOCATION_TYPE_OPTIONS = Object.freeze([
+  { id: 'milan', label: 'Milan Residence', description: 'Tower, Floor & Unit Number' },
+  { id: 'ayala', label: 'Ayala Commercial', description: 'Establishment, Building & Unit/Shop' },
+  { id: 'other', label: 'Other Location', description: 'Full residential or commercial address' }
+]);
+
+export function formatStructuredAddress(input = {}) {
+  const locationType = ['milan', 'ayala', 'other'].includes(input.locationType) ? input.locationType : 'other';
+  const tower = String(input.tower || '').trim();
+  const floorNo = String(input.floorNo || '').trim();
+  const unitNo = String(input.unitNo || '').trim();
+  const businessName = String(input.businessName || '').trim();
+  const buildingArea = String(input.buildingArea || '').trim();
+  const deliveryInstructions = String(input.deliveryInstructions || '').trim();
+  const rawStreet = String(input.street || '').trim();
+  const rawBarangay = String(input.barangay || '').trim();
+  const rawCity = String(input.city || 'Quezon City').trim() || 'Quezon City';
+  const rawLandmark = String(input.landmark || '').trim();
+  const rawLabel = String(input.gallonLabel || '').trim();
+
+  if (locationType === 'milan') {
+    const parts = [
+      tower ? (/\btower\b/i.test(tower) ? tower : `Tower ${tower}`) : '',
+      floorNo ? (/\bfloor|flr\b/i.test(floorNo) ? floorNo : `Floor ${floorNo}`) : '',
+      unitNo ? (/\bunit\b/i.test(unitNo) ? unitNo : `Unit ${unitNo}`) : ''
+    ].filter(Boolean);
+    const street = parts.length ? `${parts.join(', ')}, Milan Residenze` : rawStreet;
+    const cleanTowerCode = tower.replace(/^tower\s*/i, '').trim();
+    const cleanUnitCode = unitNo.replace(/^unit\s*/i, '').trim();
+    const suggestedLabel =
+      cleanTowerCode && cleanUnitCode ? `T${cleanTowerCode}-${cleanUnitCode}` : cleanUnitCode || rawLabel;
+    return {
+      locationType: 'milan',
+      tower,
+      floorNo,
+      unitNo,
+      businessName: '',
+      buildingArea: '',
+      deliveryInstructions: '',
+      street,
+      barangay: rawBarangay || 'Fairview',
+      city: rawCity || 'Quezon City',
+      landmark: rawLandmark || 'Milan Residenze Fairview',
+      gallonLabel: rawLabel || suggestedLabel
+    };
+  }
+
+  if (locationType === 'ayala') {
+    const parts = [
+      businessName,
+      buildingArea,
+      unitNo ? (/\b(unit|shop|stall|suite|space)\b/i.test(unitNo) ? unitNo : `Unit ${unitNo}`) : ''
+    ].filter(Boolean);
+    const street = parts.length ? `${parts.join(', ')}, Ayala Fairview` : rawStreet;
+    const suggestedLabel = businessName ? `Ayala — ${businessName}`.slice(0, 40) : rawLabel;
+    return {
+      locationType: 'ayala',
+      tower: '',
+      floorNo: '',
+      unitNo,
+      businessName,
+      buildingArea,
+      deliveryInstructions,
+      street,
+      barangay: rawBarangay || 'Fairview',
+      city: rawCity || 'Quezon City',
+      landmark: deliveryInstructions || rawLandmark || 'Ayala Fairview Terraces',
+      gallonLabel: rawLabel || suggestedLabel
+    };
+  }
+
+  return {
+    locationType: 'other',
+    tower: '',
+    floorNo: '',
+    unitNo: '',
+    businessName: '',
+    buildingArea: '',
+    deliveryInstructions: '',
+    street: rawStreet,
+    barangay: rawBarangay,
+    city: rawCity,
+    landmark: rawLandmark,
+    gallonLabel: rawLabel
+  };
+}
+
+export function validateStructuredAddress(input = {}) {
+  const locationType = ['milan', 'ayala', 'other'].includes(input.locationType) ? input.locationType : 'other';
+  if (locationType === 'milan') {
+    if (!String(input.tower || '').trim()) return 'Enter your Milan Residence Tower.';
+    if (!String(input.floorNo || '').trim()) return 'Enter your Milan Residence Floor.';
+    if (!String(input.unitNo || '').trim()) return 'Enter your Milan Residence Unit Number.';
+    return '';
+  }
+  if (locationType === 'ayala') {
+    if (!String(input.businessName || '').trim()) return 'Enter your Business / Establishment Name.';
+    if (!String(input.buildingArea || '').trim()) return 'Enter your Building / Area in Ayala.';
+    if (!String(input.unitNo || '').trim()) return 'Enter your Unit / Shop number.';
+    return '';
+  }
+  if (!String(input.street || '').trim()) return 'Enter your house/unit and street address.';
+  if (!String(input.barangay || '').trim()) return 'Enter your barangay or subdivision.';
+  return '';
+}
+
+export async function reverseGeocodeNominatim(latitude, longitude, { signal, timeoutMs = 5500 } = {}) {
+  const coords = normalizeCoordinate(latitude, longitude);
+  if (!coords || typeof fetch !== 'function') return null;
+
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) return null;
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&lat=${coords.latitude}&lon=${coords.longitude}`;
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' }
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const addr = data?.address || {};
+    const streetParts = [
+      addr.house_number,
+      addr.building || addr.amenity || addr.shop,
+      addr.road || addr.residential || addr.pedestrian
+    ].filter(Boolean);
+    const street = streetParts.join(' ').trim() || String(data?.name || '').trim();
+    const barangay = String(
+      addr.suburb || addr.quarter || addr.neighbourhood || addr.village || ''
+    ).trim();
+    const city = String(addr.city || addr.town || addr.municipality || 'Quezon City').trim();
+    const landmark = String(addr.amenity || addr.building || addr.commercial || '').trim();
+    return {
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      street,
+      barangay,
+      city,
+      landmark,
+      displayName: String(data?.display_name || '').trim()
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+}

@@ -431,6 +431,31 @@ button:active:not(:disabled) {
   font-weight: 600;
 }
 
+.onboarding-forgot-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  min-height: auto;
+  border-radius: 0;
+  color: var(--ab-blue);
+  font-size: 12.5px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+}
+
+.onboarding-forgot-link:hover {
+  text-decoration: underline;
+}
+
+.onboarding-forgot-link:focus-visible {
+  outline: 2px solid var(--ab-blue);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 /* Customer Header Account & Unverified Blocker Banners */
 .customer-menu-account {
   padding: 12px;
@@ -1716,6 +1741,7 @@ html[data-theme="dark"] .review-total-amount strong,
 html[data-theme="dark"] .choice-check,
 html[data-theme="dark"] .mgmt-link,
 html[data-theme="dark"] .business-auth-text-button,
+html[data-theme="dark"] .onboarding-forgot-link,
 html[data-theme="dark"] .business-auth-demo-toggle,
 html[data-theme="dark"] .business-auth-eye,
 html[data-theme="dark"] .business-auth-bottom a,

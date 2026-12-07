@@ -1,16 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  extractPHMobileSuffix,
+  formatPhoneE164PH,
   normalizePhonePH,
   validatePasswordStrength,
   signUpCustomer,
   signInCustomer,
   verifyCustomerEmail,
   resendVerificationEmail,
+  requestCustomerPasswordReset,
+  completeCustomerPasswordRecovery,
   getCustomerSession,
   signOutCustomer,
   canCustomerPlaceOrder
 } from '../src/services/customerAuth.js';
+
+import {
+  computeAutoDeliveryFee,
+  loadLocalDeliveryFeeConfig,
+  saveLocalDeliveryFeeConfig
+} from '../src/services/deliveryFeeService.js';
+import { AQUABEST_STATION } from '../src/utils/stationMapConfig.js';
 
 function createMemoryStorage() {
   const store = new Map();
@@ -28,6 +39,95 @@ test('Philippine mobile number validation normalizes 09 and +639 formats', () =>
   assert.equal(normalizePhonePH('+63 917 123 4567'), '09171234567');
   assert.equal(normalizePhonePH('12345'), null);
   assert.equal(normalizePhonePH('08171234567'), null);
+
+  // Split +639 prefix helpers strip leading 09 / 639 / +639 cleanly without duplication
+  assert.equal(extractPHMobileSuffix('+639171234567'), '171234567');
+  assert.equal(extractPHMobileSuffix('0917-123-4567'), '171234567');
+  assert.equal(extractPHMobileSuffix('639171234567'), '171234567');
+  assert.equal(extractPHMobileSuffix('171234567'), '171234567');
+  assert.equal(formatPhoneE164PH('0917 123 4567'), '+639171234567');
+  assert.equal(formatPhoneE164PH('+639171234567'), '+639171234567');
+  assert.equal(formatPhoneE164PH('12345'), null);
+});
+
+test('Automatic pin-to-store delivery fee respects ON/OFF toggle, free radius, per-km rate, and flat rate', () => {
+  const storage = createMemoryStorage();
+  const baseCfg = saveLocalDeliveryFeeConfig(
+    {
+      delivery_fee_enabled: true,
+      free_delivery_radius_km: 1.5,
+      delivery_fee_mode: 'per_km',
+      delivery_rate_per_km: 10,
+      delivery_flat_fee: 25
+    },
+    { storage }
+  );
+  assert.equal(loadLocalDeliveryFeeConfig({ storage }).delivery_rate_per_km, 10);
+
+  // Immediate Milan Residenze pin -> Free (₱0)
+  const milanFee = computeAutoDeliveryFee({
+    isDeliveryOrder: true,
+    locationType: 'milan',
+    latitude: AQUABEST_STATION.latitude + 0.0005,
+    longitude: AQUABEST_STATION.longitude,
+    station: AQUABEST_STATION,
+    config: baseCfg
+  });
+  assert.equal(milanFee.fee, 0);
+  assert.equal(milanFee.isFree, true);
+
+  // ~3.2 km away (1.7 km excess -> ceil = 2 billable km * ₱10 = ₱20)
+  const farPerKm = computeAutoDeliveryFee({
+    isDeliveryOrder: true,
+    locationType: 'other',
+    address: 'Commonwealth Ave',
+    barangay: 'Commonwealth',
+    latitude: AQUABEST_STATION.latitude - 0.0288,
+    longitude: AQUABEST_STATION.longitude,
+    station: AQUABEST_STATION,
+    config: baseCfg
+  });
+  assert.ok(farPerKm.distanceKm > 3.0);
+  assert.equal(farPerKm.fee, 20);
+  assert.equal(farPerKm.isFree, false);
+
+  // Flat rate mode -> single ₱25 fee beyond free radius
+  const farFlat = computeAutoDeliveryFee({
+    isDeliveryOrder: true,
+    locationType: 'other',
+    address: 'Commonwealth Ave',
+    barangay: 'Commonwealth',
+    latitude: AQUABEST_STATION.latitude - 0.0288,
+    longitude: AQUABEST_STATION.longitude,
+    station: AQUABEST_STATION,
+    config: { ...baseCfg, delivery_fee_mode: 'flat', delivery_flat_fee: 25 }
+  });
+  assert.equal(farFlat.fee, 25);
+
+  // Delivery Fee toggled OFF -> Free Delivery (₱0) even far away
+  const feeOff = computeAutoDeliveryFee({
+    isDeliveryOrder: true,
+    locationType: 'other',
+    latitude: AQUABEST_STATION.latitude - 0.05,
+    longitude: AQUABEST_STATION.longitude,
+    station: AQUABEST_STATION,
+    config: { ...baseCfg, delivery_fee_enabled: false }
+  });
+  assert.equal(feeOff.fee, 0);
+  assert.equal(feeOff.isFree, true);
+
+  // Unpinned outside address flags needsPin
+  const unpinned = computeAutoDeliveryFee({
+    isDeliveryOrder: true,
+    locationType: 'other',
+    address: 'Some Distant Street',
+    latitude: null,
+    longitude: null,
+    station: AQUABEST_STATION,
+    config: baseCfg
+  });
+  assert.equal(unpinned.needsPin, true);
+  assert.equal(unpinned.fee, 0);
 });
 
 test('password strength validation enforces 8+ chars, letter, and number', () => {
@@ -85,8 +185,30 @@ test('customer signup enforces mandatory email verification before ordering, sup
 
   await assert.rejects(
     signInCustomer({ email: 'carlo.test@aquabest.ph', password: 'WrongPassword1' }, { storage, forceLocal: true }),
-    /Incorrect email address or password/
+    /Invalid email or password/
   );
+
+  // Forgot password & password recovery flow
+  const resetReq = await requestCustomerPasswordReset('carlo.test@aquabest.ph', { forceLocal: true });
+  assert.equal(resetReq.sent, true);
+  await completeCustomerPasswordRecovery('NewWaterPass2026', {
+    email: 'carlo.test@aquabest.ph',
+    storage,
+    forceLocal: true
+  });
+  const recoveredSignIn = await signInCustomer(
+    { email: 'carlo.test@aquabest.ph', password: 'NewWaterPass2026' },
+    { storage, forceLocal: true }
+  );
+  assert.equal(recoveredSignIn.customer.email, 'carlo.test@aquabest.ph');
+  await signOutCustomer({ storage });
+
+  // Reset back to original password and verify login
+  await completeCustomerPasswordRecovery('WaterPass2026', {
+    email: 'carlo.test@aquabest.ph',
+    storage,
+    forceLocal: true
+  });
 
   const signedIn = await signInCustomer(
     { email: 'carlo.test@aquabest.ph', password: 'WaterPass2026' },

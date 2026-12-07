@@ -119,7 +119,13 @@ export function buildDigitalReceiptModel(order, { products = null, customerFallb
     });
 
   const itemsSubtotal = items.reduce((sum, it) => sum + it.lineTotal, 0);
-  const deliveryFee = Math.max(0, Number(order.deliveryFee || 0) || 0);
+  const deliveryFee = Math.max(0, Number(order.deliveryFee ?? (order.delivery_fee_cents != null ? Number(order.delivery_fee_cents) / 100 : 0)) || 0);
+  const rawDistance = order.deliveryDistanceKm ?? order.delivery_distance_km;
+  const deliveryDistanceKm =
+    rawDistance !== null && rawDistance !== undefined && rawDistance !== '' && Number.isFinite(Number(rawDistance))
+      ? Number(rawDistance)
+      : null;
+  const deliveryFeeBreakdown = String(order.deliveryFeeBreakdown || order.delivery_fee_breakdown || '').trim();
   const explicitTotal = Number(order.totalAmount ?? order.amount);
   const totalAmount =
     Number.isFinite(explicitTotal) && explicitTotal > 0 ? explicitTotal : itemsSubtotal + deliveryFee;
@@ -151,6 +157,8 @@ export function buildDigitalReceiptModel(order, { products = null, customerFallb
     items,
     subtotal: itemsSubtotal || Math.max(0, totalAmount - deliveryFee),
     deliveryFee,
+    deliveryDistanceKm,
+    deliveryFeeBreakdown,
     totalAmount,
     paymentMethod: getPaymentMethodMeta(normalizePaymentMethodKey(order.paymentMethod || order.method || 'Cash')).label,
     paymentStatus: String(order.paymentStatus || 'Unpaid'),
@@ -198,8 +206,13 @@ export function formatDigitalReceiptText(receipt) {
 
   lines.push('----------------------------------------');
   lines.push(`Subtotal     : ${formatMoney(receipt.subtotal)}`);
+  if (receipt.deliveryDistanceKm != null) {
+    lines.push(`Distance     : ${receipt.deliveryDistanceKm.toFixed(2)} km from station`);
+  }
   if (receipt.deliveryFee > 0) {
     lines.push(`Delivery Fee : ${formatMoney(receipt.deliveryFee)}`);
+  } else if (receipt.deliveryDistanceKm != null) {
+    lines.push(`Delivery Fee : Free (₱0)`);
   }
   lines.push(`TOTAL AMOUNT : ${formatMoney(receipt.totalAmount)}`);
   lines.push('----------------------------------------');
@@ -285,7 +298,8 @@ export function formatDigitalReceiptHtml(receipt) {
     </table>
     <section class="totals">
       <div class="row"><span>Subtotal</span><strong class="num">${escapeHtml(formatMoney(receipt.subtotal))}</strong></div>
-      ${receipt.deliveryFee > 0 ? `<div class="row"><span>Delivery Fee</span><strong class="num">${escapeHtml(formatMoney(receipt.deliveryFee))}</strong></div>` : ''}
+      ${receipt.deliveryDistanceKm != null ? `<div class="row"><span>Pin Distance</span><strong class="num">${escapeHtml(receipt.deliveryDistanceKm.toFixed(2))} km</strong></div>` : ''}
+      ${receipt.deliveryFee > 0 ? `<div class="row"><span>Delivery Fee</span><strong class="num">${escapeHtml(formatMoney(receipt.deliveryFee))}</strong></div>` : receipt.deliveryDistanceKm != null ? `<div class="row"><span>Delivery Fee</span><strong class="num">Free (₱0)</strong></div>` : ''}
       <div class="row grand"><span>Total Amount</span><strong class="num">${escapeHtml(formatMoney(receipt.totalAmount))}</strong></div>
       <div class="row"><span>Payment Method</span><strong>${escapeHtml(receipt.paymentMethod)}</strong></div>
       <div class="row"><span>Payment Status</span><strong>${escapeHtml(receipt.paymentStatus)}</strong></div>

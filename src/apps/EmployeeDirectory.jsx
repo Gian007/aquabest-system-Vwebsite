@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FiUserPlus, FiUser, FiCheckCircle, FiActivity, FiBriefcase, FiEdit2, FiMail } from 'react-icons/fi';
+import { FiUserPlus, FiUser, FiCheckCircle, FiActivity, FiBriefcase, FiEdit2, FiKey, FiMail, FiPhone, FiShield, FiX } from 'react-icons/fi';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
+import { getStaffInitials } from '../utils/orderStatusWorkflow.js';
 
 const emptyEmployee = { lastName: '', firstName: '', email: '', phone: '', role: 'staff' };
 const roleLabel = (role) => role === 'owner' ? 'Owner / Admin' : role === 'manager' ? 'Manager' : 'Staff / Operations';
@@ -14,6 +15,7 @@ export default function EmployeeDirectory({ initialEmployees = [], orders = [], 
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState(emptyEmployee);
   const [advanced, setAdvanced] = useState(false);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -86,6 +88,7 @@ export default function EmployeeDirectory({ initialEmployees = [], orders = [], 
         email: resetEmail.trim().toLowerCase()
       });
       onEvent?.(`A new temporary password was sent to ${resetEmail.trim().toLowerCase()}. The employee must change it at the next sign-in.`);
+      setResetModalOpen(false);
       setResetEmail(picked.email || '');
     } catch (err) {
       setError(err?.message || 'Could not send a temporary password to this employee.');
@@ -146,52 +149,161 @@ export default function EmployeeDirectory({ initialEmployees = [], orders = [], 
       {people.length ? people.map((employee) => {
         const active = isEmployeeActive(employee);
         const name = employee.fullName || employee.name || employee.email || 'Employee';
-        return <button key={employee.id} type="button" className={'owner-person ' + (selected === employee.id ? 'selected' : '')} onClick={() => { setSelected(selected === employee.id ? null : employee.id); setAdding(false); setAdvanced(false); }}>
-          <span className="owner-avatar"><FiUser /></span>
-          <span className="owner-person-name"><strong>{name}</strong><small>{roleLabel(employee.role)}</small></span>
+        return <button key={employee.id} type="button" className={'owner-person ' + (selected === employee.id ? 'selected' : '')} onClick={() => { setSelected(selected === employee.id ? null : employee.id); setAdding(false); setAdvanced(false); setResetModalOpen(false); }}>
+          <span className="ab-avatar-badge" aria-hidden="true">{getStaffInitials(name)}</span>
+          <span className="owner-person-name"><strong>{name}</strong><small>{roleLabel(employee.role)}{employee.email ? ` · ${employee.email}` : ''}</small></span>
           <span className={'owner-state ' + (active ? 'active' : '')}>{active ? 'Active' : 'Inactive'}</span>
           <FiEdit2 />
         </button>;
       }) : <div className="owner-empty"><FiUser /><strong>No employee accounts yet</strong><p>Use Add Employee to invite the first team member.</p></div>}
     </div>
-    {picked && <div className="mgmt-card owner-profile">
-      <div className="mgmt-section-title">
-        <h2>{picked.fullName || picked.name || picked.email}</h2>
-        <span className={'owner-state ' + (isEmployeeActive(picked) ? 'active' : '')}>{isEmployeeActive(picked) ? 'Active' : 'Inactive'}</span>
-      </div>
-      <p className="mgmt-sub">{roleLabel(picked.role)} · {picked.email || picked.phone || 'No contact information'}</p>
-      <div className="mgmt-stats">
-        <div className="mgmt-stat"><div className="mgmt-stat-top"><span>Assigned Orders</span><FiBriefcase /></div><strong>{assigned.length}</strong></div>
-        <div className="mgmt-stat"><div className="mgmt-stat-top"><span>Finished / Ready</span><FiCheckCircle /></div><strong>{finished}</strong></div>
-      </div>
-      <div className="mgmt-section-title"><h2><FiActivity /> Operational Workload</h2></div>
-      <p className="mgmt-sub">{assigned.length} assigned order(s); {finished} ready or completed across station refills and deliveries.</p>
-      {picked.role !== 'owner' && isEmployeeActive(picked) && <form className="mgmt-card owner-form" style={{ marginTop: 12 }} onSubmit={resetTemporaryPassword}>
-        <h3 className="owner-subtitle"><FiMail /> Reset Employee Password</h3>
-        <div className="mgmt-field">
-          <label htmlFor="employee-reset-email">Confirm employee email address</label>
-          <input id="employee-reset-email" type="email" required value={resetEmail} onChange={(event) => setResetEmail(event.target.value)} autoComplete="off" />
+    {picked && (() => {
+      const displayName = picked.fullName || picked.name || picked.email || 'Employee';
+      const active = isEmployeeActive(picked);
+      const isOperationsStaff = String(picked.role || '').toLowerCase() === 'staff';
+      return (
+        <div className="mgmt-card owner-profile">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', paddingBottom: 14, borderBottom: '1px solid var(--a-line, #e2eaf5)' }}>
+            <span className="ab-avatar-badge" style={{ width: 52, height: 52, fontSize: 17, borderRadius: 14 }} aria-hidden="true">
+              {getStaffInitials(displayName)}
+            </span>
+            <div style={{ flex: 1, minWidth: 180 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <h2 style={{ margin: 0, fontSize: 18 }}>{displayName}</h2>
+                <span className={'owner-state ' + (active ? 'active' : '')}>{active ? 'Active' : 'Inactive'}</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 6 }}>
+                <span className="ab-activity-pill is-loyal">
+                  <FiShield size={11} aria-hidden="true" /> {roleLabel(picked.role)}
+                </span>
+                {picked.email && (
+                  <span className="mgmt-sub" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <FiMail size={12} aria-hidden="true" /> {picked.email}
+                  </span>
+                )}
+                {picked.phone && (
+                  <span className="mgmt-sub" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <FiPhone size={12} aria-hidden="true" /> {picked.phone}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {isOperationsStaff ? (
+            <>
+              <div className="mgmt-stats" style={{ marginTop: 14 }}>
+                <div className="mgmt-stat"><div className="mgmt-stat-top"><span>Assigned Orders</span><FiBriefcase /></div><strong className="tnum">{assigned.length}</strong></div>
+                <div className="mgmt-stat"><div className="mgmt-stat-top"><span>Finished / Ready</span><FiCheckCircle /></div><strong className="tnum">{finished}</strong></div>
+              </div>
+              <div className="mgmt-section-title"><h2><FiActivity /> Operational Workload</h2></div>
+              <p className="mgmt-sub">{assigned.length} assigned order(s); {finished} ready or completed across station refills and deliveries.</p>
+            </>
+          ) : (
+            <p className="mgmt-sub" style={{ marginTop: 14 }}>
+              {picked.role === 'owner'
+                ? 'Full station ownership access: analytics, financial verification, team access, product catalog, and system settings.'
+                : 'Station supervision access: operations oversight, order verification, cash remittance, staff monitoring, and sales reporting.'}
+            </p>
+          )}
+
+          <div className="owner-actions" style={{ marginTop: 14 }}>
+            {picked.role !== 'owner' && active && (
+              <button
+                className="mgmt-btn secondary"
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setResetEmail(picked.email || '');
+                  setError('');
+                  setResetModalOpen(true);
+                }}
+              >
+                <FiKey /> Reset Password
+              </button>
+            )}
+            <button
+              className="mgmt-btn secondary"
+              type="button"
+              disabled={busy}
+              onClick={() => updateEmployee(picked.id, { active: !active }, `Employee ${displayName} ${active ? 'deactivated' : 'reactivated'}.`)}
+            >
+              {active ? 'Deactivate Account' : 'Reactivate Account'}
+            </button>
+            <button className="mgmt-btn secondary" type="button" disabled={busy} onClick={() => setAdvanced((value) => !value)}>
+              {advanced ? 'Hide Role' : 'Edit Role'}
+            </button>
+          </div>
+
+          {advanced && (
+            <div className="mgmt-formgrid" style={{ marginTop: 12 }}>
+              <div className="mgmt-field">
+                <label htmlFor="employee-edit-role">Role</label>
+                <select
+                  id="employee-edit-role"
+                  value={picked.role}
+                  disabled={busy}
+                  onChange={(event) => updateEmployee(picked.id, { role: event.target.value }, `Employee ${displayName} role updated to ${roleLabel(event.target.value)}.`)}
+                >
+                  <option value="owner">Owner / Admin</option>
+                  <option value="manager">Manager</option>
+                  <option value="staff">Staff / Operations</option>
+                </select>
+              </div>
+            </div>
+          )}
         </div>
-        <p className="mgmt-sub">A new temporary password will replace the current one and be sent to this employee. They must change it at their next sign-in.</p>
-        <button className="mgmt-btn secondary" type="submit" disabled={busy || !managementDataAdapter.isSupabase || !resetEmail.trim()}>{busy ? 'Sending…' : 'Generate & Send Temporary Password'}</button>
-        {!managementDataAdapter.isSupabase && <p className="mgmt-notice" role="status">Password resets require the Supabase backend.</p>}
-      </form>}
-      <div className="owner-actions">
-        <button className="mgmt-btn secondary" type="button" disabled={busy} onClick={() => updateEmployee(picked.id, { active: !isEmployeeActive(picked) }, `Employee ${picked.fullName || picked.name} ${isEmployeeActive(picked) ? 'deactivated' : 'reactivated'}.`)}>
-          {isEmployeeActive(picked) ? 'Deactivate Account' : 'Reactivate Account'}
-        </button>
-        <button className="mgmt-btn secondary" type="button" disabled={busy} onClick={() => setAdvanced((value) => !value)}>{advanced ? 'Hide' : 'Edit'} Role</button>
-      </div>
-      {advanced && <div className="mgmt-formgrid" style={{ marginTop: 12 }}>
-        <div className="mgmt-field">
-          <label htmlFor="employee-edit-role">Role</label>
-          <select id="employee-edit-role" value={picked.role} disabled={busy} onChange={(event) => updateEmployee(picked.id, { role: event.target.value }, `Employee ${picked.fullName || picked.name} role updated to ${roleLabel(event.target.value)}.`)}>
-            <option value="owner">Owner / Admin</option>
-            <option value="manager">Manager</option>
-            <option value="staff">Staff / Operations</option>
-          </select>
+      );
+    })()}
+
+    {resetModalOpen && picked && (
+      <div className="mgmt-drawer" role="presentation" onClick={() => !busy && setResetModalOpen(false)}>
+        <div
+          className="mgmt-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Reset employee password"
+          style={{ maxWidth: 440, borderRadius: 20 }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="mgmt-sheet-head">
+            <h2 style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <FiKey size={18} aria-hidden="true" /> Reset Employee Password
+            </h2>
+            <button type="button" className="mgmt-icobtn" aria-label="Close password reset modal" disabled={busy} onClick={() => setResetModalOpen(false)}>
+              <FiX />
+            </button>
+          </div>
+          <form onSubmit={resetTemporaryPassword} style={{ display: 'grid', gap: 12 }}>
+            <p className="mgmt-sub" style={{ margin: 0 }}>
+              Send a new temporary password for <strong>{picked.fullName || picked.name}</strong>. Their workspace will lock until they set a private password on next sign-in.
+            </p>
+            <div className="mgmt-field" style={{ margin: 0 }}>
+              <label htmlFor="employee-reset-email">Confirm employee email address</label>
+              <input
+                id="employee-reset-email"
+                type="email"
+                required
+                value={resetEmail}
+                onChange={(event) => setResetEmail(event.target.value)}
+                autoComplete="off"
+              />
+            </div>
+            {error && <p className="mgmt-notice" role="alert" style={{ margin: 0 }}>{error}</p>}
+            {!managementDataAdapter.isSupabase && (
+              <p className="mgmt-notice" role="status" style={{ margin: 0 }}>Password resets require the Supabase backend.</p>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+              <button type="button" className="mgmt-btn secondary" disabled={busy} onClick={() => setResetModalOpen(false)}>
+                Cancel
+              </button>
+              <button className="mgmt-btn" type="submit" disabled={busy || !managementDataAdapter.isSupabase || !resetEmail.trim()}>
+                <FiMail /> {busy ? 'Sending…' : 'Send Temporary Password'}
+              </button>
+            </div>
+          </form>
         </div>
-      </div>}
-    </div>}
+      </div>
+    )}
   </>;
 }

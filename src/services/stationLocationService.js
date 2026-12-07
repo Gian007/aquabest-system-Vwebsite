@@ -1,6 +1,6 @@
 // Admin-Editable AquaBest Station Map Pin Service
 // Default: Milan Residenze Fairview (628 Quirino Hwy cor. Maligaya Dr, Fairview, QC 1118).
-// Persists to Supabase `business_settings` (`key = 'station_location'`) with localStorage sync.
+// Persists to Supabase `business_settings` (`setting_key = 'station_location'`) with localStorage sync.
 
 import { supabase, supabaseConfigured } from './supabaseClient.js';
 import {
@@ -19,11 +19,11 @@ export async function loadStationLocation() {
   try {
     const { data, error } = await supabase
       .from('business_settings')
-      .select('value')
-      .eq('key', STATION_SETTINGS_KEY)
+      .select('setting_value')
+      .eq('setting_key', STATION_SETTINGS_KEY)
       .maybeSingle();
-    if (!error && data?.value) {
-      return saveLocalStationLocation(data.value);
+    if (!error && data?.setting_value) {
+      return saveLocalStationLocation(data.setting_value);
     }
   } catch {
     // Fall back to local cache or Milan Residenze default
@@ -38,12 +38,12 @@ export async function saveStationLocation(location, actorName = 'Owner / Super A
     try {
       await supabase.from('business_settings').upsert(
         {
-          key: STATION_SETTINGS_KEY,
-          value: normalized,
+          setting_key: STATION_SETTINGS_KEY,
+          setting_value: normalized,
           updated_by_name: actorName,
           updated_at: new Date().toISOString()
         },
-        { onConflict: 'key' }
+        { onConflict: 'setting_key' }
       );
     } catch {
       // Keep local update safely if offline or table not yet migrated

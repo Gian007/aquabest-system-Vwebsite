@@ -33,7 +33,33 @@ import DateRangeSelector from './DateRangeSelector.jsx';
 import EmployeeDirectory from './EmployeeDirectory.jsx';
 import ProductCatalog from './ProductCatalog.jsx';
 import AdminStationPinEditor from '../components/AdminStationPinEditor.jsx';
+import AdminDeliveryFeeCard from '../components/AdminDeliveryFeeCard.jsx';
+import DailySummaryReminderCard from '../components/DailySummaryReminderCard.jsx';
 import SalesReports from './SalesReports.jsx';
+import { buildPaymentPendingByDate, isOrderCancelled } from '../utils/orderStatusWorkflow.js';
+
+const buildSmoothOwnerArea = (pts, baselineY, minY) => {
+ if (!pts.length) return { lineD: '', areaD: '' };
+ if (pts.length === 1) return { lineD: `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`, areaD: '' };
+ const tension = 0.22;
+ let lineD = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+ for (let i = 0; i < pts.length - 1; i += 1) {
+  const p0 = pts[Math.max(0, i - 1)];
+  const p1 = pts[i];
+  const p2 = pts[i + 1];
+  const p3 = pts[Math.min(pts.length - 1, i + 2)];
+  const segMinY = Math.max(minY, Math.min(p1.y, p2.y));
+  const segMaxY = Math.min(baselineY, Math.max(p1.y, p2.y));
+  const clampY = (y) => Math.max(segMinY, Math.min(segMaxY, y));
+  const cp1x = p1.x + (p2.x - p0.x) * tension;
+  const cp1y = clampY(p1.y + (p2.y - p0.y) * tension);
+  const cp2x = p2.x - (p3.x - p1.x) * tension;
+  const cp2y = clampY(p2.y - (p3.y - p1.y) * tension);
+  lineD += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+ }
+ const areaD = `${lineD} L ${pts[pts.length - 1].x.toFixed(1)} ${baselineY.toFixed(1)} L ${pts[0].x.toFixed(1)} ${baselineY.toFixed(1)} Z`;
+ return { lineD, areaD };
+};
 
 // Only Owner-specific pages. POS, Orders, Delivery, Inventory and Payments reuse Manager pages.
 function Title({eyebrow,title,description}){return <div className="mgmt-heading"><div className="overline">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>}
@@ -68,6 +94,7 @@ export default function OwnerOperations({
  const [auditSearch,setAuditSearch]=useState('');
  const [verification,setVerification]=useState([]);
  const [approvals,setApprovals]=useState([]);
+ const [payVerifyDate,setPayVerifyDate]=useState('all');
  const [auditFilter,setAuditFilter]=useState('All');
  const [staffOrders,setStaffOrders]=useState(()=>readList(STAFF_ORDERS_KEY));
  const [staffTrips,setStaffTrips]=useState(()=>readList(STAFF_TRIPS_KEY));
@@ -241,15 +268,77 @@ export default function OwnerOperations({
   return dates.length?dates[dates.length-1]:null;
  },[orders]);
 
- const unpaidOrders=orders.filter(o=>o.paymentStatus==='Unpaid'&&o.status!=='Cancelled');
+ const unpaidOrders=orders.filter(o=>o.paymentStatus==='Unpaid'&&!isOrderCancelled(o));
  const outstanding=unpaidOrders.reduce((n,o)=>n+(Number(o.amount)||0),0);
  const remittance=trips.reduce((n,t)=>n+(t.remittance==='Awaiting Remittance'?t.collectedCash||0:0),0);
- const pendingElectronic=trips.filter(t=>t.paymentStatus==='Pending Verification'&&!verification.includes(t.id));
+ const pendingElectronic=useMemo(()=>{
+  const fromTrips=trips
+   .filter(t=>t.paymentStatus==='Pending Verification'&&!verification.includes(t.id))
+   .map(t=>({
+    id:t.id,
+    orderId:t.orderId||t.id,
+    customer:t.customer,
+    paymentMethod:t.paymentMethod||'GCash',
+    amount:Number(t.amount)||0,
+    reference:t.reference||'',
+    date:String(t.date||todayStr).slice(0,10)
+   }));
+  const seenOrderIds=new Set(fromTrips.map(x=>x.orderId));
+  const fromOrders=orders
+   .filter(o=>!isOrderCancelled(o)&&o.paymentStatus==='Pending Verification'&&!seenOrderIds.has(o.id)&&!verification.includes('ORD-'+o.id))
+   .map(o=>({
+    id:'ORD-'+o.id,
+    orderId:o.id,
+    customer:o.customer,
+    paymentMethod:o.paymentMethod||'GCash',
+    amount:Number(o.amount)||0,
+    reference:o.reference||'',
+    date:String(o.date||o.business_date||String(o.created_at||o.createdAt||'').slice(0,10)||todayStr).slice(0,10)
+   }));
+  return [...fromOrders,...fromTrips];
+ },[orders,trips,verification,todayStr]);
+ const pendingCashRemittance=useMemo(()=>{
+  const fromTrips=trips
+   .filter(t=>t.remittance==='Awaiting Remittance')
+   .map(t=>({
+    id:t.id,
+    orderId:t.orderId||t.id,
+    driver:t.driver||'Rider',
+    customer:t.customer||'',
+    collectedCash:Number(t.collectedCash)||0,
+    date:String(t.date||todayStr).slice(0,10)
+   }));
+  const seenOrderIds=new Set(fromTrips.map(x=>x.orderId));
+  const fromOrders=orders
+   .filter(o=>!isOrderCancelled(o)&&String(o.paymentMethod||'Cash').toLowerCase()==='cash'&&o.status==='Delivered'&&o.paymentStatus!=='Paid'&&!seenOrderIds.has(o.id))
+   .map(o=>({
+    id:'COD-'+o.id,
+    orderId:o.id,
+    driver:o.deliveredBy||o.assigned||'Rider',
+    customer:o.customer||'',
+    collectedCash:Number(o.amount)||0,
+    date:String(o.date||o.business_date||String(o.created_at||o.createdAt||'').slice(0,10)||todayStr).slice(0,10)
+   }));
+  return [...fromTrips,...fromOrders];
+ },[orders,trips,todayStr]);
+ const paymentPendingByDate=useMemo(()=>buildPaymentPendingByDate(orders,trips),[orders,trips]);
+ const verifyDatePills=useMemo(()=>{
+  const set=new Set();
+  for(let i=0;i<7;i+=1){
+   const d=new Date(`${todayStr}T12:00:00`);
+   d.setDate(d.getDate()-i);
+   set.add(d.toLocaleDateString('en-CA'));
+  }
+  paymentPendingByDate.forEach((_val,dateKey)=>set.add(dateKey));
+  return [...set].sort((a,b)=>b.localeCompare(a)).slice(0,12);
+ },[todayStr,paymentPendingByDate]);
+ const visiblePendingElectronic=payVerifyDate==='all'?pendingElectronic:pendingElectronic.filter(x=>x.date===payVerifyDate);
+ const visiblePendingCash=payVerifyDate==='all'?pendingCashRemittance:pendingCashRemittance.filter(x=>x.date===payVerifyDate);
  const activity=orders.length+trips.length;
- const operationalQueue=(isDemoMode&&staffOrders.length)?staffOrders:orders.filter(o=>o.source!=='Walk-in'&&o.service!=='Walk-in').map(o=>{
+ const operationalQueue=(isDemoMode&&staffOrders.length)?staffOrders:orders.filter(o=>o.source!=='Walk-in'&&o.service!=='Walk-in'&&!isOrderCancelled(o)).map(o=>{
   const isCollect=o.service==='Collect & Return (Same Bottles)';
   const isPickup=o.service==='Drop-off for Later Pickup'||o.service==='Pickup';
-  const stage=o.status==='Pending Confirmation'?'waiting':o.status==='Confirmed'?(isCollect?'collection':'pending'):o.status==='Preparing'?'refilling':o.status==='Ready'?(isPickup?'pickup':'ready'):o.status==='Out for Delivery'?'out':o.status==='Delivered'?'delivered':o.status==='Completed'?'picked':o.status==='Cancelled'?'failed':'pending';
+  const stage=o.status==='Pending Confirmation'?'waiting':o.status==='Confirmed'?(isCollect?'collection':'pending'):o.status==='Preparing'?'refilling':o.status==='Ready'?(isPickup?'pickup':'ready'):o.status==='Out for Delivery'?'out':o.status==='Delivered'?'delivered':o.status==='Completed'?'picked':'pending';
   return {...o,stage};
  });
  const pendingCollection=operationalQueue.filter(o=>o.stage==='collection').length;
@@ -464,12 +553,19 @@ export default function OwnerOperations({
           y:145-(pt.revenue/chartMax)*115,
           pt
          }));
-         const d=pts.map((p,i)=>`${i===0?'M':'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+         const {lineD,areaD}=buildSmoothOwnerArea(pts,145,28);
          return <>
+          <defs>
+           <linearGradient id="owner-rev-area-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#244ea3" stopOpacity="0.24"/>
+            <stop offset="100%" stopColor="#244ea3" stopOpacity="0.02"/>
+           </linearGradient>
+          </defs>
           {pts.map((p,i)=>p.pt.isClosed?(
            <rect key={'closed-'+i} x={p.x-16} y="28" width="32" height="118" rx="4" fill="rgba(148,163,184,0.14)"/>
           ):null)}
-          {pts.length>1&&<path d={d} fill="none" stroke="#244ea3" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>}
+          {pts.length>1&&areaD&&<path d={areaD} fill="url(#owner-rev-area-grad)" stroke="none"/>}
+          {pts.length>1&&<path d={lineD} fill="none" stroke="#244ea3" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>}
           {pts.map((p,i)=>(
            <g key={i}>
             {showLabel(i)&&<text x={p.x} y="164" textAnchor="middle" fontSize="9" fill={p.pt.isClosed?'#94a3b8':'#64748d'}>{p.pt.label}</text>}
@@ -821,12 +917,62 @@ export default function OwnerOperations({
  {page==='reports'&&<SalesReports orders={orders} expenses={expenses} setExpenses={setExpenses} onNotice={record} isOwner/>}
  {page==='employees'&&<EmployeeDirectory initialEmployees={employees} orders={orders} onEvent={record}/>}
  {page==='approvals'&&<>
-  <Title eyebrow="Payment review" title="Payment Verification" description="Check submitted GCash, BPI, and BDO references and cash received from drivers."/>
+  <Title eyebrow="Payment review" title="Payment Verification" description="Check submitted GCash, BPI, and BDO references and cash received from drivers. Red dots mark dates with pending verification or unremitted COD."/>
+  <DailySummaryReminderCard orders={orders} trips={trips} roleLabel="Owner / Admin & Manager"/>
+
+  <div className="mgmt-card" style={{marginBottom:14}}>
+   <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,flexWrap:'wrap',marginBottom:10}}>
+    <strong style={{fontSize:13,color:'var(--a-navy)',display:'inline-flex',alignItems:'center',gap:6}}>
+     <FiCalendar size={14} aria-hidden="true"/> Verification Date Filter
+    </strong>
+    <span className="mgmt-sub" style={{display:'inline-flex',alignItems:'center',gap:6}}>
+     <span className="ab-red-dot" aria-hidden="true"/> Red dot = pending digital proof or unremitted COD
+    </span>
+   </div>
+   <div className="ab-pay-date-strip" role="group" aria-label="Filter verification by date">
+    <button
+     type="button"
+     className={'ab-pay-date-pill'+(payVerifyDate==='all'?' is-active':'')}
+     onClick={()=>setPayVerifyDate('all')}
+    >
+     All Pending
+     {(pendingElectronic.length+pendingCashRemittance.filter(x=>!approvals.includes(x.id)).length)>0&&(
+      <span className="ab-red-dot" aria-label="Has pending payments"/>
+     )}
+    </button>
+    {verifyDatePills.map(dateKey=>{
+     const info=paymentPendingByDate.get(dateKey);
+     const hasPending=Boolean(info&&info.totalPending>0);
+     const label=dateKey===todayStr?'Today':new Date(`${dateKey}T12:00:00`).toLocaleDateString('en-PH',{month:'short',day:'numeric'});
+     return (
+      <button
+       type="button"
+       key={dateKey}
+       className={'ab-pay-date-pill'+(payVerifyDate===dateKey?' is-active':'')}
+       onClick={()=>setPayVerifyDate(dateKey)}
+       title={hasPending?`${info.pendingDigital} digital + ${info.pendingCod} COD pending on ${dateKey}`:`No pending payments on ${dateKey}`}
+      >
+       <span>{label}</span>
+       {hasPending&&<span className="ab-red-dot" aria-label={`${info.totalPending} pending on ${dateKey}`}/>}
+       {hasPending&&<span className="tnum" style={{fontSize:10,opacity:.85}}>({info.totalPending})</span>}
+      </button>
+     );
+    })}
+    <input
+     type="date"
+     aria-label="Choose custom verification date"
+     value={payVerifyDate==='all'?'':payVerifyDate}
+     onChange={e=>setPayVerifyDate(e.target.value||'all')}
+     style={{minHeight:38,border:'1px solid #cddbee',borderRadius:10,padding:'5px 10px',fontSize:12,fontWeight:700}}
+    />
+   </div>
+  </div>
+
   <div className="mgmt-notice">A reference number alone does not prove payment. Check the actual AquaBest account or physically count cash before acknowledging any transaction.</div>
   <div className="mgmt-section-title"><h2>Digital Payments (GCash, BPI &amp; BDO)</h2></div>
-  <div className="mgmt-card">{pendingElectronic.length?pendingElectronic.map(t=><div className="mgmt-row" key={t.id}><div><strong className="mgmt-row-title ab-order-title">{formatOrderTitle(t.customer,t.orderId)}</strong><p className="mgmt-sub">{formatPaymentMethodLabel(t.paymentMethod)} · {formatMoney(t.amount)} · Ref: {t.reference||'Missing'}</p><p className="mgmt-sub">Status: Pending verification</p></div><button className="mgmt-btn secondary" onClick={()=>{setVerification(old=>[...old,t.id]);record('Reviewed electronic payment proof for '+formatOrderTitle(t.customer,t.orderId))}}>Mark Reviewed</button></div>):<div className="owner-empty"><FiCreditCard size={22}/><strong>No pending digital payment proofs</strong><p>Submitted GCash, BPI, or BDO references appear here for verification.</p></div>}</div>
+  <div className="mgmt-card">{visiblePendingElectronic.length?visiblePendingElectronic.map(t=><div className="mgmt-row" key={t.id}><div><strong className="mgmt-row-title ab-order-title">{formatOrderTitle(t.customer,t.orderId)}</strong><p className="mgmt-sub">{formatPaymentMethodLabel(t.paymentMethod)} · <span className="tnum">{formatMoney(t.amount)}</span> · Ref: {t.reference||'Missing'} · <span className="tnum">{t.date}</span></p><p className="mgmt-sub">Status: Pending verification</p></div><button type="button" className="mgmt-btn secondary" onClick={()=>{setVerification(old=>[...old,t.id]);record('Reviewed electronic payment proof for '+formatOrderTitle(t.customer,t.orderId))}}>Mark Reviewed</button></div>):<div className="owner-empty"><FiCreditCard size={22}/><strong>No pending digital payment proofs{payVerifyDate!=='all'?` for ${payVerifyDate}`:''}</strong><p>Submitted GCash, BPI, or BDO references appear here for verification.</p></div>}</div>
   <div className="mgmt-section-title"><h2>Cash Collected by Drivers</h2></div>
-  <div className="mgmt-card">{trips.filter(t=>t.remittance==='Awaiting Remittance').length?trips.filter(t=>t.remittance==='Awaiting Remittance').map(t=><div className="mgmt-row" key={t.id}><div><strong className="mgmt-row-title ab-order-title">{formatOrderTitle(t.driver,t.orderId)}</strong><p className="mgmt-sub">{formatMoney(t.collectedCash||0)} collected · Pending handover</p></div><button className="mgmt-btn secondary" disabled={approvals.includes(t.id)} onClick={()=>{setApprovals(old=>[...old,t.id]);record('Reviewed pending cash remittance for '+formatOrderTitle(t.driver,t.orderId))}}>{approvals.includes(t.id)?'Reviewed':'Mark Reviewed'}</button></div>):<div className="owner-empty"><PesoIcon size={22}/><strong>No cash awaiting remittance</strong><p>Driver COD collections will be listed here when pending handover.</p></div>}</div>{demo}
+  <div className="mgmt-card">{visiblePendingCash.length?visiblePendingCash.map(t=><div className="mgmt-row" key={t.id}><div><strong className="mgmt-row-title ab-order-title">{formatOrderTitle(t.driver,t.orderId)}</strong><p className="mgmt-sub"><span className="tnum">{formatMoney(t.collectedCash||0)}</span> collected · {t.customer?`${t.customer} · `:''}Pending handover · <span className="tnum">{t.date}</span></p></div><button type="button" className="mgmt-btn secondary" disabled={approvals.includes(t.id)} onClick={()=>{setApprovals(old=>[...old,t.id]);record('Reviewed pending cash remittance for '+formatOrderTitle(t.driver,t.orderId))}}>{approvals.includes(t.id)?'Reviewed':'Mark Reviewed'}</button></div>):<div className="owner-empty"><PesoIcon size={22}/><strong>No cash awaiting remittance{payVerifyDate!=='all'?` for ${payVerifyDate}`:''}</strong><p>Driver COD collections will be listed here when pending handover.</p></div>}</div>{demo}
  </>}
  {page==='products'&&<ProductCatalog onEvent={record}/>}
  {page==='settings'&&<>
@@ -913,8 +1059,12 @@ export default function OwnerOperations({
     <button type="button" className="mgmt-btn secondary" onClick={()=>go('products')}>Manage Products &amp; Prices</button>
     <button type="button" className="mgmt-btn secondary" onClick={()=>go('payment-settings')}>Payment Settings</button>
    </div>
-   <p className="mgmt-sub">Active Schedule: <strong>{scheduleSummary.fullSummary}</strong> · Default delivery fee: {formatMoney(schedule.deliveryFee)}</p>
+   <p className="mgmt-sub">Active Schedule: <strong>{scheduleSummary.fullSummary}</strong> · Low-stock threshold: {schedule.lowStock}</p>
   </div>
+  <AdminDeliveryFeeCard
+    actorName="Owner / Super Admin"
+    onSaved={(msg) => onNotice(msg)}
+  />
   <AdminStationPinEditor actorName="Owner / Super Admin" onSaved={(saved)=>onNotice(`Station map pin updated to ${saved.name} (${saved.latitude.toFixed(5)}, ${saved.longitude.toFixed(5)}).`)} />
   {demo}
  </>}

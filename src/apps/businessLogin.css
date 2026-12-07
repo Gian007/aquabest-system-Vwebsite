@@ -49,7 +49,8 @@
 .business-auth-input input::placeholder{color:#9aa7b9}
 .business-auth-password-label{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:23px 0 9px}
 .business-auth-password-label label{margin:0!important}
-.business-auth-text-button,.business-auth-demo-toggle{border:0;background:transparent;color:var(--a-primary);font-size:12px;font-weight:750;padding:5px 0}
+.business-auth-text-button,.business-auth-demo-toggle{border:0;background:transparent;color:var(--a-primary);font-size:12.5px;font-weight:750;padding:0;text-decoration:none}
+.business-auth-text-button:hover,.business-auth-demo-toggle:hover{text-decoration:underline}
 .business-auth-eye{border:0;background:transparent;padding:0 15px;align-self:stretch;color:var(--a-primary);font-size:12px;font-weight:750}
 .business-auth-button{margin-top:27px;width:100%;min-height:52px;border:0;border-radius:12px;background:var(--a-primary);color:#fff;font-size:14px;font-weight:800;transition:background .2s}
 .business-auth-button:hover{background:#183c84}

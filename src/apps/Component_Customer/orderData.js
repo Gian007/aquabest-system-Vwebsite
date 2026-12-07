@@ -1,57 +1,51 @@
-import bottle25 from '../../assets/WaterBottleSize/bottle_2.5.png';
-import bottle5 from '../../assets/WaterBottleSize/bottle_5.png';
-import bottle5Round from '../../assets/WaterBottleSize/bottle_5_round.png';
 import {
-  AQUABEST_PRODUCTS,
   DEMO_PRICES,
   DEMO_PURCHASE_PRICES,
   formatMoney,
   getCatalogUnitPrice
 } from '../../data/managerDemo.js';
+import { OFFICIAL_SEED_CATALOG, getCatalogItemPrice } from '../../data/officialProductCatalog.js';
 import { normalizePaymentMethodKey } from '../../services/paymentConfigService.js';
 
 export const CUSTOMER_REFILL_PRICES = Object.freeze({ ...DEMO_PRICES });
 export const CUSTOMER_PURCHASE_PRICES = Object.freeze({ ...DEMO_PURCHASE_PRICES });
 
-const PRODUCT_IMAGES = {
-  purified_round5: bottle5Round,
-  purified_slim5: bottle5,
-  alkaline5: bottle25,
-  ayala_commercial5: bottle5Round,
-  round5: bottle5Round,
-  slim5: bottle5,
-  slim25: bottle25
-};
-
-export const bottleOptions = AQUABEST_PRODUCTS.map((p) => ({
+export const bottleOptions = OFFICIAL_SEED_CATALOG.map((p) => ({
   id: p.id,
-  name: p.label,
+  name: p.name,
+  label: p.label,
+  waterType: p.waterType,
+  sizeLabel: p.sizeLabel,
+  containerType: p.containerType,
   shape: p.shape,
   description: p.description,
   category: p.category,
-  image: PRODUCT_IMAGES[p.id] || bottle5Round,
+  image: '',
+  displayImage: '',
+  price: p.refillPrice,
   refillPrice: p.refillPrice,
-  purchasePrice: p.purchasePrice
+  purchasePrice: p.purchasePrice,
+  bottlePrice: p.bottlePrice
 }));
 
 export const BOTTLE_OWNERSHIP_CHOICES = Object.freeze([
   {
     id: 'own',
-    label: 'Customer-Owned Gallon',
-    shortLabel: 'Own Gallon (Refill)',
-    detail: 'Refill your own clean 5-gallon container (₱45 Purified / ₱65 Alkaline).'
+    label: 'Customer-Owned Container (Refill Only)',
+    shortLabel: 'Own Container (Refill)',
+    detail: 'Refill Only rates applied per water type & size (5 Gal, 1 L, 500 ml, 350 ml).'
   },
   {
     id: 'lent',
     label: 'Store-Owned Lent / Borrowed',
     shortLabel: 'Borrow Store Gallon',
-    detail: 'Borrow an AquaBest 5-gallon container (refill rate; tracked for return).'
+    detail: 'Borrow an AquaBest 5-gallon container (Refill Only rate; tracked for return).'
   },
   {
     id: 'sold',
-    label: 'Store-Owned New Bottle + Water',
-    shortLabel: 'Buy New Gallon + Water',
-    detail: 'Purchase a brand-new filled container (₱180 Purified / ₱200 Alkaline).'
+    label: 'Refill with Bottle (New Bottle + Water)',
+    shortLabel: 'New Bottle + Water',
+    detail: 'Refill with Bottle rates applied per water type & container size.'
   }
 ]);
 
@@ -115,17 +109,22 @@ export const CUSTOMER_PAYMENT_METHODS = Object.freeze([
   }
 ]);
 
-export const getUnitPrice = (sizeId, ownership = 'own', arrangement = 'refill') =>
-  getCatalogUnitPrice(sizeId, ownership, arrangement);
-
-export const calculateLineTotal = (sizeId, quantity, ownership = 'own', arrangement = 'refill') => {
-  const qty = Math.max(0, Number(quantity) || 0);
-  return qty * getUnitPrice(sizeId, ownership, arrangement);
+export const getUnitPrice = (sizeId, ownership = 'own', arrangement = 'refill', products = null) => {
+  if (Array.isArray(products) && products.length) {
+    const found = products.find((p) => p.id === sizeId);
+    if (found) return getCatalogItemPrice(found, ownership, arrangement);
+  }
+  return getCatalogUnitPrice(sizeId, ownership, arrangement);
 };
 
-export const calculateOrderTotal = (quantities = {}, ownership = 'own', arrangement = 'refill', deliveryFee = 0) => {
+export const calculateLineTotal = (sizeId, quantity, ownership = 'own', arrangement = 'refill', products = null) => {
+  const qty = Math.max(0, Number(quantity) || 0);
+  return qty * getUnitPrice(sizeId, ownership, arrangement, products);
+};
+
+export const calculateOrderTotal = (quantities = {}, ownership = 'own', arrangement = 'refill', deliveryFee = 0, products = null) => {
   const itemsTotal = Object.entries(quantities).reduce(
-    (sum, [sizeId, qty]) => sum + calculateLineTotal(sizeId, qty, ownership, arrangement),
+    (sum, [sizeId, qty]) => sum + calculateLineTotal(sizeId, qty, ownership, arrangement, products),
     0
   );
   const fee = Math.max(0, Number(deliveryFee) || 0);

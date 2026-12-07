@@ -3,6 +3,7 @@ import { FiArrowRight, FiDroplet, FiShield, FiActivity, FiMapPin, FiAlertTriangl
 import NavBarCustomer from './Component_Customer/navBarCustomer.jsx';
 import CustomerAccountManagement from './Component_Customer/CustomerAccountManagement.jsx';
 import CustomerOnboarding from './Component_Customer/CustomerOnboarding.jsx';
+import PublicLandingPage from './PublicLandingPage.jsx';
 import OrderWaterStep1 from './Component_Customer/OrderWaterStep1.jsx';
 import OrderDetailsStep2 from './Component_Customer/OrderDetailsStep2.jsx';
 import ReviewOrderStep3 from './Component_Customer/ReviewOrderStep3.jsx';
@@ -19,8 +20,11 @@ import {
   getDynamicUnitPrice,
   subscribeProductCatalog
 } from '../services/productCatalogService.js';
-import { canCustomerPlaceOrder, getCustomerSession, signOutCustomer, updateCustomerAddress, updateCustomerProfile } from '../services/customerAuth.js';
-import CustomerLocationPinPicker from '../components/CustomerLocationPinPicker.jsx';
+import { canCustomerPlaceOrder, formatPhoneE164PH, getCustomerSession, signOutCustomer, updateCustomerAddress, updateCustomerProfile } from '../services/customerAuth.js';
+import { computeAutoDeliveryFee, loadLocalDeliveryFeeConfig } from '../services/deliveryFeeService.js';
+import SmartAddressFields from '../components/SmartAddressFields.jsx';
+import { formatStructuredAddress, validateStructuredAddress } from '../utils/stationMapConfig.js';
+import { supabase, supabaseConfigured } from '../services/supabaseClient.js';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
@@ -46,40 +50,59 @@ const getCustomerOrdersKey = (customer) => {
   return ownerKey ? `${CUSTOMER_ORDERS_KEY}:${String(ownerKey).replace(/[^a-zA-Z0-9@._-]/g, '_')}` : null;
 };
 const tips = [
-  'Keep drinking water within reach throughout your day.',
-  'Wash reusable 5-gallon containers regularly and keep caps sealed.',
-  'Add your unit or gallon label (e.g. T9-111) so riders return your exact containers.'
+  'Keep drinking water within reach throughout your day — aim for 8+ glasses for steady energy and focus.',
+  'Wash reusable 5-gallon containers regularly and keep hygienic caps tightly sealed after every refill.',
+  'Add your unit or gallon label (e.g. T9-111) so riders always return your exact sanitized containers.',
+  'Store 5-gallon bottles in a cool, shaded indoor corner away from direct sunlight to keep water crisp.',
+  'Sanitize water dispenser spigots and drip trays every 2 to 4 weeks for consistently fresh-tasting pours.',
+  'Schedule refills 1 day ahead during peak weekends or choose Collect & Return so you never run dry.'
 ];
 
-const emptyQuantities = () => ({
-  purified_round5: 0,
-  purified_slim5: 0,
-  alkaline5: 0,
-  ayala_commercial5: 0
-});
+const emptyQuantities = () => ({});
 
-const makeDraft = (customer, quantities = emptyQuantities()) => ({
-  ownership: 'own',
-  arrangement: 'refill',
-  quantities: { ...emptyQuantities(), ...quantities },
-  service: 'pickup-return',
-  deliveryFee: 0,
-  paymentMethod: 'Cash',
-  paymentReference: '',
-  details: {
+const makeDraft = (customer, quantities = emptyQuantities()) => {
+  const initialFee = computeAutoDeliveryFee({
+    isDeliveryOrder: true,
+    locationType: customer?.address?.locationType || 'other',
     address: customer?.address?.street || '',
     barangay: customer?.address?.barangay || 'Fairview',
-    landmark: customer?.address?.landmark || '',
     latitude: customer?.address?.latitude ?? null,
     longitude: customer?.address?.longitude ?? null,
-    gallonLabel: customer?.gallonLabel || '',
-    name: customer?.fullName || '',
-    phone: customer?.phone || '',
-    date: new Date().toLocaleDateString('en-CA'),
-    time: 'Morning (9 AM–12 PM)',
-    notes: ''
-  }
-});
+    config: loadLocalDeliveryFeeConfig()
+  });
+  return {
+    ownership: 'own',
+    arrangement: 'refill',
+    quantities: { ...emptyQuantities(), ...quantities },
+    service: 'pickup-return',
+    deliveryFee: initialFee.fee,
+    deliveryDistanceKm: initialFee.distanceKm,
+    deliveryFeeBreakdown: initialFee.breakdown,
+    paymentMethod: 'Cash',
+    paymentReference: '',
+    details: {
+      locationType: customer?.address?.locationType || 'other',
+      tower: customer?.address?.tower || '',
+      floorNo: customer?.address?.floorNo || '',
+      unitNo: customer?.address?.unitNo || '',
+      businessName: customer?.address?.businessName || '',
+      buildingArea: customer?.address?.buildingArea || '',
+      deliveryInstructions: customer?.address?.deliveryInstructions || '',
+      address: customer?.address?.street || '',
+      barangay: customer?.address?.barangay || 'Fairview',
+      city: customer?.address?.city || 'Quezon City',
+      landmark: customer?.address?.landmark || '',
+      latitude: customer?.address?.latitude ?? null,
+      longitude: customer?.address?.longitude ?? null,
+      gallonLabel: customer?.gallonLabel || '',
+      name: customer?.fullName || '',
+      phone: formatPhoneE164PH(customer?.phone) || customer?.phone || '',
+      date: new Date().toLocaleDateString('en-CA'),
+      time: 'Morning (9 AM–12 PM)',
+      notes: ''
+    }
+  };
+};
 
 const readSavedOrders = (customer) => {
   // Supabase is the source of truth in live mode. Never hydrate another
@@ -106,18 +129,54 @@ const readSavedOrders = (customer) => {
   ) : [];
 };
 
+function resolvePublicAuthRoute() {
+  if (typeof window === 'undefined') return 'landing';
+  const pathname = String(window.location.pathname || '/').replace(/\/+$/, '').toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+  const authParam = String(params.get('auth') || '').trim().toLowerCase();
+  if (pathname === '/login' || pathname === '/signin' || authParam === 'signin' || authParam === 'login') {
+    return 'signin';
+  }
+  if (pathname === '/register' || pathname === '/signup' || authParam === 'signup' || authParam === 'register') {
+    return 'signup';
+  }
+  return 'landing';
+}
+
 export default function CustomerWeb() {
   const [customer, setCustomer] = useState(() => getCustomerSession());
+  const [publicRoute, setPublicRoute] = useState(() => resolvePublicAuthRoute());
   const [showAuthGate, setShowAuthGate] = useState(false);
+  const [recoveryGate, setRecoveryGate] = useState(
+    () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('recovery') === '1'
+  );
   const [addressModalOpen, setAddressModalOpen] = useState(false);
   const [addressDraft, setAddressDraft] = useState({
+    locationType: 'other',
+    tower: '',
+    floorNo: '',
+    unitNo: '',
+    businessName: '',
+    buildingArea: '',
+    deliveryInstructions: '',
     street: '',
     barangay: 'Fairview',
+    city: 'Quezon City',
     landmark: '',
     gallonLabel: '',
     latitude: null,
     longitude: null
   });
+
+  useEffect(() => {
+    if (!supabaseConfigured || !supabase) return undefined;
+    const { data: listener } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setRecoveryGate(true);
+      }
+    });
+    return () => listener.subscription.unsubscribe();
+  }, []);
   const [addressError, setAddressError] = useState('');
   const [savingAddress, setSavingAddress] = useState(false);
   const [page, setPage] = useState('home');
@@ -242,6 +301,8 @@ export default function CustomerWeb() {
                 cancelReason: o.cancelReason || '',
                 cancelledBy: o.cancelledBy || '',
                 cancelledAt: o.cancelledAt || null,
+                preferredDeliveryDate: o.preferredDeliveryDate || null,
+                rescheduleRequestedDate: o.rescheduleRequestedDate || null,
                 processSteps: Array.isArray(o.processSteps) ? o.processSteps : [],
                 service: o.service === 'Collect & Return (Same Bottles)' ? 'pickup-return' : o.service === 'Drop-off for Later Pickup' ? 'dropoff-pickup' : 'delivery',
                 items: o.items || []
@@ -274,11 +335,46 @@ export default function CustomerWeb() {
 
   const scrollTop = () => window.scrollTo(0, 0);
 
+  useEffect(() => {
+    const onPopState = () => setPublicRoute(resolvePublicAuthRoute());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const openPublicAuth = (mode = 'signin') => {
+    const cleanMode = mode === 'signup' ? 'signup' : 'signin';
+    setPublicRoute(cleanMode);
+    if (typeof window !== 'undefined' && window.history?.pushState) {
+      const targetPath = cleanMode === 'signup' ? '/register' : '/login';
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath);
+      }
+    }
+    scrollTop();
+  };
+
+  const backToLanding = () => {
+    setPublicRoute('landing');
+    setShowAuthGate(false);
+    if (typeof window !== 'undefined' && window.history?.pushState) {
+      if (window.location.pathname !== '/' || window.location.search) {
+        window.history.pushState({}, '', '/');
+      }
+    }
+    scrollTop();
+  };
+
   const onOnboard = (next) => {
     setCustomer(next);
     setOrders(readSavedOrders(next));
     prevStatusesRef.current.clear();
     setShowAuthGate(false);
+    setPublicRoute('landing');
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      if (['/login', '/signin', '/register', '/signup'].includes(window.location.pathname.toLowerCase())) {
+        window.history.replaceState({}, '', '/');
+      }
+    }
     setDraft(makeDraft(next));
     setPage('home');
     scrollTop();
@@ -288,6 +384,12 @@ export default function CustomerWeb() {
     await signOutCustomer();
     setCustomer(null);
     setShowAuthGate(false);
+    setPublicRoute('landing');
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      if (window.location.pathname !== '/') {
+        window.history.replaceState({}, '', '/');
+      }
+    }
     setPage('home');
     scrollTop();
   };
@@ -339,7 +441,19 @@ export default function CustomerWeb() {
     try {
       const arrangement = draft.ownership === 'sold' ? 'purchase' : draft.ownership === 'lent' ? 'returnable' : 'refill';
       const delivery = isDelivery(draft.service);
-      const deliveryFee = delivery ? Math.max(0, Number(draft.deliveryFee || 0)) : 0;
+      const liveFeeCalc = computeAutoDeliveryFee({
+        isDeliveryOrder: delivery,
+        locationType: draft.details.locationType || 'other',
+        address: draft.details.address || '',
+        barangay: draft.details.barangay || 'Fairview',
+        latitude: draft.details.latitude ?? null,
+        longitude: draft.details.longitude ?? null,
+        config: loadLocalDeliveryFeeConfig()
+      });
+      const deliveryFee = delivery ? liveFeeCalc.fee : 0;
+      const deliveryDistanceKm = delivery ? liveFeeCalc.distanceKm : null;
+      const deliveryFeeBreakdown = delivery ? liveFeeCalc.breakdown : '';
+      const contactPhone = formatPhoneE164PH(draft.details.phone || customer.phone) || draft.details.phone || customer.phone || '';
       const itemList = Object.entries(draft.quantities)
         .filter(([, quantity]) => Number(quantity) > 0)
         .map(([sizeId, quantity]) => ({
@@ -367,7 +481,7 @@ export default function CustomerWeb() {
       const res = await managementDataAdapter.createOrder({
         customerId: customer.customerRecordId || customer.id,
         customer: draft.details.name.trim() || customer.fullName,
-        phone: customer.phone || draft.details.phone || '',
+        phone: contactPhone,
         address: delivery ? fullAddress : '',
         latitude: delivery ? draft.details.latitude ?? null : null,
         longitude: delivery ? draft.details.longitude ?? null : null,
@@ -377,15 +491,19 @@ export default function CustomerWeb() {
         ownership: draft.ownership,
         arrangement,
         deliveryFee,
+        deliveryDistanceKm,
+        deliveryFeeBreakdown,
         paymentMethod: cleanPaymentMethod,
         paymentStatus: isDigital ? 'Pending Verification' : 'Unpaid',
         reference: draft.paymentReference || '',
         notes: [
           fullAddress,
           `${draft.details.date} · ${draft.details.time}`,
+          delivery && deliveryDistanceKm != null ? `Distance: ${deliveryDistanceKm.toFixed(2)} km` : '',
           draft.details.notes
         ].filter(Boolean).join(' | '),
         date: new Date().toLocaleDateString('en-CA'),
+        preferredDeliveryDate: draft.details.date || new Date().toLocaleDateString('en-CA'),
         items: itemList
       });
 
@@ -393,7 +511,9 @@ export default function CustomerWeb() {
       const order = {
         id: orderId,
         createdAt: new Date().toLocaleDateString('en-CA'),
+        preferredDeliveryDate: draft.details.date || new Date().toLocaleDateString('en-CA'),
         customerId: customer?.customerRecordId || customer?.id,
+        phone: contactPhone,
         gallonLabel: (draft.details.gallonLabel || customer?.gallonLabel || '').trim(),
         address: delivery ? fullAddress : '',
         latitude: delivery ? draft.details.latitude ?? null : null,
@@ -405,6 +525,8 @@ export default function CustomerWeb() {
         ownership: draft.ownership,
         arrangement,
         deliveryFee,
+        deliveryDistanceKm,
+        deliveryFeeBreakdown,
         totalAmount,
         currentStep: 0,
         service: draft.service,
@@ -420,12 +542,47 @@ export default function CustomerWeb() {
     }
   };
 
-  if (!customer || showAuthGate) {
+  if (recoveryGate) {
     return (
       <CustomerOnboarding
         pendingCustomer={customer}
+        initialMode="reset"
+        onComplete={(next) => {
+          setRecoveryGate(false);
+          onOnboard(next);
+        }}
+      />
+    );
+  }
+
+  if (!customer && !showAuthGate) {
+    if (publicRoute === 'signin' || publicRoute === 'signup') {
+      return (
+        <CustomerOnboarding
+          key={publicRoute}
+          pendingCustomer={null}
+          initialMode={publicRoute}
+          onBackToHome={backToLanding}
+          onComplete={onOnboard}
+        />
+      );
+    }
+    return (
+      <PublicLandingPage
+        onSignIn={() => openPublicAuth('signin')}
+        onSignUp={() => openPublicAuth('signup')}
+      />
+    );
+  }
+
+  if (!customer || showAuthGate) {
+    return (
+      <CustomerOnboarding
+        key={showAuthGate && customer && !customer.emailVerified ? 'verify' : 'signin'}
+        pendingCustomer={customer}
         initialMode={showAuthGate && customer && !customer.emailVerified ? 'verify' : 'signin'}
         autoResendVerification={showAuthGate && Boolean(customer && !customer.emailVerified)}
+        onBackToHome={!customer ? backToLanding : null}
         onComplete={onOnboard}
       />
     );
@@ -437,8 +594,16 @@ export default function CustomerWeb() {
   const openAddressModal = () => {
     setAddressError('');
     setAddressDraft({
+      locationType: customer?.address?.locationType || 'other',
+      tower: customer?.address?.tower || '',
+      floorNo: customer?.address?.floorNo || '',
+      unitNo: customer?.address?.unitNo || '',
+      businessName: customer?.address?.businessName || '',
+      buildingArea: customer?.address?.buildingArea || '',
+      deliveryInstructions: customer?.address?.deliveryInstructions || '',
       street: customer?.address?.street || '',
       barangay: customer?.address?.barangay || 'Fairview',
+      city: customer?.address?.city || 'Quezon City',
       landmark: customer?.address?.landmark || '',
       gallonLabel: customer?.gallonLabel || '',
       latitude: customer?.address?.latitude ?? null,
@@ -451,16 +616,35 @@ export default function CustomerWeb() {
     e.preventDefault();
     if (savingAddress) return;
     setAddressError('');
+    const validationErr = validateStructuredAddress(addressDraft);
+    if (validationErr) {
+      setAddressError(validationErr);
+      return;
+    }
+    const formatted = formatStructuredAddress(addressDraft);
     setSavingAddress(true);
     try {
-      const updated = await updateCustomerAddress(customer, addressDraft);
+      const updated = await updateCustomerAddress(customer, {
+        ...formatted,
+        gallonLabel: addressDraft.gallonLabel || formatted.gallonLabel,
+        latitude: addressDraft.latitude,
+        longitude: addressDraft.longitude
+      });
       setCustomer(updated);
       setDraft((prev) => ({
         ...prev,
         details: {
           ...prev.details,
+          locationType: updated.address?.locationType || 'other',
+          tower: updated.address?.tower || '',
+          floorNo: updated.address?.floorNo || '',
+          unitNo: updated.address?.unitNo || '',
+          businessName: updated.address?.businessName || '',
+          buildingArea: updated.address?.buildingArea || '',
+          deliveryInstructions: updated.address?.deliveryInstructions || '',
           address: updated.address?.street || prev.details.address,
           barangay: updated.address?.barangay || prev.details.barangay,
+          city: updated.address?.city || 'Quezon City',
           landmark: updated.address?.landmark || '',
           gallonLabel: updated.gallonLabel || prev.details.gallonLabel,
           latitude: updated.address?.latitude ?? null,
@@ -568,7 +752,7 @@ export default function CustomerWeb() {
 
             <section className="section-block" id="products" aria-labelledby="offer-title">
               <h2 id="offer-title" className="section-title">What We Offer</h2>
-              <p className="panel-hint">Purified 5-Gallon ₱45 · Alkaline 5-Gallon ₱65 · Ayala Commercial ₱45.</p>
+              <p className="panel-hint">Purified, Mineral &amp; Alkaline Water · 5 Gallon, 1 Liter, 500 ml &amp; 350 ml · Refill Only or Refill with Bottle.</p>
               <div className="row g-3">
                 <div className="col-6">
                   <article className="product-card h-100">
@@ -576,7 +760,7 @@ export default function CustomerWeb() {
                       <img className="offer-bottle" src={ownBottle} alt="AquaBest refill my own container service" />
                     </div>
                     <h3>Refill My Container</h3>
-                    <p>₱45 Purified · ₱65 Alkaline refill.</p>
+                    <p>From ₱7 (350 ml) · 5 Gal: ₱40 Mineral, ₱50 Purified, ₱70 Alkaline.</p>
                     <button className="btn add-button" onClick={() => startOrder('own')} type="button">
                       Order Refill <FiArrowRight />
                     </button>
@@ -588,7 +772,7 @@ export default function CustomerWeb() {
                       <img className="offer-bottle" src={buyBottle} alt="AquaBest provided water container service" />
                     </div>
                     <h3>New Gallon + Water</h3>
-                    <p>₱180 Purified · ₱200 Alkaline or Lent.</p>
+                    <p>Refill with Bottle: ₱12–₱25 small bottles · ₱260–₱270 for 5 Gallon.</p>
                     <button className="btn add-button" onClick={() => startOrder('sold')} type="button">
                       Order Container <FiArrowRight />
                     </button>
@@ -658,6 +842,7 @@ export default function CustomerWeb() {
             {step === 2 && (
               <OrderDetailsStep2
                 draft={draft}
+                products={liveProducts}
                 updateDraft={updateDraft}
                 onBack={() => moveStep(1)}
                 onNext={() => moveStep(3)}
@@ -726,60 +911,14 @@ export default function CustomerWeb() {
             </header>
 
             <form className="ab-addr-modal-form" onSubmit={handleSaveAddress}>
-              <div className="ab-addr-grid">
-                <div>
-                  <label htmlFor="saved-addr-street">House / unit / tower and street</label>
-                  <input
-                    id="saved-addr-street"
-                    className="form-control"
-                    value={addressDraft.street}
-                    onChange={(e) => setAddressDraft((p) => ({ ...p, street: e.target.value }))}
-                    placeholder="e.g. Tower 9 Unit 111, Trees Residences"
-                    required
-                    maxLength={150}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="saved-addr-barangay">Barangay / subdivision</label>
-                  <input
-                    id="saved-addr-barangay"
-                    className="form-control"
-                    value={addressDraft.barangay}
-                    onChange={(e) => setAddressDraft((p) => ({ ...p, barangay: e.target.value }))}
-                    placeholder="Fairview, Quezon City"
-                    required
-                    maxLength={80}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="saved-addr-landmark">Landmark (optional)</label>
-                  <input
-                    id="saved-addr-landmark"
-                    className="form-control"
-                    value={addressDraft.landmark}
-                    onChange={(e) => setAddressDraft((p) => ({ ...p, landmark: e.target.value }))}
-                    placeholder="Lobby, gate, or nearest landmark"
-                    maxLength={120}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="saved-addr-label">Gallon label / unit tag (optional)</label>
-                  <input
-                    id="saved-addr-label"
-                    className="form-control"
-                    value={addressDraft.gallonLabel}
-                    onChange={(e) => setAddressDraft((p) => ({ ...p, gallonLabel: e.target.value }))}
-                    placeholder="e.g. T9-111"
-                    maxLength={40}
-                  />
-                </div>
-              </div>
-
-              <CustomerLocationPinPicker
-                latitude={addressDraft.latitude}
-                longitude={addressDraft.longitude}
-                compactHint="Optional: Pin your location alongside Milan Residenze Fairview for faster delivery routing."
-                onChange={(lat, lng) => setAddressDraft((p) => ({ ...p, latitude: lat, longitude: lng }))}
+              <SmartAddressFields
+                idPrefix="saved-addr"
+                value={addressDraft}
+                onChange={(nextAddr) => {
+                  setAddressDraft((prev) => ({ ...prev, ...nextAddr }));
+                  setAddressError('');
+                }}
+                compactHint="Optional: Use GPS or pin your location alongside Milan Residenze Fairview for faster delivery routing."
               />
 
               {addressError && <p className="onboarding-error" role="alert">{addressError}</p>}

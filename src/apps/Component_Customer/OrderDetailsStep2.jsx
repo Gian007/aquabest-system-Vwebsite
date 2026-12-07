@@ -1,62 +1,182 @@
+import { useEffect, useMemo, useState } from 'react';
 import { FiArrowLeft, FiArrowRight, FiCalendar, FiClock, FiCreditCard, FiMapPin, FiPhone, FiTag, FiTruck, FiUser } from 'react-icons/fi';
-import { calculateOrderTotal, isDelivery } from './orderData.js';
-import { normalizePhonePH } from '../../services/customerAuth.js';
+import { calculateOrderTotal, formatCustomerMoney, isDelivery } from './orderData.js';
+import { formatPhoneE164PH, normalizePhonePH } from '../../services/customerAuth.js';
+import {
+  computeAutoDeliveryFee,
+  loadDeliveryFeeConfig,
+  loadLocalDeliveryFeeConfig,
+  subscribeDeliveryFeeConfig
+} from '../../services/deliveryFeeService.js';
 import PaymentMethodSelector from '../../components/PaymentMethodSelector.jsx';
 import { formatPaymentMethodLabel } from '../../components/PaymentMethodIcons.jsx';
-import CustomerLocationPinPicker from '../../components/CustomerLocationPinPicker.jsx';
+import PhonePHInput from '../../components/PhonePHInput.jsx';
+import SmartAddressFields from '../../components/SmartAddressFields.jsx';
+import { validateStructuredAddress } from '../../utils/stationMapConfig.js';
 
-export default function OrderDetailsStep2({ draft, updateDraft, onBack, onNext, verifiedPhone }) {
+export default function OrderDetailsStep2({ draft, updateDraft, onBack, onNext, verifiedPhone, products = null }) {
+  const [minDate] = useState(() => new Date().toLocaleDateString('en-CA'));
+  const [feeConfig, setFeeConfig] = useState(() => loadLocalDeliveryFeeConfig());
   const delivery = isDelivery(draft.service);
   const details = draft.details;
   const paymentMethod = formatPaymentMethodLabel(draft.paymentMethod || 'Cash');
   const paymentReference = draft.paymentReference || '';
-  const deliveryFee = delivery ? Number(draft.deliveryFee || 0) : 0;
+
+  useEffect(() => {
+    let active = true;
+    loadDeliveryFeeConfig().then((cfg) => {
+      if (active && cfg) setFeeConfig(cfg);
+    });
+    const unsub = subscribeDeliveryFeeConfig((cfg) => {
+      if (active && cfg) setFeeConfig(cfg);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  const autoFee = useMemo(
+    () =>
+      computeAutoDeliveryFee({
+        isDeliveryOrder: delivery,
+        locationType: details.locationType || 'other',
+        address: details.address || '',
+        barangay: details.barangay || 'Fairview',
+        latitude: details.latitude ?? null,
+        longitude: details.longitude ?? null,
+        config: feeConfig
+      }),
+    [delivery, details.locationType, details.address, details.barangay, details.latitude, details.longitude, feeConfig]
+  );
+
+  const deliveryFee = delivery ? autoFee.fee : 0;
   const setDetail = (key, value) => updateDraft({ details: { ...details, [key]: value } });
-  const normalizedPhone = normalizePhonePH(verifiedPhone || details.phone);
+
+  const accountPhoneFormatted = formatPhoneE164PH(verifiedPhone) || '';
+  const activePhoneValue = details.phone || accountPhoneFormatted || verifiedPhone || '';
+  const normalizedPhone = normalizePhonePH(activePhoneValue);
+  const phoneDiffersFromAccount =
+    Boolean(accountPhoneFormatted) &&
+    Boolean(formatPhoneE164PH(activePhoneValue)) &&
+    formatPhoneE164PH(activePhoneValue) !== accountPhoneFormatted;
+
+  const addressValidationError = delivery
+    ? validateStructuredAddress({ ...details, street: details.address })
+    : '';
   const valid =
     details.name.trim() &&
     Boolean(normalizedPhone) &&
     details.date &&
     details.time &&
     Boolean(paymentMethod) &&
-    (!delivery || (details.address.trim() && details.barangay.trim()));
+    (!delivery || !addressValidationError);
   const change = (key) => (event) => setDetail(key, event.target.value);
 
+  const handleSubmit = (event) => {
+    event.preventDefault();
+    if (!valid) return;
+    const cleanPhone = formatPhoneE164PH(activePhoneValue) || activePhoneValue;
+    updateDraft({
+      deliveryFee,
+      deliveryDistanceKm: autoFee.distanceKm,
+      deliveryFeeBreakdown: autoFee.breakdown,
+      details: {
+        ...details,
+        phone: cleanPhone
+      }
+    });
+    onNext();
+  };
+
   return (
-    <form className="order-screen" onSubmit={(event) => { event.preventDefault(); if (valid) onNext(); }} aria-labelledby="order-details-title">
+    <form className="order-screen" onSubmit={handleSubmit} aria-labelledby="order-details-title">
       <div className="order-page-heading">
         <span className="order-step-pill">Step 2 of 3</span>
         <h1 id="order-details-title">Order Details</h1>
-        <p>{delivery ? 'Confirm your delivery address, gallon label, schedule, and payment.' : 'Confirm your pickup schedule, gallon label, and payment.'}</p>
+        <p>{delivery ? 'Confirm your delivery address, pin distance fee, contact, schedule, and payment.' : 'Confirm your pickup schedule, contact, gallon label, and payment.'}</p>
       </div>
 
       {delivery && (
         <div className="order-panel">
-          <h2><FiMapPin /> Delivery address &amp; zone</h2>
-          <label htmlFor="street">House / unit / tower and street</label>
-          <input id="street" className="form-control" value={details.address} onChange={change('address')} required maxLength={150} placeholder="e.g. Tower 9 Unit 111, Trees Residences or Blk 4 Lot 12 Milan" />
-          <label htmlFor="barangay">Barangay / subdivision</label>
-          <input id="barangay" className="form-control" value={details.barangay} onChange={change('barangay')} required maxLength={80} placeholder="Fairview, Quezon City" />
-          <label htmlFor="landmark">Landmark (optional)</label>
-          <input id="landmark" className="form-control" value={details.landmark} onChange={change('landmark')} maxLength={120} placeholder="Nearby lobby, gate, or landmark" />
-
-          <CustomerLocationPinPicker
-            latitude={details.latitude}
-            longitude={details.longitude}
-            onChange={(lat, lng) => updateDraft({ details: { ...details, latitude: lat, longitude: lng } })}
+          <h2><FiMapPin /> Delivery address &amp; map pin</h2>
+          <SmartAddressFields
+            idPrefix="order-step2"
+            showGallonLabel={false}
+            value={{
+              locationType: details.locationType || 'other',
+              tower: details.tower || '',
+              floorNo: details.floorNo || '',
+              unitNo: details.unitNo || '',
+              businessName: details.businessName || '',
+              buildingArea: details.buildingArea || '',
+              deliveryInstructions: details.deliveryInstructions || '',
+              street: details.address || '',
+              barangay: details.barangay || 'Fairview',
+              city: details.city || 'Quezon City',
+              landmark: details.landmark || '',
+              gallonLabel: details.gallonLabel || '',
+              latitude: details.latitude ?? null,
+              longitude: details.longitude ?? null
+            }}
+            onChange={(nextAddr) => {
+              const nextFee = computeAutoDeliveryFee({
+                isDeliveryOrder: true,
+                locationType: nextAddr.locationType,
+                address: nextAddr.street || '',
+                barangay: nextAddr.barangay || 'Fairview',
+                latitude: nextAddr.latitude ?? null,
+                longitude: nextAddr.longitude ?? null,
+                config: feeConfig
+              });
+              updateDraft({
+                details: {
+                  ...details,
+                  locationType: nextAddr.locationType,
+                  tower: nextAddr.tower || '',
+                  floorNo: nextAddr.floorNo || '',
+                  unitNo: nextAddr.unitNo || '',
+                  businessName: nextAddr.businessName || '',
+                  buildingArea: nextAddr.buildingArea || '',
+                  deliveryInstructions: nextAddr.deliveryInstructions || '',
+                  address: nextAddr.street || '',
+                  barangay: nextAddr.barangay || 'Fairview',
+                  city: nextAddr.city || 'Quezon City',
+                  landmark: nextAddr.landmark || '',
+                  gallonLabel: details.gallonLabel || nextAddr.gallonLabel || '',
+                  latitude: nextAddr.latitude ?? null,
+                  longitude: nextAddr.longitude ?? null
+                },
+                deliveryFee: nextFee.fee,
+                deliveryDistanceKm: nextFee.distanceKm,
+                deliveryFeeBreakdown: nextFee.breakdown
+              });
+            }}
           />
 
-          <div className="delivery-zone-box">
-            <label htmlFor="delivery-zone"><FiTruck aria-hidden="true" /> Delivery area fee</label>
-            <select
-              id="delivery-zone"
-              className="form-select"
-              value={String(deliveryFee)}
-              onChange={(e) => updateDraft({ deliveryFee: Number(e.target.value) || 0 })}
-            >
-              <option value="0">Milan Residenze / Trees Residences / Ayala Fairview — Free Delivery (₱0)</option>
-              <option value="20">Distant Subdivision / Outside Immediate Fairview — Optional Delivery Fee (+₱20)</option>
-            </select>
+          {/* Automatic Pin-to-Store Delivery Fee Display (Replaces Manual Dropdown) */}
+          <div
+            className={
+              'ab-auto-fee-card' +
+              (autoFee.needsPin ? ' needs-pin' : autoFee.isFree ? ' is-free' : '')
+            }
+            role="status"
+            aria-live="polite"
+          >
+            <div className="ab-auto-fee-head">
+              <span className="ab-auto-fee-title">
+                <FiTruck size={15} aria-hidden="true" />
+                <span>{autoFee.zoneLabel}</span>
+              </span>
+              <span className="ab-auto-fee-badge tnum">
+                {autoFee.needsPin
+                  ? 'Pin Required'
+                  : deliveryFee > 0
+                    ? `Delivery Fee: ${formatCustomerMoney(deliveryFee)}`
+                    : 'Free Delivery (₱0)'}
+              </span>
+            </div>
+            <p className="ab-auto-fee-breakdown tnum">{autoFee.breakdown}</p>
           </div>
         </div>
       )}
@@ -66,10 +186,30 @@ export default function OrderDetailsStep2({ draft, updateDraft, onBack, onNext, 
         <label htmlFor="recipient">Recipient / customer name</label>
         <input id="recipient" className="form-control" value={details.name} onChange={change('name')} required maxLength={80} autoComplete="name" placeholder="Full name" />
 
-        <label htmlFor="phone"><FiPhone /> Philippine mobile number</label>
-        <input id="phone" className="form-control" type="tel" value={verifiedPhone || details.phone} readOnly aria-readonly="true" />
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 10 }}>
+          <label htmlFor="phone" style={{ margin: 0 }}>
+            <FiPhone /> Philippine mobile number
+          </label>
+          {phoneDiffersFromAccount && (
+            <button
+              type="button"
+              className="onboarding-forgot-link"
+              style={{ fontSize: 12 }}
+              onClick={() => setDetail('phone', accountPhoneFormatted)}
+            >
+              Use account mobile ({accountPhoneFormatted})
+            </button>
+          )}
+        </div>
+        <PhonePHInput
+          id="phone"
+          value={activePhoneValue}
+          onChange={(nextPhone) => setDetail('phone', nextPhone)}
+          required
+          showStatus
+        />
 
-        <label htmlFor="order-gallon-label"><FiTag /> Gallon label / unit tag (optional)</label>
+        <label htmlFor="order-gallon-label" style={{ marginTop: 10 }}><FiTag /> Gallon label / unit tag (optional)</label>
         <input
           id="order-gallon-label"
           className="form-control"
@@ -86,7 +226,7 @@ export default function OrderDetailsStep2({ draft, updateDraft, onBack, onNext, 
         <div className="schedule-grid">
           <div>
             <label htmlFor="schedule-date">Preferred date</label>
-            <input id="schedule-date" type="date" className="form-control" value={details.date} onChange={change('date')} required min={new Date().toLocaleDateString('en-CA')} />
+            <input id="schedule-date" type="date" className="form-control" value={details.date} onChange={change('date')} required min={minDate} />
           </div>
           <div>
             <label htmlFor="schedule-time"><FiClock /> Time window</label>
@@ -108,7 +248,7 @@ export default function OrderDetailsStep2({ draft, updateDraft, onBack, onNext, 
         <PaymentMethodSelector
           value={paymentMethod}
           mode={delivery ? 'delivery' : 'pickup'}
-          amount={calculateOrderTotal(draft.quantities, draft.ownership, draft.arrangement, draft.deliveryFee)}
+          amount={calculateOrderTotal(draft.quantities, draft.ownership, draft.arrangement, deliveryFee, products)}
           reference={paymentReference}
           onReferenceChange={(ref) => updateDraft({ paymentReference: ref })}
           onChange={(methodLabel) =>

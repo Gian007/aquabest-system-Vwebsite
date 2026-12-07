@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  FiActivity, FiBell, FiCamera, FiCheck, FiCheckCircle, FiChevronDown, FiChevronRight, FiClipboard,
+  FiActivity, FiBell, FiCamera, FiCheck, FiCheckCircle, FiChevronDown, FiChevronRight, FiChevronsLeft, FiChevronsRight, FiClipboard,
   FiDroplet, FiHome, FiLogOut, FiMapPin, FiSearch, FiShoppingCart, FiTruck, FiX,
   FiSettings, FiMenu, FiArrowLeft, FiArrowUp, FiArrowDown, FiPlus, FiPackage, FiArrowRight,
-  FiTarget, FiFilter, FiTrash2, FiList, FiCheckSquare, FiUsers, FiShare2, FiXCircle, FiFileText
+  FiTarget, FiFilter, FiTrash2, FiList, FiCheckSquare, FiUsers, FiShare2, FiXCircle, FiFileText, FiMessageSquare
 } from 'react-icons/fi';
 import logo from '../assets/AquaBest logo.png';
 import ManagementHeaderActions from './ManagementHeaderActions.jsx';
@@ -11,6 +11,7 @@ import StaffPOS, { initialStaffSale } from './StaffPOS.jsx';
 import StaffTripWorkspace from './StaffTripWorkspace.jsx';
 import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
 import DigitalReceiptModal from '../components/DigitalReceiptModal.jsx';
+import OrderChatDrawer from '../components/OrderChatDrawer.jsx';
 import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
 import CustomerDirectory from './CustomerDirectory.jsx';
 import { saveLocalProof, getLocalProof } from './staffProofStorage.js';
@@ -25,6 +26,7 @@ import {
 import { STAFF_DEMO_KEYS, loadStaffDemo, saveStaffDemo } from '../services/staffDemoAdapter.js';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { useSmartScrollNav } from '../hooks/useSmartScrollNav.js';
+import { useSidebarLayout } from '../hooks/useSidebarLayout.js';
 import {
   cancelRefillOverdueWarning,
   consumeLaunchTarget,
@@ -259,6 +261,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
   const [cancelNote, setCancelNote] = useState('');
   const [cancellingOrder, setCancellingOrder] = useState(false);
   const [receiptOrder, setReceiptOrder] = useState(null);
+  const [chatOrder, setChatOrder] = useState(null);
   const [liveProducts, setLiveProducts] = useState(() => getCachedProducts({ activeOnly: true }));
 
   useEffect(() => {
@@ -308,11 +311,12 @@ export default function StaffOperations({ onLogout, staffSession }) {
             const isWalkIn = o.source === 'Walk-in' || o.service === 'Walk-in';
             const collectionRequired = o.service === 'Collect & Return (Same Bottles)';
             const isPickup = o.service === 'Drop-off for Later Pickup' || o.service === 'Pickup';
+            const cancelled = isOrderCancelled(o);
             let stage = 'pending';
-            if (isWalkIn && o.status === 'Completed') stage = 'walkin_completed';
+            if (cancelled) stage = 'failed';
+            else if (isWalkIn && o.status === 'Completed') stage = 'walkin_completed';
             else if (o.status === 'Delivered') stage = 'delivered';
             else if (o.status === 'Completed') stage = isPickup ? 'picked' : 'delivered';
-            else if (o.status === 'Cancelled') stage = 'failed';
             else if (o.status === 'Out for Delivery') stage = 'out';
             else if (o.status === 'Ready') stage = isPickup ? 'pickup' : 'ready';
             else if (o.status === 'Preparing') stage = 'refilling';
@@ -370,6 +374,12 @@ export default function StaffOperations({ onLogout, staffSession }) {
               assignedUserId: o.assignedUserId || null,
               customerUserId: o.customerUserId || null,
               notes: o.notes || '',
+              status: cancelled ? 'Cancelled' : o.status,
+              cancelReason: o.cancelReason || existing?.cancelReason || '',
+              cancelledBy: o.cancelledBy || existing?.cancelledBy || '',
+              cancelledAt: o.cancelledAt || existing?.cancelledAt || null,
+              preferredDeliveryDate: o.preferredDeliveryDate || '',
+              rescheduleRequestedDate: o.rescheduleRequestedDate || '',
               paymentMethod: o.paymentMethod || 'Cash',
               paymentStatus: o.paymentStatus || 'Unpaid',
               reference: o.reference || '',
@@ -730,12 +740,12 @@ export default function StaffOperations({ onLogout, staffSession }) {
     [orders, currentStaffId, staffSession?.label]
   );
   const mine = orders.filter(
-    (o) => o.claimedBy === currentStaffId && ['collectionClaimed', 'collectionTransit', 'refilling', 'delivery', 'out'].includes(o.stage)
+    (o) => !isOrderCancelled(o) && o.claimedBy === currentStaffId && ['collectionClaimed', 'collectionTransit', 'refilling', 'delivery', 'out'].includes(o.stage)
   );
-  const collection = orders.filter((o) => o.stage === 'collection');
-  const pending = orders.filter((o) => o.stage === 'pending');
-  const ready = orders.filter((o) => o.stage === 'ready');
-  const pickup = orders.filter((o) => o.stage === 'pickup');
+  const collection = orders.filter((o) => !isOrderCancelled(o) && o.stage === 'collection');
+  const pending = orders.filter((o) => !isOrderCancelled(o) && o.stage === 'pending');
+  const ready = orders.filter((o) => !isOrderCancelled(o) && o.stage === 'ready');
+  const pickup = orders.filter((o) => !isOrderCancelled(o) && o.stage === 'pickup');
   const count = { all: collection.length + pending.length + ready.length + pickup.length, collection: collection.length, refill: pending.length, delivery: ready.length, pickup: pickup.length };
   const categoryOf = (o) =>
     ['collection', 'collectionClaimed', 'collectionTransit'].includes(o.stage)
@@ -1289,6 +1299,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
     setAdvancedOpen(false);
   };
 
+  const sidebar = useSidebarLayout('aquabest-staff-sidebar-v1');
   const bottomNavVisible = useSmartScrollNav(
     Boolean(detailOrder || collectionForm || advancedOpen || notificationOpen || proofPreview || selected.length || selectedCollection.length),
     page
@@ -1359,12 +1370,36 @@ export default function StaffOperations({ onLogout, staffSession }) {
       </header>
 
       <div className="mgmt-body staffapp-body">
-        <aside className="mgmt-sidebar staffapp-sidebar" aria-label="Staff Operations sections">
+        <aside
+          className={
+            'mgmt-sidebar staffapp-sidebar ab-sidebar-resizable' +
+            (sidebar.collapsed ? ' is-collapsed' : '') +
+            (sidebar.isResizing ? ' is-resizing' : '')
+          }
+          style={{ '--ab-sidebar-w': `${sidebar.effectiveWidth}px` }}
+          aria-label="Staff Operations sections"
+        >
+          <div className="ab-sidebar-head">
+            {!sidebar.collapsed && <span className="ab-sidebar-head-label">Staff Navigation</span>}
+            <button
+              type="button"
+              className="ab-sidebar-toggle"
+              onClick={sidebar.toggleCollapsed}
+              aria-expanded={!sidebar.collapsed}
+              aria-label={sidebar.collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={sidebar.collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              {sidebar.collapsed ? <FiChevronsRight size={16} aria-hidden="true" /> : <FiChevronsLeft size={16} aria-hidden="true" />}
+            </button>
+          </div>
+
           <div className="mgmt-sidebar-scroll">
             <button
               type="button"
               className={'mgmt-sidebtn mgmt-sidebtn-top ' + (page === 'home' ? 'active' : '')}
               onClick={() => show('home')}
+              title="Home"
+              aria-label="Home"
             >
               <FiHome />
               <span className="mgmt-side-text">
@@ -1405,22 +1440,26 @@ export default function StaffOperations({ onLogout, staffSession }) {
             ].map((group) => {
               const GroupIcon = group.icon;
               const hasActiveChild = group.items.some(([id]) => page === id);
-              const isOpen = openGroups[group.id] ?? true;
+              const isOpen = sidebar.collapsed ? true : (openGroups[group.id] ?? true);
               return (
                 <div className={'mgmt-side-group ' + (hasActiveChild ? 'has-active' : '')} key={group.id}>
-                  <button
-                    type="button"
-                    className="mgmt-side-group-head"
-                    aria-expanded={isOpen}
-                    onClick={() => setOpenGroups((prev) => ({ ...prev, [group.id]: !(prev[group.id] ?? true) }))}
-                  >
-                    <span className="mgmt-side-group-title">
-                      <GroupIcon size={15} aria-hidden="true" />
-                      <span>{group.label}</span>
-                      {hasActiveChild && <span className="mgmt-side-group-dot" aria-hidden="true" />}
-                    </span>
-                    {isOpen ? <FiChevronDown size={15} aria-hidden="true" /> : <FiChevronRight size={15} aria-hidden="true" />}
-                  </button>
+                  {sidebar.collapsed ? (
+                    <div className="ab-sidebar-group-divider" role="separator" aria-label={group.label} />
+                  ) : (
+                    <button
+                      type="button"
+                      className="mgmt-side-group-head"
+                      aria-expanded={isOpen}
+                      onClick={() => setOpenGroups((prev) => ({ ...prev, [group.id]: !(prev[group.id] ?? true) }))}
+                    >
+                      <span className="mgmt-side-group-title">
+                        <GroupIcon size={15} aria-hidden="true" />
+                        <span>{group.label}</span>
+                        {hasActiveChild && <span className="mgmt-side-group-dot" aria-hidden="true" />}
+                      </span>
+                      {isOpen ? <FiChevronDown size={15} aria-hidden="true" /> : <FiChevronRight size={15} aria-hidden="true" />}
+                    </button>
+                  )}
                   {isOpen && (
                     <div className="mgmt-side-group-items">
                       {group.items.map(([id, label, desc, Icon, badge]) => (
@@ -1432,8 +1471,13 @@ export default function StaffOperations({ onLogout, staffSession }) {
                             if (id === 'history') setUnseenCompletedCount(0);
                             show(id);
                           }}
+                          title={badge > 0 ? `${label} (${compactCount(badge)})` : label}
+                          aria-label={label}
                         >
                           <Icon />
+                          {sidebar.collapsed && badge > 0 && (
+                            <em className="ab-sidebar-collapsed-badge tnum">{compactCount(badge)}</em>
+                          )}
                           <span className="mgmt-side-text">
                             <strong className="staffapp-side-label-row">
                               <span>{label}</span>
@@ -1450,10 +1494,31 @@ export default function StaffOperations({ onLogout, staffSession }) {
             })}
           </div>
 
-          <button type="button" className="mgmt-sidebtn mgmt-logout-link" onClick={onLogout}>
+          <button
+            type="button"
+            className="mgmt-sidebtn mgmt-logout-link"
+            onClick={onLogout}
+            title="Log Out"
+            aria-label="Log Out"
+          >
             <FiLogOut />
             <span className="mgmt-side-text"><strong>Log Out</strong><small>Exit business workspace</small></span>
           </button>
+
+          <div
+            className="ab-sidebar-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize sidebar width (drag or use arrow keys; double-click to reset)"
+            aria-valuenow={sidebar.effectiveWidth}
+            aria-valuemin={72}
+            aria-valuemax={380}
+            tabIndex={0}
+            onPointerDown={sidebar.startResize}
+            onDoubleClick={sidebar.resetWidth}
+            onKeyDown={sidebar.handleResizerKeyDown}
+            title="Drag to resize sidebar · Double-click to reset"
+          />
         </aside>
 
         <main className="mgmt-main staffapp-main">
@@ -1744,7 +1809,11 @@ export default function StaffOperations({ onLogout, staffSession }) {
                   )}
                   {filtered.map((o) => (
                     <article
-                      className={'staffapp-order staffapp-type-' + categoryOf(o)}
+                      className={
+                        page === 'history'
+                          ? 'staffapp-order ab-history-card'
+                          : 'staffapp-order staffapp-type-' + categoryOf(o)
+                      }
                       key={o.id}
                       onTouchStart={
                         page === 'queue' && ((tab === 'delivery' && o.stage === 'ready') || (tab === 'collection' && o.stage === 'collection') || (tab === 'all' && ['ready', 'collection'].includes(o.stage)))
@@ -1797,12 +1866,12 @@ export default function StaffOperations({ onLogout, staffSession }) {
                           {formatShortTimestamp(o.createdAtISO || o.createdAt)} · {elapsed(o, clock).label}
                         </span>
                       </div>
-                      <div className="staffapp-compact-row staffapp-compact-actions">
+                      <div className={'staffapp-compact-row staffapp-compact-actions' + (page === 'history' ? ' is-history-actions' : '')}>
                         <button type="button" className="staffapp-secondary" onClick={() => setDetail(o.id)}>Details <FiChevronDown /></button>
                         <button type="button" className="staffapp-secondary" onClick={() => setReceiptOrder(o)}>
                           <FiFileText /> Receipt
                         </button>
-                        {(o.address || o.latitude != null || o.service === 'Delivery') && (
+                        {page !== 'history' && (o.address || o.latitude != null || o.service === 'Delivery') && (
                           <button type="button" className="staffapp-secondary ab-map-trigger-btn" onClick={() => setMapOrder(o)} title="View route, address & contact info">
                             <FiMapPin /> Map
                           </button>
@@ -2180,6 +2249,14 @@ export default function StaffOperations({ onLogout, staffSession }) {
               type="button"
               className="staffapp-secondary"
               style={{ width: '100%', marginTop: 8 }}
+              onClick={() => setChatOrder(detailOrder)}
+            >
+              <FiMessageSquare /> Order Chat
+            </button>
+            <button
+              type="button"
+              className="staffapp-secondary"
+              style={{ width: '100%', marginTop: 8 }}
               onClick={() => setReceiptOrder(detailOrder)}
             >
               <FiFileText /> View &amp; Download Receipt
@@ -2259,6 +2336,13 @@ export default function StaffOperations({ onLogout, staffSession }) {
           </div>
         );
       })()}
+
+      <OrderChatDrawer
+        order={chatOrder}
+        senderRole="staff"
+        senderName={staffSession?.label || currentStaffId}
+        onClose={() => setChatOrder(null)}
+      />
 
       <DigitalReceiptModal
         order={receiptOrder}

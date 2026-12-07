@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { FiArrowLeft, FiMapPin, FiSave } from 'react-icons/fi';
+import PhonePHInput from '../../components/PhonePHInput.jsx';
+import { formatPhoneE164PH } from '../../services/customerAuth.js';
 
 const profileFields = (customer) => ({
   firstName: customer?.firstName || '',
   lastName: customer?.lastName || '',
   suffix: customer?.suffix || '',
-  phone: customer?.phone || ''
+  phone: formatPhoneE164PH(customer?.phone) || customer?.phone || ''
 });
 
 export default function CustomerAccountManagement({ customer, onSave, onEditAddress, onBack }) {
@@ -73,7 +75,13 @@ export default function CustomerAccountManagement({ customer, onSave, onEditAddr
           </div>
           <div className="customer-field-group">
             <label htmlFor="account-phone">Philippine mobile number</label>
-            <input id="account-phone" className="form-control" type="tel" inputMode="tel" autoComplete="tel" maxLength={20} required value={form.phone} onChange={(event) => update('phone', event.target.value)} placeholder="09171234567" />
+            <PhonePHInput
+              id="account-phone"
+              value={form.phone}
+              onChange={(nextPhone) => update('phone', nextPhone)}
+              required
+              showStatus
+            />
           </div>
           <div className="customer-field-group customer-account-email">
             <label htmlFor="account-email">Sign-in email</label>

@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import { FiCheckCircle, FiEye, FiEyeOff, FiMail } from 'react-icons/fi';
 import logo from '../assets/AquaBest logo.png';
 import ThemeToggle from '../components/ThemeToggle.jsx';
+import { requestBusinessPasswordReset } from '../services/businessAuth.js';
 import './businessLogin.css';
 
 export default function BusinessLogin({ onLogin, notice = '' }) {
@@ -8,29 +10,53 @@ export default function BusinessLogin({ onLogin, notice = '' }) {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [recovering, setRecovering] = useState(false);
+  const [recoveryEmail, setRecoveryEmail] = useState('');
+  const [recoverySent, setRecoverySent] = useState('');
   const [error, setError] = useState('');
-  const [submitting,setSubmitting] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const submit = async (event) => {
     event.preventDefault();
-    if(submitting)return;
+    if (submitting) return;
     setError('');
-    const identity=email.trim();
+    const identity = email.trim();
     if (!identity || !password) {
-      setError('Enter your employee email and password.');
+      setError('Invalid email or password');
       return;
     }
-    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identity)){
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identity)) {
       setError('Enter a valid email address.');
       return;
     }
     setSubmitting(true);
     try {
-      const accepted=await onLogin(identity,password);
-      if(!accepted)setError('Invalid credentials. Check your details and try again.');
-    }catch(err){
-      setError(err?.message || 'Could not sign in. Please try again.');
-    }finally{
+      const accepted = await onLogin(identity, password);
+      if (!accepted) setError('Invalid email or password');
+    } catch (err) {
+      const msg = String(err?.message || '');
+      setError(/not linked to an active|unavailable|internet/i.test(msg) ? msg : 'Invalid email or password');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const submitRecovery = async (event) => {
+    event.preventDefault();
+    if (submitting) return;
+    setError('');
+    setRecoverySent('');
+    const targetEmail = (recoveryEmail || email).trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+      setError('Enter your registered employee email address.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await requestBusinessPasswordReset(targetEmail);
+      setRecoverySent(`If an active employee account exists for ${targetEmail}, a password reset link has been sent. Check your inbox and spam folder.`);
+    } catch (err) {
+      setError(err?.message || 'Could not send reset email right now.');
+    } finally {
       setSubmitting(false);
     }
   };
@@ -65,15 +91,48 @@ export default function BusinessLogin({ onLogin, notice = '' }) {
             {recovering ? (
               <>
                 <div className="business-auth-heading">
-                  <span className="business-auth-eyebrow">ACCOUNT ASSISTANCE</span>
-                  <h2>Forgot your password?</h2>
-                  <p>Account access is managed by the AquaBest administrator.</p>
+                  <span className="business-auth-eyebrow">PASSWORD RECOVERY</span>
+                  <h2>Reset your password</h2>
+                  <p>Enter your employee email address and we&apos;ll send a secure password reset link.</p>
                 </div>
-                <div className="business-auth-help">
-                  <strong>How to regain access</strong>
-                  <p>Contact your Owner / Admin to reset your Supabase employee account.</p>
+                {recoverySent && (
+                  <p className="business-auth-success" role="status" style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                    <FiCheckCircle size={16} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
+                    <span>{recoverySent}</span>
+                  </p>
+                )}
+                <form noValidate onSubmit={submitRecovery}>
+                  <label htmlFor="business-recovery-email">Employee email address</label>
+                  <div className="business-auth-input">
+                    <input
+                      id="business-recovery-email"
+                      type="email"
+                      inputMode="email"
+                      autoComplete="email"
+                      placeholder="you@aquabest.com"
+                      value={recoveryEmail}
+                      onChange={(e) => { setRecoveryEmail(e.target.value); setError(''); }}
+                      required
+                    />
+                  </div>
+                  {error && <p className="business-auth-error" role="alert">{error}</p>}
+                  <button type="submit" className="business-auth-button" disabled={submitting}>
+                    <FiMail size={15} style={{ marginRight: 6, verticalAlign: -2 }} aria-hidden="true" />
+                    {submitting ? 'Sending reset link…' : 'Send Password Reset Link'}
+                  </button>
+                </form>
+                <div className="business-auth-help" style={{ marginTop: 14 }}>
+                  <strong>Need immediate help?</strong>
+                  <p>You can also ask your Owner / Admin to send a temporary password from Employee Management.</p>
                 </div>
-                <button type="button" className="business-auth-button" onClick={() => { setRecovering(false); setError(''); }}>Back to sign in</button>
+                <button
+                  type="button"
+                  className="business-auth-text-button"
+                  style={{ marginTop: 10 }}
+                  onClick={() => { setRecovering(false); setRecoverySent(''); setError(''); }}
+                >
+                  Back to sign in
+                </button>
               </>
             ) : (
               <>
@@ -90,14 +149,33 @@ export default function BusinessLogin({ onLogin, notice = '' }) {
                   </div>
                   <div className="business-auth-password-label">
                     <label htmlFor="business-password">Password</label>
-                    <button type="button" className="business-auth-text-button" onClick={() => { setRecovering(true); setError(''); }}>Forgot password?</button>
+                    <button
+                      type="button"
+                      className="business-auth-text-button"
+                      onClick={() => {
+                        setRecoveryEmail(email.trim());
+                        setRecoverySent('');
+                        setRecovering(true);
+                        setError('');
+                      }}
+                    >
+                      Forgot password?
+                    </button>
                   </div>
                   <div className="business-auth-input business-auth-password-input">
                     <input id="business-password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" placeholder="Enter your password" value={password} onChange={e => { setPassword(e.target.value); setError(''); }} required />
-                    <button type="button" className="business-auth-eye" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword(v => !v)}>{showPassword ? 'Hide' : 'Show'}</button>
+                    <button
+                      type="button"
+                      className="business-auth-eye"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      onClick={() => setShowPassword(v => !v)}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    >
+                      {showPassword ? <FiEyeOff size={16} aria-hidden="true" /> : <FiEye size={16} aria-hidden="true" />}
+                    </button>
                   </div>
                   {error && <p className="business-auth-error" role="alert">{error}</p>}
-                  <button className="business-auth-button" type="submit" disabled={submitting}>{submitting?'Checking…':'Sign in'}</button>
+                  <button className="business-auth-button" type="submit" disabled={submitting}>{submitting ? 'Checking…' : 'Sign in'}</button>
                 </form>
               </>
             )}

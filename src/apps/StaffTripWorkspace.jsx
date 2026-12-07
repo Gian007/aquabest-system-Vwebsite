@@ -266,7 +266,7 @@ export default function StaffTripWorkspace({
               const needsRemit = o.stage === 'delivered' && Number(o.cashCollected || 0) > 0 && !['Submitted to Manager', 'Verified'].includes(o.remittance);
               const isJustCompleted = Boolean(recentCompletedId && o.id === recentCompletedId);
               return (
-                <article className={'staffapp-task-mini' + (isJustCompleted ? ' is-just-completed' : '')} key={o.id}>
+                <article className={'staffapp-task-mini ab-history-card' + (isJustCompleted ? ' is-just-completed' : '')} key={o.id}>
                   <div>
                     <div className="staffapp-completed-title-row">
                       <strong className="ab-order-title" title={`${o.id} · ${o.customer}`}>
@@ -292,7 +292,13 @@ export default function StaffTripWorkspace({
                           : 'Completed'}
                     </small>
                   </div>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <div className="ab-history-actions-left">
+                    <button type="button" className="staffapp-secondary" onClick={() => onDetails(o.id)}>Details</button>
+                    {onViewReceipt && (
+                      <button type="button" className="staffapp-secondary" onClick={() => onViewReceipt(o)}>
+                        <FiFileText /> Receipt
+                      </button>
+                    )}
                     {needsRemit && onSubmitRemittance && (
                       <button type="button" className="staffapp-primary" onClick={() => onSubmitRemittance(o.id)}>
                         <PesoIcon /> Submit Remittance
@@ -301,12 +307,6 @@ export default function StaffTripWorkspace({
                     {o.remittance === 'Submitted to Manager' && (
                       <span className="staffapp-payment-badge"><FiCheckCircle /> Remitted</span>
                     )}
-                    {onViewReceipt && (
-                      <button type="button" className="staffapp-secondary" onClick={() => onViewReceipt(o)}>
-                        <FiFileText /> Receipt
-                      </button>
-                    )}
-                    <button type="button" className="staffapp-secondary" onClick={() => onDetails(o.id)}>Details</button>
                   </div>
                 </article>
               );

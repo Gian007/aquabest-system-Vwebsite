@@ -22,6 +22,31 @@ export function normalizePhonePH(input) {
   return null;
 }
 
+// Extracts strictly up to 9 digits following +639 / 639 / 09 (prevents duplicated prefixes on type/paste).
+export function extractPHMobileSuffix(input) {
+  let digits = String(input ?? '').replace(/\D/g, '');
+  if (digits.startsWith('639')) {
+    digits = digits.slice(3);
+  } else if (digits.startsWith('09')) {
+    digits = digits.slice(2);
+  } else if (digits.startsWith('63') && digits.length > 9) {
+    digits = digits.slice(2);
+    if (digits.startsWith('9')) digits = digits.slice(1);
+  } else if (digits.startsWith('0') && digits.length >= 10) {
+    digits = digits.slice(1);
+    if (digits.startsWith('9')) digits = digits.slice(1);
+  } else if (digits.startsWith('9') && digits.length === 10) {
+    digits = digits.slice(1);
+  }
+  return digits.slice(0, 9);
+}
+
+// Formats a valid Philippine mobile number cleanly into standard E.164 `+639XXXXXXXXX`.
+export function formatPhoneE164PH(input) {
+  const suffix = extractPHMobileSuffix(input);
+  return suffix.length === 9 ? `+639${suffix}` : null;
+}
+
 export function validatePasswordStrength(password) {
   const raw = String(password ?? '');
   const errors = [];
@@ -72,6 +97,13 @@ function toPublicProfile(account) {
     phone: account.phone,
     gallonLabel: account.gallonLabel || '',
     address: {
+      locationType: account.address?.locationType || 'other',
+      tower: account.address?.tower || '',
+      floorNo: account.address?.floorNo || '',
+      unitNo: account.address?.unitNo || '',
+      businessName: account.address?.businessName || '',
+      buildingArea: account.address?.buildingArea || '',
+      deliveryInstructions: account.address?.deliveryInstructions || '',
       street: account.address?.street || '',
       barangay: account.address?.barangay || 'Fairview',
       city: account.address?.city || 'Quezon City',
@@ -155,8 +187,12 @@ function friendlyError(error, context = 'auth') {
   if (error?.status === 429 || msg.includes('rate limit') || msg.includes('over_email_send_rate_limit')) {
     return `Too many requests (${error?.message || 'rate limited'}). Please wait a minute and try again.`;
   }
-  if (msg.includes('invalid login') || msg.includes('invalid credentials')) {
-    return 'Incorrect email address or password.';
+  if (
+    msg.includes('invalid login') ||
+    msg.includes('invalid credentials') ||
+    (context === 'signin' && Number(error?.status || error?.statusCode || 0) === 400)
+  ) {
+    return 'Invalid email or password';
   }
   if (msg.includes('email not confirmed')) {
     return 'Your email address is not verified yet. Check your inbox or resend your verification email.';
@@ -270,6 +306,13 @@ export async function signUpCustomer(
   const lngNum = Number(address?.longitude);
   const hasCoords = Number.isFinite(latNum) && Number.isFinite(lngNum) && (Math.abs(latNum) > 0.0001 || Math.abs(lngNum) > 0.0001);
   const cleanAddress = {
+    locationType: String(address?.locationType ?? 'other').trim() || 'other',
+    tower: String(address?.tower ?? '').trim(),
+    floorNo: String(address?.floorNo ?? '').trim(),
+    unitNo: String(address?.unitNo ?? '').trim(),
+    businessName: String(address?.businessName ?? '').trim(),
+    buildingArea: String(address?.buildingArea ?? '').trim(),
+    deliveryInstructions: String(address?.deliveryInstructions ?? '').trim(),
     street: cleanStreet,
     barangay: cleanBarangay,
     city: cleanCity,
@@ -396,7 +439,7 @@ export async function signInCustomer({ email, password }, { storage, forceLocal 
   const accounts = readLocalAccounts(storage);
   const found = accounts.find((a) => normalizeEmail(a.email) === cleanEmail);
   if (!found || found.passwordHash !== simpleHash(cleanEmail, password)) {
-    throw new Error('Incorrect email address or password.');
+    throw new Error('Invalid email or password');
   }
 
   const profile = toPublicProfile(found);
@@ -517,7 +560,22 @@ export function canCustomerPlaceOrder(customer) {
 
 export async function updateCustomerAddress(
   customer,
-  { street, barangay, city = 'Quezon City', landmark = '', gallonLabel = '', latitude = null, longitude = null } = {},
+  {
+    locationType = 'other',
+    tower = '',
+    floorNo = '',
+    unitNo = '',
+    businessName = '',
+    buildingArea = '',
+    deliveryInstructions = '',
+    street,
+    barangay,
+    city = 'Quezon City',
+    landmark = '',
+    gallonLabel = '',
+    latitude = null,
+    longitude = null
+  } = {},
   { storage, forceLocal = false } = {}
 ) {
   if (!customer || !customer.email) throw new Error('Sign in to update your saved address.');
@@ -533,6 +591,13 @@ export async function updateCustomerAddress(
   const lngNum = Number(longitude);
   const hasCoords = Number.isFinite(latNum) && Number.isFinite(lngNum) && (Math.abs(latNum) > 0.0001 || Math.abs(lngNum) > 0.0001);
   const nextAddress = {
+    locationType: String(locationType || 'other').trim() || 'other',
+    tower: String(tower || '').trim(),
+    floorNo: String(floorNo || '').trim(),
+    unitNo: String(unitNo || '').trim(),
+    businessName: String(businessName || '').trim(),
+    buildingArea: String(buildingArea || '').trim(),
+    deliveryInstructions: String(deliveryInstructions || '').trim(),
     street: cleanStreet,
     barangay: cleanBarangay,
     city: cleanCity,
@@ -649,4 +714,50 @@ export async function updateCustomerProfile(
   };
   writeLocalSession(updated, storage);
   return updated;
+}
+
+export async function requestCustomerPasswordReset(email, { forceLocal = false } = {}) {
+  const cleanEmail = normalizeEmail(email);
+  if (!isValidEmail(cleanEmail)) throw new Error('Enter a valid email address.');
+
+  if (supabaseConfigured && supabase && !forceLocal) {
+    const redirectTo =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}${window.location.pathname || '/'}?recovery=1`
+        : undefined;
+    const { error } = await supabase.auth.resetPasswordForEmail(
+      cleanEmail,
+      redirectTo ? { redirectTo } : undefined
+    );
+    if (error) {
+      if (Number(error?.status || 0) === 429 || /rate limit/i.test(String(error?.message || ''))) {
+        throw new Error('Too many reset requests. Please wait a minute and try again.');
+      }
+      throw new Error('Could not send password reset email right now. Please try again shortly.');
+    }
+    return { sent: true, email: cleanEmail, mode: 'supabase' };
+  }
+
+  return { sent: true, email: cleanEmail, mode: 'local' };
+}
+
+export async function completeCustomerPasswordRecovery(newPassword, { email = '', storage, forceLocal = false } = {}) {
+  const strength = validatePasswordStrength(newPassword);
+  if (!strength.valid) throw new Error(`Password requirements: ${strength.errors.join(', ')}.`);
+
+  if (supabaseConfigured && supabase && !forceLocal) {
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      throw new Error(error?.message || 'Reset link expired or invalid. Request a new password reset email.');
+    }
+    return { updated: true, mode: 'supabase' };
+  }
+
+  const cleanEmail = normalizeEmail(email);
+  const accounts = readLocalAccounts(storage);
+  const idx = accounts.findIndex((a) => normalizeEmail(a.email) === cleanEmail);
+  if (idx < 0) throw new Error('Account not found for that email address.');
+  const next = accounts.map((a, i) => (i === idx ? { ...a, passwordHash: simpleHash(cleanEmail, newPassword) } : a));
+  writeLocalAccounts(next, storage);
+  return { updated: true, mode: 'local' };
 }
