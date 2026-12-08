@@ -154,6 +154,8 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
     updateProduct: (id, patch) => supabaseDataAdapter.updateProduct(id, patch),
     createOrder: (payload) => supabaseDataAdapter.createOrder(payload),
     updateOrder: (id, patch) => supabaseDataAdapter.updateOrder(id, patch),
+    dispatchDeliveryOrders: (orderIds) => supabaseDataAdapter.dispatchDeliveryOrders(orderIds),
+    closeDeliveryTrip: (tripId) => supabaseDataAdapter.closeDeliveryTrip(tripId),
     cancelCustomerOrder: (id, opts) => supabaseDataAdapter.cancelCustomerOrder(id, opts),
     recordInventoryMovement: (input) => supabaseDataAdapter.recordInventoryMovement(input),
     createLentAsset: (payload) => supabaseDataAdapter.createLentAsset(payload),

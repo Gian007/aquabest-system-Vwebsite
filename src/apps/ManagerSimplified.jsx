@@ -190,7 +190,7 @@ export default function ManagerSimplified({
   const canEditOperations = !readOnly;
   const isApiMode = !managementDataAdapter.isDemo;
   const [staffOrders, setStaffOrders] = useState(() => (isApiMode ? [] : readList(STAFF_DEMO_KEYS.orders)));
-  const [staffTrips, setStaffTrips] = useState(() => readList(STAFF_DEMO_KEYS.trips));
+  const [staffTrips, setStaffTrips] = useState(() => (isApiMode ? [] : readList(STAFF_DEMO_KEYS.trips)));
   const [remitLedger, setRemitLedger] = useState(() => readObj(REMIT_KEY));
   const [remitNotes, setRemitNotes] = useState({});
   const [remitCashInputs, setRemitCashInputs] = useState({});
@@ -369,12 +369,14 @@ export default function ManagerSimplified({
   };
 
   const refresh = () => {
+    if (isApiMode) return;
     setStaffOrders(readList(STAFF_DEMO_KEYS.orders));
     setStaffTrips(readList(STAFF_DEMO_KEYS.trips));
     setRemitLedger(readObj(REMIT_KEY));
   };
 
   useEffect(() => {
+    if (isApiMode) return undefined;
     window.addEventListener('focus', refresh);
     window.addEventListener('storage', refresh);
     const visible = () => {
@@ -386,7 +388,7 @@ export default function ManagerSimplified({
       window.removeEventListener('storage', refresh);
       document.removeEventListener('visibilitychange', visible);
     };
-  }, []);
+  }, [isApiMode]);
 
   // In API Mode, central backend orders are the single source of truth across all devices.
   // In Demo Mode, merge non-walk-in Manager orders with browser-local Staff queue.

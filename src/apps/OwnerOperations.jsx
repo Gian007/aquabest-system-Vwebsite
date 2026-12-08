@@ -97,7 +97,7 @@ export default function OwnerOperations({
  const [payVerifyDate,setPayVerifyDate]=useState('all');
  const [auditFilter,setAuditFilter]=useState('All');
  const [staffOrders,setStaffOrders]=useState(()=>readList(STAFF_ORDERS_KEY));
- const [staffTrips,setStaffTrips]=useState(()=>readList(STAFF_TRIPS_KEY));
+ const [staffTrips,setStaffTrips]=useState(()=>isDemoMode?readList(STAFF_TRIPS_KEY):[]);
 
  const todayStr=getTodayLocalDate();
  const [dashSettings,setDashSettings]=useState(()=>loadDashboardSettings());
@@ -114,11 +114,12 @@ export default function OwnerOperations({
  const [showAllAlerts,setShowAllAlerts]=useState(false);
 
  useEffect(()=>{
+  if(!isDemoMode)return undefined;
   const refresh=()=>{setStaffOrders(readList(STAFF_ORDERS_KEY));setStaffTrips(readList(STAFF_TRIPS_KEY));};
   window.addEventListener('focus',refresh);
   window.addEventListener('storage',refresh);
   return()=>{window.removeEventListener('focus',refresh);window.removeEventListener('storage',refresh);};
- },[]);
+ },[isDemoMode]);
 
  useEffect(()=>{
   let active=true;
@@ -347,7 +348,7 @@ export default function OwnerOperations({
  const activeDelivery=operationalQueue.filter(o=>['delivery','out'].includes(o.stage)).length;
  const failedTripsCount=trips.filter(t=>t.status==='Failed Delivery'||Boolean(t.failureReason)).length;
  const lowStockCount=stock.filter(s=>s.quantity<s.minimum).length;
- const activeOperationalTrips=staffTrips.length?staffTrips.filter(t=>t.status==='active').length:trips.filter(t=>!['Delivered','Failed Delivery','closed'].includes(t.status)).length;
+ const activeOperationalTrips=isDemoMode&&staffTrips.length?staffTrips.filter(t=>t.status==='active').length:trips.filter(t=>['active','Active','Out for Delivery'].includes(t.status)).length;
  const attentionItems=[
   failedTripsCount>0&&{id:'issues',severity:'critical',title:`${failedTripsCount} failed or delayed delivery issue${failedTripsCount===1?'':'s'} requiring review`,meta:'Inspect delivery exceptions in Trips & Pickups',target:'collections',Icon:FiAlertTriangle},
   lowStockCount>0&&{id:'low-stock',severity:'critical',title:`${lowStockCount} low stock container size${lowStockCount===1?'':'s'}`,meta:'Review bottle inventory & minimum stock thresholds',target:'inventory',Icon:FiPackage},

@@ -212,7 +212,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
   const currentUserId = staffSession?.userId || '';
   const isApiMode = !managementDataAdapter.isDemo;
   const [orders, setOrders] = useState(() => (isApiMode ? [] : read()));
-  const [trips, setTrips] = useState(readTrips);
+  const [trips, setTrips] = useState(() => (isApiMode ? [] : readTrips()));
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false);
   const [notifications, setNotifications] = useState(() => readNotifications(currentUserId));
   const [notificationPrefs, setNotificationPrefs] = useState(() => readNotificationPrefs(currentUserId));
@@ -286,6 +286,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
   const seenAssignmentsRef = useRef(new Set());
   const batchWarnedRef = useRef(new Set());
   const overdueWarnedRef = useRef(new Set());
+  const tripMutationRef = useRef(false);
   const [lentAssets, setLentAssets] = useState(INITIAL_LENT_ASSETS);
 
   useEffect(() => {
@@ -302,6 +303,12 @@ export default function StaffOperations({ onLogout, staffSession }) {
           setNotice((prev) => prev || `Supabase sync notice: ${ws.backendError}`);
         }
         if (Array.isArray(ws?.lentAssets)) setLentAssets(ws.lentAssets);
+        if (Array.isArray(ws?.trips)) {
+          const myTrips = staffSession?.employeeId
+            ? ws.trips.filter((trip) => trip.assignedEmployeeId === staffSession.employeeId)
+            : [];
+          setTrips(myTrips);
+        }
         if (!Array.isArray(ws?.orders)) return;
         setOrders((prev) => {
           const localById = new Map(prev.map((o) => [o.id, o]));
@@ -405,8 +412,8 @@ export default function StaffOperations({ onLogout, staffSession }) {
     };
   }, [isApiMode, currentStaffId, currentUserId]);
   useEffect(() => {
-    if (!saveStaffDemo(TRIPS_KEY, trips)) setNotice('Trip history could not be saved in this browser.');
-  }, [trips]);
+    if (!isApiMode && !saveStaffDemo(TRIPS_KEY, trips)) setNotice('Trip history could not be saved in this browser.');
+  }, [trips, isApiMode]);
   useEffect(() => {
     const connected = () => setOnline(navigator.onLine !== false);
     window.addEventListener('online', connected);
@@ -961,13 +968,33 @@ export default function StaffOperations({ onLogout, staffSession }) {
       });
     }
   };
-  const dispatchDeliveries = (ids) => {
+  const dispatchDeliveries = async (ids) => {
     const valid = orders.filter((o) => ids.includes(o.id) && o.stage === 'delivery' && o.claimedBy === currentStaffId).map((o) => o.id);
     if (!valid.length) return;
-    const active = trips.find((t) => t.status === 'active');
-    const tripId = active?.id || `TRIP-${Date.now()}`;
-    if (active) setTrips((prev) => prev.map((t) => (t.id === tripId ? { ...t, orderIds: [...new Set([...t.orderIds, ...valid])] } : t)));
-    else setTrips((prev) => [...prev, { id: tripId, orderIds: valid, startedAt: new Date().toISOString(), status: 'active' }]);
+    if (tripMutationRef.current) return;
+    tripMutationRef.current = true;
+    let tripId;
+    try {
+      if (isApiMode) {
+        if (!online) {
+          setNotice('You are offline. Reconnect before dispatching a shared delivery trip.');
+          return;
+        }
+        const savedTrip = await managementDataAdapter.dispatchDeliveryOrders(valid);
+        tripId = savedTrip.id;
+        setTrips((prev) => [savedTrip, ...prev.filter((trip) => trip.id !== savedTrip.id)]);
+      } else {
+        const active = trips.find((t) => t.status === 'active');
+        tripId = active?.id || `TRIP-${Date.now()}`;
+        if (active) setTrips((prev) => prev.map((t) => (t.id === tripId ? { ...t, orderIds: [...new Set([...(t.orderIds || []), ...valid])] } : t)));
+        else setTrips((prev) => [...prev, { id: tripId, orderIds: valid, startedAt: new Date().toISOString(), status: 'active' }]);
+      }
+    } catch (err) {
+      setNotice(err?.message || 'Could not save the delivery trip to Supabase. Orders were not dispatched.');
+      return;
+    } finally {
+      tripMutationRef.current = false;
+    }
     setOrders((prev) => prev.map((o) => (valid.includes(o.id) ? { ...o, stage: 'out', tripId, dispatchedAt: now(), updatedAt: now() } : o)));
     valid.forEach((oid) => {
       managementDataAdapter.completeMyTaskWithOfflineSupport({
@@ -984,13 +1011,26 @@ export default function StaffOperations({ onLogout, staffSession }) {
       });
     });
     notify(`Delivery trip started: ${valid.length} order(s) Out for Delivery.`);
-    setNotice(`${valid.length} delivery order(s) dispatched. Confirm each handover separately.`);
+    setNotice(`${valid.length} delivery order(s) dispatched and trip saved. Confirm each handover separately.`);
   };
   const startDelivery = (id) => dispatchDeliveries([id]);
-  const reportDeliveryIssue = (id) => {
+  const reportDeliveryIssue = async (id) => {
     const reason = window.prompt('What happened with this delivery? Enter a reason:');
     if (reason === null || !reason.trim()) return;
-    update([id], { stage: 'failed', issueReason: reason.trim(), failedAt: now() }, `Delivery issue recorded for ${id}.`);
+    const message = `Delivery issue recorded for ${id}.`;
+    try {
+      const result = await managementDataAdapter.completeMyTaskWithOfflineSupport({
+        client_event_id: makeClientEventId('delivery-issue', id),
+        type: 'delivery_issue',
+        orderId: id,
+        actorName: staffSession?.label || currentStaffId,
+        action: 'delivery_issue_reported',
+        patch: { status: 'Ready', assigned: currentStaffId, issueReason: reason.trim() }
+      });
+      update([id], { stage: 'failed', issueReason: reason.trim(), failedAt: now() }, result?.queued ? `${message} It will sync when online.` : message);
+    } catch (err) {
+      setNotice(err?.message || `Could not record delivery issue for ${id}.`);
+    }
   };
   const openCancelOrder = (id) => {
     setCancelTargetId(id);
@@ -1062,14 +1102,33 @@ export default function StaffOperations({ onLogout, staffSession }) {
       setCancellingOrder(false);
     }
   };
-  const closeTrip = (id) => {
+  const closeTrip = async (id) => {
     const trip = trips.find((t) => t.id === id);
     if (!trip || trip.orderIds.some((orderId) => orders.some((o) => o.id === orderId && o.stage === 'out'))) {
       setNotice('Finish each delivery stop or record an issue before ending the trip.');
       return;
     }
-    setTrips((prev) => prev.map((t) => (t.id === id ? { ...t, status: 'closed', endedAt: new Date().toISOString() } : t)));
+    if (tripMutationRef.current) return;
+    tripMutationRef.current = true;
+    try {
+      if (isApiMode) {
+        if (!online) {
+          setNotice('You are offline. Reconnect before closing a shared delivery trip.');
+          return;
+        }
+        const savedTrip = await managementDataAdapter.closeDeliveryTrip(id);
+        setTrips((prev) => [savedTrip, ...prev.filter((item) => item.id !== id)]);
+      } else {
+        setTrips((prev) => prev.map((t) => (t.id === id ? { ...t, status: 'closed', endedAt: new Date().toISOString() } : t)));
+      }
+    } catch (err) {
+      setNotice(err?.message || 'Could not close the delivery trip in Supabase.');
+      return;
+    } finally {
+      tripMutationRef.current = false;
+    }
     notify('Delivery trip finished. Submit COD cash remittance under Completed Orders.');
+    setNotice('Delivery trip closed and saved. Submit COD cash remittance under Completed Orders.');
   };
   const startProof = (id) => {
     setCameraOrder(id);

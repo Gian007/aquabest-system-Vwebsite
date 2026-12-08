@@ -403,6 +403,7 @@ export const supabaseDataAdapter = {
       movementsRes,
       assetsRes,
       tripsRes,
+      tripStopsRes,
       employeesRes,
       customersRes,
       productsRes,
@@ -415,6 +416,7 @@ export const supabaseDataAdapter = {
       fetchAllRows('inventory_movements', { orderBy: 'created_at', ascending: false, maxRows: 2000 }),
       fetchAllRows('lent_assets', { orderBy: 'updated_at', ascending: false, maxRows: 1000 }),
       supabase.from('delivery_trips').select('*').order('started_at', { ascending: false }).limit(200),
+      supabase.from('trip_stops').select('trip_id, order_id, stop_status, actual_delivered_qty, actual_empties_collected, actual_cash_collected_cents, completed_at').order('stop_sequence'),
       employeesRequest,
       fetchAllRows('customers', { orderBy: 'created_at', ascending: false, maxRows: 5000 }),
       supabase.from('products').select('*').order('name'),
@@ -433,6 +435,7 @@ export const supabaseDataAdapter = {
       ['inventory_movements', movementsRes.error],
       ['lent_assets', assetsRes.error],
       ['delivery_trips', tripsRes.error],
+      ['trip_stops', tripStopsRes.error],
       ['employees', employeesRes.error],
       ['customers', customersRes.error],
       ['products', productsRes.error]
@@ -452,10 +455,12 @@ export const supabaseDataAdapter = {
     }
 
     const employeesByName = new Map((employeesRes.data || []).map((employee) => [String(employee.full_name || '').trim().toLowerCase(), employee]));
+    const employeesById = new Map((employeesRes.data || []).map((employee) => [employee.id, employee]));
     const customersById = new Map((customersRes.data || []).map((customer) => [customer.id, customer]));
     const orders = (ordersRes.data || []).map((row) => {
       const mapped = mapOrderRowToUi(row, itemsByOrder);
-      const assignedEmployee = employeesByName.get(String(row.assigned_staff || '').trim().toLowerCase());
+      const assignedEmployee = employeesById.get(row.assigned_employee_id)
+        || employeesByName.get(String(row.assigned_staff || '').trim().toLowerCase());
       const customer = customersById.get(row.customer_id);
       return {
         ...mapped,
@@ -483,16 +488,39 @@ export const supabaseDataAdapter = {
       time: m.created_at
     }));
     const lentAssets = (assetsRes.data || []).map(mapLentAssetRowToUi);
+    const stopsByTrip = new Map();
+    for (const stop of tripStopsRes.data || []) {
+      const stops = stopsByTrip.get(stop.trip_id) || [];
+      stops.push(stop);
+      stopsByTrip.set(stop.trip_id, stops);
+    }
     const trips = (tripsRes.data || []).map((t) => ({
       id: t.id,
       orderId: t.id,
       customer: `Trip ${String(t.id).slice(0, 8)}`,
       address: '',
       items: `${t.bottles_loaded || 0} bottle(s)`,
-      status: t.trip_status || 'Active',
+      status: t.trip_status === 'Active' || t.trip_status === 'Out for Delivery'
+        ? 'active'
+        : t.trip_status === 'Completed'
+          ? 'Delivered'
+          : t.trip_status || 'active',
       paymentStatus: t.remittance_status === 'Verified' ? 'Paid' : 'Unpaid',
       amount: Math.round((Number(t.collected_cash_cents) || 0) / 100),
       driver: t.assigned_staff_name || 'Unassigned',
+      assignedEmployeeId: t.assigned_employee_id || null,
+      startedAt: t.started_at || '',
+      endedAt: t.completed_at || null,
+      date: String(t.started_at || '').slice(0, 10),
+      orderIds: (stopsByTrip.get(t.id) || []).map((stop) => stop.order_id),
+      stops: (stopsByTrip.get(t.id) || []).map((stop) => ({
+        orderId: stop.order_id,
+        status: stop.stop_status,
+        deliveredQuantity: stop.actual_delivered_qty,
+        emptiesCollected: stop.actual_empties_collected,
+        cashCollected: Math.round((Number(stop.actual_cash_collected_cents) || 0) / 100),
+        completedAt: stop.completed_at || null
+      })),
       expectedBottles: Number(t.expected_bottles) || 0,
       bottlesLoaded: Number(t.bottles_loaded) || 0,
       emptiesCollected: Number(t.empties_collected) || 0,
@@ -571,6 +599,64 @@ export const supabaseDataAdapter = {
       trips,
       paymentConfigs: paymentCfgStatus.configs,
       notifications: []
+    };
+  },
+
+  async dispatchDeliveryOrders(orderIds) {
+    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    const ids = [...new Set((orderIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
+    if (!ids.length) throw new Error('Select at least one delivery order for this trip.');
+    const { data, error } = await supabase.rpc('dispatch_delivery_orders', { p_order_ids: ids });
+    if (error) throw new Error(formatSupabaseError(error, 'delivery_trips'));
+    if (!data?.id) throw new Error('Supabase did not return the saved delivery trip.');
+    return {
+      id: data.id,
+      orderId: data.id,
+      customer: `Trip ${String(data.id).slice(0, 8)}`,
+      address: '',
+      items: `${Number(data.bottles_loaded) || 0} bottle(s)`,
+      status: data.trip_status === 'Active' ? 'active' : data.trip_status,
+      paymentStatus: data.remittance_status === 'Verified' ? 'Paid' : 'Unpaid',
+      amount: Math.round((Number(data.collected_cash_cents) || 0) / 100),
+      driver: data.assigned_staff_name || 'Unassigned',
+      assignedEmployeeId: data.assigned_employee_id || null,
+      startedAt: data.started_at || '',
+      endedAt: data.completed_at || null,
+      date: String(data.started_at || '').slice(0, 10),
+      orderIds: Array.isArray(data.order_ids) ? data.order_ids : ids,
+      expectedBottles: Number(data.expected_bottles) || 0,
+      bottlesLoaded: Number(data.bottles_loaded) || 0,
+      emptiesCollected: Number(data.empties_collected) || 0,
+      collectedCash: Math.round((Number(data.collected_cash_cents) || 0) / 100),
+      remittance: data.remittance_status || 'Pending'
+    };
+  },
+
+  async closeDeliveryTrip(tripId) {
+    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    const { data, error } = await supabase.rpc('close_delivery_trip', { p_trip_id: String(tripId || '') });
+    if (error) throw new Error(formatSupabaseError(error, 'delivery_trips'));
+    if (!data?.id) throw new Error('Supabase did not return the closed delivery trip.');
+    return {
+      id: data.id,
+      orderId: data.id,
+      customer: `Trip ${String(data.id).slice(0, 8)}`,
+      address: '',
+      items: `${Number(data.bottles_loaded) || 0} bottle(s)`,
+      status: data.trip_status === 'Completed' ? 'Delivered' : data.trip_status,
+      paymentStatus: data.remittance_status === 'Verified' ? 'Paid' : 'Unpaid',
+      amount: Math.round((Number(data.collected_cash_cents) || 0) / 100),
+      driver: data.assigned_staff_name || 'Unassigned',
+      assignedEmployeeId: data.assigned_employee_id || null,
+      startedAt: data.started_at || '',
+      endedAt: data.completed_at || null,
+      date: String(data.started_at || '').slice(0, 10),
+      orderIds: Array.isArray(data.order_ids) ? data.order_ids : [],
+      expectedBottles: Number(data.expected_bottles) || 0,
+      bottlesLoaded: Number(data.bottles_loaded) || 0,
+      emptiesCollected: Number(data.empties_collected) || 0,
+      collectedCash: Math.round((Number(data.collected_cash_cents) || 0) / 100),
+      remittance: data.remittance_status || 'Pending'
     };
   },
 
@@ -976,6 +1062,32 @@ export const supabaseDataAdapter = {
       ...(uploadedProofPath ? { proofPhotoPath: uploadedProofPath } : {})
     };
     await this.updateOrder(event.orderId, patch);
+
+    if (event.type === 'delivery_complete' || event.type === 'delivery_issue') {
+      const nowIso = new Date().toISOString();
+      const stopPatch = event.type === 'delivery_complete'
+        ? {
+            stop_status: 'delivered',
+            actual_delivered_qty: Number(event.patch?.actualDeliveredQty) || 0,
+            actual_empties_collected: Number(event.patch?.actualEmptiesCollected) || 0,
+            actual_cash_collected_cents: Math.round(Number(event.patch?.actualCashCollected || 0) * 100),
+            proof_photo_path: uploadedProofPath || String(event.patch?.proofPhotoPath || ''),
+            completed_at: nowIso,
+            updated_at: nowIso
+          }
+        : {
+            stop_status: 'failed',
+            remarks: String(event.patch?.issueReason || 'Delivery issue reported.'),
+            completed_at: nowIso,
+            updated_at: nowIso
+          };
+      const { error: stopErr } = await supabase
+        .from('trip_stops')
+        .update(stopPatch)
+        .eq('order_id', String(event.orderId))
+        .eq('stop_status', 'out_for_delivery');
+      if (stopErr) throw new Error(formatSupabaseError(stopErr, 'trip_stops'));
+    }
 
     const { error: auditErr } = await supabase.from('audit_logs').insert({
       actor_name: event.actorName || 'Staff Member',

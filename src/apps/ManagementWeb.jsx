@@ -364,7 +364,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
     if (Array.isArray(ws.lentAssets)) setLentAssets(ws.lentAssets);
     setStockLog(ws.stockLog || []);
     setContainerMovements(ws.containerMovements || []);
-    if (Array.isArray(ws.trips) && ws.trips.length) setTripsState(ws.trips);
+    if (Array.isArray(ws.trips)) setTripsState(ws.trips);
     if (Array.isArray(ws.employees)) setEmployees(ws.employees);
     if (Array.isArray(ws.customers)) setCustomers(ws.customers);
     if (Array.isArray(ws.supplies)) setSupplies(ws.supplies);
