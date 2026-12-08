@@ -129,9 +129,19 @@ const readSavedOrders = (customer) => {
   ) : [];
 };
 
+const appBasePath = String(import.meta.env.BASE_URL || '/').replace(/\/$/, '') || '';
+const appPath = (path) => `${appBasePath}${path === '/' ? '/' : path}`;
+const routePath = () => {
+  const pathname = String(window.location.pathname || '/');
+  const relativePath = appBasePath && pathname.startsWith(`${appBasePath}/`)
+    ? pathname.slice(appBasePath.length)
+    : pathname;
+  return relativePath.replace(/\/+$/, '').toLowerCase() || '/';
+};
+
 function resolvePublicAuthRoute() {
   if (typeof window === 'undefined') return 'landing';
-  const pathname = String(window.location.pathname || '/').replace(/\/+$/, '').toLowerCase();
+  const pathname = routePath();
   const params = new URLSearchParams(window.location.search);
   const authParam = String(params.get('auth') || '').trim().toLowerCase();
   if (pathname === '/login' || pathname === '/signin' || authParam === 'signin' || authParam === 'login') {
@@ -347,7 +357,7 @@ export default function CustomerWeb() {
     const cleanMode = mode === 'signup' ? 'signup' : 'signin';
     setPublicRoute(cleanMode);
     if (typeof window !== 'undefined' && window.history?.pushState) {
-      const targetPath = cleanMode === 'signup' ? '/register' : '/login';
+      const targetPath = appPath(cleanMode === 'signup' ? '/register' : '/login');
       if (window.location.pathname !== targetPath) {
         window.history.pushState({}, '', targetPath);
       }
@@ -359,8 +369,8 @@ export default function CustomerWeb() {
     setPublicRoute('landing');
     setShowAuthGate(false);
     if (typeof window !== 'undefined' && window.history?.pushState) {
-      if (window.location.pathname !== '/' || window.location.search) {
-        window.history.pushState({}, '', '/');
+      if (window.location.pathname !== appPath('/') || window.location.search) {
+        window.history.pushState({}, '', appPath('/'));
       }
     }
     scrollTop();
@@ -373,8 +383,8 @@ export default function CustomerWeb() {
     setShowAuthGate(false);
     setPublicRoute('landing');
     if (typeof window !== 'undefined' && window.history?.replaceState) {
-      if (['/login', '/signin', '/register', '/signup'].includes(window.location.pathname.toLowerCase())) {
-        window.history.replaceState({}, '', '/');
+      if (['/login', '/signin', '/register', '/signup'].includes(routePath())) {
+        window.history.replaceState({}, '', appPath('/'));
       }
     }
     setDraft(makeDraft(next));
@@ -388,8 +398,8 @@ export default function CustomerWeb() {
     setShowAuthGate(false);
     setPublicRoute('landing');
     if (typeof window !== 'undefined' && window.history?.replaceState) {
-      if (window.location.pathname !== '/') {
-        window.history.replaceState({}, '', '/');
+      if (window.location.pathname !== appPath('/')) {
+        window.history.replaceState({}, '', appPath('/'));
       }
     }
     setPage('home');

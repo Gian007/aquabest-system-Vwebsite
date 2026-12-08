@@ -1380,7 +1380,7 @@ export default function PublicLandingPage({ onSignIn, onSignUp }) {
               © {CURRENT_YEAR} {VERIFIED_STATION_INFO.brandName} · Milan Residenze Fairview
             </span>
             <div className="ab-slide-09-links">
-              <a href="/?view=business">Staff &amp; Management Portal</a>
+              <a href={`${import.meta.env.BASE_URL}?view=business`}>Staff &amp; Management Portal</a>
               <button type="button" onClick={() => setLegalModal('privacy')}>
                 Privacy Policy
               </button>
