@@ -20,7 +20,7 @@ import { deduplicateCatalogProducts, getDynamicUnitPrice } from '../../services/
 export default function OrderWaterStep1({ draft, updateDraft, onNext, products = null }) {
   const [waterFilter, setWaterFilter] = useState('All');
   const catalog = useMemo(
-    () => deduplicateCatalogProducts(Array.isArray(products) && products.length ? products : bottleOptions),
+    () => deduplicateCatalogProducts(Array.isArray(products) ? products : bottleOptions),
     [products]
   );
   const arrangement = draft.ownership === 'sold' ? 'purchase' : draft.ownership === 'lent' ? 'returnable' : 'refill';
@@ -144,6 +144,11 @@ export default function OrderWaterStep1({ draft, updateDraft, onNext, products =
         )}
 
         <div className="bottle-rows">
+          {!catalog.length && (
+            <p className="panel-hint" role="status">
+              No active products are available right now. Refresh the page or contact the station administrator.
+            </p>
+          )}
           {visibleCatalog.map((item) => {
             const qty = draft.quantities[item.id] || 0;
             const unitPrice = getDynamicUnitPrice(item.id, draft.ownership, arrangement, catalog);
@@ -241,7 +246,7 @@ export default function OrderWaterStep1({ draft, updateDraft, onNext, products =
         )}
       </div>
 
-      <button type="button" disabled={total === 0} className="btn order-primary" onClick={onNext}>
+      <button type="button" disabled={total === 0 || pickedItems.length === 0} className="btn order-primary" onClick={onNext}>
         Continue to Order Details <FiArrowRight />
       </button>
     </section>

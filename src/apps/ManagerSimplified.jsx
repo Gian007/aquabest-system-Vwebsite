@@ -204,6 +204,7 @@ export default function ManagerSimplified({
   const [queueSort, setQueueSort] = useState('oldest');
   const [person, setPerson] = useState('');
   const [history, setHistory] = useState(() => readList('aquabest-manager-refill-activity-v2'));
+  const [savedCompletionEvents, setSavedCompletionEvents] = useState([]);
   const actor = isOwner ? 'Super Admin' : 'Manager';
   const [ownerAction, setOwnerAction] = useState(null);
   const [mapOrder, setMapOrder] = useState(null);
@@ -226,6 +227,51 @@ export default function ManagerSimplified({
   const [verifyingBottleId, setVerifyingBottleId] = useState('');
   const [rolloverAlerts, setRolloverAlerts] = useState(() => loadRolloverAlerts());
   const [notifyingRolloverRef, setNotifyingRolloverRef] = useState('');
+
+  useEffect(() => {
+    if (page !== 'staff' || !isApiMode) {
+      setSavedCompletionEvents([]);
+      return undefined;
+    }
+
+    let active = true;
+    const loadCompletionEvents = async () => {
+      try {
+        const logs = await managementDataAdapter.loadAuditLogs({ orders, employees });
+        if (!active) return;
+        const completions = (Array.isArray(logs) ? logs : [])
+          .filter((entry) => entry.source === 'supabase' && entry.entityType === 'order' && /(?:refill|delivery|pickup|collection).*completed|completed.*(?:refill|delivery|pickup|collection)/i.test(entry.action || ''))
+          .map((entry) => {
+            const order = orders.find((item) => String(item.id) === String(entry.entityId));
+            const detail = entry.details && typeof entry.details === 'object' ? entry.details : {};
+            const action = /refill/i.test(entry.action) ? 'Refill completed'
+              : /delivery/i.test(entry.action) ? 'Delivery completed'
+                : /pickup/i.test(entry.action) ? 'Pickup completed' : 'Collection completed';
+            return {
+              id: entry.id,
+              orderId: entry.entityId,
+              employee: String(entry.actorName || '').trim(),
+              action,
+              quantity: Number(detail.quantity || order?.quantity) || (order ? quantity(order) : 0),
+              at: entry.createdAt || ''
+            };
+          });
+        setSavedCompletionEvents(completions);
+      } catch {
+        if (active) setSavedCompletionEvents([]);
+      }
+    };
+
+    loadCompletionEvents();
+    const timer = window.setInterval(loadCompletionEvents, 30000);
+    const onFocus = () => loadCompletionEvents();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [page, isApiMode, orders, employees]);
 
   useEffect(() => subscribeOrderChat(() => setChatTick((n) => n + 1)), []);
   useEffect(() => {
@@ -943,8 +989,11 @@ export default function ManagerSimplified({
         o.releasedAt ? { id: `${o.id}-released`, employee: o.releasedBy || 'Staff', action: 'Pickup completed', orderId: o.id, quantity: quantity(o), at: o.releasedAt } : null
       ].filter(Boolean)
     );
-    return [...work, ...history.filter((x) => !work.some((e) => e.orderId === x.orderId && e.action === x.action))].sort((a, b) => dateNum(b.at) - dateNum(a.at));
-  }, [allOpsOrders, history]);
+    const localEvents = history.filter((x) => !work.some((e) => e.orderId === x.orderId && e.action === x.action));
+    const knownEvents = new Set([...work, ...localEvents].map((event) => `${event.orderId}|${event.action}|${event.employee}`));
+    const persistedEvents = savedCompletionEvents.filter((event) => !knownEvents.has(`${event.orderId}|${event.action}|${event.employee}`));
+    return [...work, ...localEvents, ...persistedEvents].sort((a, b) => dateNum(b.at) - dateNum(a.at));
+  }, [allOpsOrders, history, savedCompletionEvents]);
 
   const people = useMemo(() => {
     const names = new Set(
@@ -968,7 +1017,7 @@ export default function ManagerSimplified({
   ), [employees]);
 
   const staffTasks = (name) => queue.filter((o) => assigned(o) === name && !isFinished(o) && o.stage !== 'failed');
-  const personEvents = (name) => events.filter((x) => x.employee === name);
+  const personEvents = (name) => events.filter((x) => String(x.employee || '').trim().toLowerCase() === String(name || '').trim().toLowerCase());
   const completedTodayCount = (name) => {
     const fromEvents = personEvents(name).filter((x) => x.action.includes('completed') && matchesIsoDate(x.at, todayStr)).length;
     const fromDelivered = allOpsOrders.filter(

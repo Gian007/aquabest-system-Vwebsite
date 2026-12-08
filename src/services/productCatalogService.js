@@ -232,11 +232,16 @@ export async function fetchLiveProducts({ activeOnly = false } = {}) {
   }
   try {
     const rows = await managementDataAdapter.loadProducts({ activeOnly: false });
-    const merged = mergeWithOfficialSeedCatalog(rows);
-    writeStorageCache(merged);
-    return activeOnly ? merged.filter((p) => p.active !== false) : merged;
+    // In live mode the database is authoritative. Do not add seeded products that
+    // the order RPC cannot find or that an administrator has not activated.
+    const live = deduplicateCatalogProducts((rows || []).map(normalizeCatalogProduct));
+    writeStorageCache(live);
+    return activeOnly ? live.filter((p) => p.active !== false) : live;
   } catch {
-    return getCachedProducts({ activeOnly });
+    // A stale local catalog can contain SKUs unavailable to the database. Clear
+    // it in live mode rather than offering products that will fail at checkout.
+    writeStorageCache([]);
+    return [];
   }
 }
 

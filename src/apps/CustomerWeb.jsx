@@ -183,7 +183,9 @@ export default function CustomerWeb() {
   const [step, setStep] = useState(1);
   const [draft, setDraft] = useState(() => makeDraft(getCustomerSession()));
   const [orders, setOrders] = useState(() => readSavedOrders(getCustomerSession()));
-  const [liveProducts, setLiveProducts] = useState(() => getCachedProducts({ activeOnly: true }));
+  const [liveProducts, setLiveProducts] = useState(() =>
+    managementDataAdapter.isDemo ? getCachedProducts({ activeOnly: true }) : []
+  );
   const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const prevStatusesRef = useRef(new Map());
@@ -191,11 +193,11 @@ export default function CustomerWeb() {
   useEffect(() => {
     let active = true;
     fetchLiveProducts({ activeOnly: true }).then((rows) => {
-      if (active && Array.isArray(rows) && rows.length) setLiveProducts(rows);
+      if (active && Array.isArray(rows)) setLiveProducts(rows);
     });
     const unsub = subscribeProductCatalog(
       (rows) => {
-        if (active && Array.isArray(rows) && rows.length) setLiveProducts(rows);
+        if (active && Array.isArray(rows)) setLiveProducts(rows);
       },
       { activeOnly: true }
     );
@@ -437,6 +439,16 @@ export default function CustomerWeb() {
       return;
     }
     if (submitting) return;
+    if (!managementDataAdapter.isDemo) {
+      const unavailableItems = Object.entries(draft.quantities)
+        .filter(([, qty]) => Number(qty) > 0)
+        .map(([id]) => id)
+        .filter((id) => !liveProducts.some((product) => product.id === id && product.active !== false));
+      if (unavailableItems.length) {
+        setNotice('One or more selected products are not active in the live catalog. Refresh the catalog and select an available product.');
+        return;
+      }
+    }
     setSubmitting(true);
     try {
       const arrangement = draft.ownership === 'sold' ? 'purchase' : draft.ownership === 'lent' ? 'returnable' : 'refill';

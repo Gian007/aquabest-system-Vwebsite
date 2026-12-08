@@ -29,7 +29,6 @@ import {
   subscribeBottleCollection,
   verifyBottleCollectionReturn
 } from '../services/bottleCollectionService.js';
-import { loadBottleUnits } from './BottleIdTracker.jsx';
 
 const FILTER_OPTIONS = [
   { id: 'all', label: 'All Customers' },
@@ -59,12 +58,6 @@ export default function CustomerDirectory({
   const [shortageNotes, setShortageNotes] = useState({});
   const [modalFeedback, setModalFeedback] = useState('');
   const [busyTask, setBusyTask] = useState(false);
-
-  const bottleUnits = useMemo(() => {
-    void orders.length;
-    void lentAssets.length;
-    return loadBottleUnits();
-  }, [orders.length, lentAssets.length]);
 
   useEffect(() => {
     let active = true;
@@ -116,7 +109,6 @@ export default function CustomerDirectory({
           totalSpent: 0,
           unpaidTotal: 0,
           borrowedCount: 0,
-          bottleIds: [],
           dispensers: 0
         });
       }
@@ -133,6 +125,15 @@ export default function CustomerDirectory({
     customers.forEach((customer) =>
       ensure(customer.fullName || customer.name || customer.email || customer.phone, customer.gallonLabel, customer)
     );
+    const findProfileForAccount = (account) => {
+      if (!account) return null;
+      const key = account.id
+        ? `account:${account.id}`
+        : account.email
+          ? `email:${account.email.toLowerCase()}`
+          : `name:${String(account.fullName || account.name || '').trim().toLowerCase()}`;
+      return map.get(key) || null;
+    };
     const findAccount = (name) => byName.get(String(name || '').trim().toLowerCase()) || null;
 
     orders.forEach((o) => {
@@ -140,7 +141,7 @@ export default function CustomerDirectory({
         customers.find((customer) => customer.id && customer.id === o.customerId) ||
         byName.get(String(o.customer || '').trim().toLowerCase()) ||
         null;
-      const entry = ensure(account?.fullName || account?.name || o.customer, o.gallonLabel, account);
+      const entry = findProfileForAccount(account);
       if (!entry) return;
       entry.orders.push(o);
       if (!isOrderCancelled(o)) {
@@ -151,7 +152,7 @@ export default function CustomerDirectory({
     });
 
     lentAssets.forEach((a) => {
-      const entry = ensure(a.customer, a.gallonLabel, findAccount(a.customer));
+      const entry = findProfileForAccount(findAccount(a.customer));
       if (!entry) return;
       if (a.status === 'With Customer') {
         if (/dispenser/i.test(a.assetType || '')) entry.dispensers += Number(a.quantity) || 1;
@@ -159,21 +160,9 @@ export default function CustomerDirectory({
       }
     });
 
-    bottleUnits.forEach((b) => {
-      if (!b.customer) return;
-      const entry = ensure(b.customer, b.gallonLabel, findAccount(b.customer));
-      if (!entry) return;
-      if (b.status === 'With Customer' || b.status === 'For Refill') {
-        entry.bottleIds.push(b);
-      }
-    });
-
     return [...map.values()]
       .map((entry) => {
-        const rawBorrowed = Math.max(
-          entry.borrowedCount,
-          entry.bottleIds.filter((b) => b.status === 'With Customer').length
-        );
+        const rawBorrowed = entry.borrowedCount;
         const verifiedReturned = getCustomerVerifiedReturnedTotal(collectionTasks, entry.name);
         const activeBottles = Math.max(0, rawBorrowed - verifiedReturned);
         const activity = getCustomerActivityBadge(entry.orders);
@@ -185,7 +174,7 @@ export default function CustomerDirectory({
         };
       })
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-  }, [customers, orders, lentAssets, bottleUnits, collectionTasks]);
+  }, [customers, orders, lentAssets, collectionTasks]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -197,7 +186,7 @@ export default function CustomerDirectory({
         (statusFilter === 'inactive' && p.isInactive);
       if (!matchesStatus) return false;
       if (!q) return true;
-      return [p.name, p.email, p.phone, p.gallonLabel, ...p.bottleIds.map((b) => b.id)]
+      return [p.name, p.email, p.phone, p.gallonLabel]
         .join(' ')
         .toLowerCase()
         .includes(q);
@@ -448,7 +437,7 @@ export default function CustomerDirectory({
 
         <div className="ab-cust-card-foot">
           <span className="mgmt-sub" style={{ overflowWrap: 'anywhere' }}>
-            {p.bottleIds.length ? `IDs: ${p.bottleIds.map((b) => b.id).join(', ')}` : 'Customer-owned / standard'}
+            {p.orders.length ? 'Customer order history' : 'No orders recorded for this account'}
           </span>
           <button
             type="button"
@@ -494,7 +483,7 @@ export default function CustomerDirectory({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search customer A–Z, gallon label (T9-111), or Bottle ID"
+            placeholder="Search customer A-Z, email, phone, or gallon label"
             aria-label="Search customer directory"
           />
         </label>
