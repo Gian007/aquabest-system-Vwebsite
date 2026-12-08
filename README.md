@@ -70,4 +70,4 @@ Expense recording is in **Sales Reports** for both Manager and Owner, using the 
 
 ## GitHub Pages deployment
 
-The production Pages build is published at `https://gian007.github.io/aquabest-system-Vwebsite/` from `main` using `.github/workflows/deploy-pages.yml`. The Vite `pages` mode uses `/aquabest-system-Vwebsite/` as its base path. Pushes to `main` trigger the Pages workflow; the workflow can also be started manually from GitHub Actions.
+The production Pages build is published at `https://markyyyyyyyyyyyy.github.io/AquaBest/` using `.github/workflows/deploy-pages.yml`. The Vite `pages` mode uses `/AquaBest/` as its base path. Pushes to `main` or `codex/vwebsite-exact` trigger the Pages workflow; the workflow can also be started manually from GitHub Actions.

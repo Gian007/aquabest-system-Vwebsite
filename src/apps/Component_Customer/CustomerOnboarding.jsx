@@ -770,7 +770,7 @@ export default function CustomerOnboarding({
 
           <p className="onboarding-footer customer-auth-bottom">
             <FiLock aria-hidden="true" /> AquaBest Milan Residenze <span aria-hidden="true">·</span>{' '}
-            <a href="?view=business">Station Staff / Business Portal</a>
+            <a href="/?view=business">Station Staff / Business Portal</a>
           </p>
         </main>
       </div>
