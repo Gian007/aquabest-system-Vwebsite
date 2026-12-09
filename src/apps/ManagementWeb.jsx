@@ -37,7 +37,7 @@ import { isWalkInOrder } from '../utils/orderOrigin.js';
 import ManagementHeaderActions from './ManagementHeaderActions.jsx';
 import ManagementNotifications from './ManagementNotifications.jsx';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
-import { consumeLaunchTarget, shareReceipt, syncNativeWidget, triggerHaptic } from '../services/nativeBridge.js';
+import { consumeLaunchTarget, syncNativeWidget, triggerHaptic } from '../services/nativeBridge.js';
 import OwnerOperations from './OwnerOperations.jsx';
 import { FinancialReviewWorkspace } from '../components/FinancialReviewWorkspace.jsx';
 import PaymentVerification from '../components/PaymentVerification.jsx';
@@ -53,10 +53,24 @@ import AdminPaymentSettings from './AdminPaymentSettings.jsx';
 import OfflineStatusBanner from '../components/OfflineStatusBanner.jsx';
 import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
 import DigitalReceiptModal from '../components/DigitalReceiptModal.jsx';
+import ProfileAvatar from '../components/ProfileAvatar.jsx';
 import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
 import UnifiedOrderDetailModal from '../components/UnifiedOrderDetailModal.jsx';
 import PhonePHInput from '../components/PhonePHInput.jsx';
 import OrderChatDrawer from '../components/OrderChatDrawer.jsx';
+import ChangeBottleModal from '../components/ChangeBottleModal.jsx';
+import {
+  BOTTLE_CONDITION_OPTIONS,
+  BOTTLE_UPDATED_EVENT,
+  PHYSICAL_CONTAINER_TYPES,
+  STOCK_ORIGIN_OPTIONS,
+  buildPhysicalContainerStockPools,
+  getOrderAssignedBottleIds,
+  getPhysicalContainerLabel,
+  loadLocalBottleUnits,
+  recordStockInBatchMetadata,
+  resolvePhysicalContainerType
+} from '../services/bottleCustodyService.js';
 import {
   HISTORY_PROCESS_FILTERS,
   buildCancellationNote,
@@ -64,12 +78,16 @@ import {
   getEffectiveOrderStatus,
   getOrderRef,
   getPaymentStatusBadge,
-  getStaffInitials,
   isOrderCancelled,
   matchesHistoryProcessFilter,
   matchesOrderSearch,
   unifiedStatusToDbStatus
 } from '../utils/orderStatusWorkflow.js';
+import {
+  AUTO_CANCEL_ACTOR,
+  AUTO_CANCEL_REASON,
+  isOrderEligibleForEightPmAutoCancel
+} from '../utils/deliveryScheduleCutoffs.js';
 import PaymentMethodSelector from '../components/PaymentMethodSelector.jsx';
 import { PaymentMethodIcon, formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import ProductVisualBadge from '../components/ProductVisualBadge.jsx';
@@ -78,6 +96,8 @@ import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
 import { normalizePhonePH } from '../services/customerAuth.js';
 import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import { formatRoleLabel } from '../utils/portalLabels.js';
+import { formatShortBottleId, generateShortOrderId } from '../utils/shortIds.js';
+import { reviewFlaggedOrderVerification } from '../services/orderVerificationService.js';
 import './managementWeb.css';
 import './desktopEnterprise.css';
 
@@ -186,7 +206,7 @@ const loadActivityNotices = (userId) =>
   readScopedArray(MGMT_ACTIVITY_NOTICES_KEY, userId).filter((notice) => notice?.recipientUserId === userId);
 
 const initialSale = () => ({
-  orderId: 'AB-' + crypto.randomUUID(),
+  orderId: generateShortOrderId(),
   source: 'Walk-in',
   customer: '',
   gallonLabel: '',
@@ -273,8 +293,21 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
   const [orderSearch, setOrderSearch] = useState('');
   const [selected, setSelected] = useState(null);
   const [notification, setNotification] = useState('');
-  const [newStock, setNewStock] = useState({ id: 'purified_round5', type: 'IN', quantity: 1, reason: '' });
+  const [newStock, setNewStock] = useState({
+    containerType: '5gal_round',
+    type: 'IN',
+    stockOrigin: 'new',
+    condition: 'Good',
+    acquiredYear: String(new Date().getFullYear() - 1),
+    cycleCount: '0',
+    lifespanYears: '3',
+    rackLabel: 'Station Rack A',
+    quantity: 1,
+    reason: ''
+  });
   const [stockOpen, setStockOpen] = useState(false);
+  const [bottleUnitsSnapshot, setBottleUnitsSnapshot] = useState(() => loadLocalBottleUnits());
+  const [loanChangeBottle, setLoanChangeBottle] = useState(null);
   const [backendStatus, setBackendStatus] = useState(isDemo ? 'demo' : 'checking');
   const [backendError, setBackendError] = useState('');
   const [savingSale, setSavingSale] = useState(false);
@@ -291,9 +324,14 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
     const unsub = subscribeRolloverAlerts(() => {
       if (active) setRolloverAlerts(loadRolloverAlerts());
     });
+    const handleBottlesUpdated = () => {
+      if (active) setBottleUnitsSnapshot(loadLocalBottleUnits());
+    };
+    window.addEventListener(BOTTLE_UPDATED_EVENT, handleBottlesUpdated);
     return () => {
       active = false;
       unsub();
+      window.removeEventListener(BOTTLE_UPDATED_EVENT, handleBottlesUpdated);
     };
   }, []);
 
@@ -380,6 +418,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
       return true;
     }
     try {
+      await managementDataAdapter.autoCancelOverdueOrdersPast8pm?.().catch(() => {});
       const ws = await managementDataAdapter.loadWorkspace();
       applyWorkspace(ws);
       const nextStatus = ws.backendStatus || 'online';
@@ -393,6 +432,37 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
     }
   };
 
+  const employeesWithAvatars = useMemo(() => {
+    if (!account.avatarUrl || !currentUserId) return employees;
+    return employees.map((emp) =>
+      emp.authUserId === currentUserId || (session?.email && emp.email?.toLowerCase() === session.email.toLowerCase())
+        ? { ...emp, avatarUrl: account.avatarUrl }
+        : emp
+    );
+  }, [employees, account.avatarUrl, currentUserId, session?.email]);
+
+  useEffect(() => {
+    if (!isDemo) return undefined;
+    const enforceDemoCutoff = async () => {
+      const overdue = orders.filter((o) => isOrderEligibleForEightPmAutoCancel(o));
+      if (!overdue.length) return;
+      const nowIso = new Date().toISOString();
+      for (const ord of overdue) {
+        await managementDataAdapter.updateOrder(ord.id, {
+          status: 'Cancelled',
+          cancelReason: AUTO_CANCEL_REASON,
+          cancelledBy: AUTO_CANCEL_ACTOR,
+          cancelledAt: nowIso,
+          notes: buildCancellationNote(ord.notes, AUTO_CANCEL_REASON, 'Order was not processed before 8:00 PM', AUTO_CANCEL_ACTOR)
+        }).catch(() => {});
+      }
+      await syncFromBackend();
+    };
+    enforceDemoCutoff();
+    const timer = setInterval(enforceDemoCutoff, 60000);
+    return () => clearInterval(timer);
+  }, [isDemo, orders.length]);
+
   const handleResetDemoData = () => {
     const fresh = managementDataAdapter.resetDemoData();
     applyWorkspace(fresh);
@@ -404,6 +474,8 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
     const onSync = () => syncFromBackend();
     window.addEventListener('focus', onSync);
     window.addEventListener('storage', onSync);
+    window.addEventListener('aquabest:profile-updated', onSync);
+    window.addEventListener('aquabest:bottles-updated', onSync);
     const pollId = !isDemo
       ? setInterval(() => {
           if (document.visibilityState === 'visible') syncFromBackend();
@@ -412,6 +484,8 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
     return () => {
       window.removeEventListener('focus', onSync);
       window.removeEventListener('storage', onSync);
+      window.removeEventListener('aquabest:profile-updated', onSync);
+      window.removeEventListener('aquabest:bottles-updated', onSync);
       if (pollId) clearInterval(pollId);
     };
   }, [isDemo]);
@@ -696,38 +770,69 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
   const handleSaveOrderDetails = async ({ order, unifiedStatus, assigned: nextAssigned, workflowType }) => {
     if (!order) return;
     const dbStatus = unifiedStatusToDbStatus(unifiedStatus, workflowType);
+    const isFinalDelivery = ['Delivered', 'Picked Up', 'Completed'].includes(dbStatus);
+    const isDigital = isDigitalPaymentMethod(order.paymentMethod);
+
+    if (isFinalDelivery && order.paymentStatus !== 'Paid' && isDigital && !(order.reference || order.paymentReference)) {
+      setNotification('Cannot mark an unpaid online order as Delivered. Verify the customer payment reference first.');
+      return;
+    }
+
     const patch = { status: dbStatus, assigned: nextAssigned };
     if (workflowType === 'collect_return' && unifiedStatus !== 'For Pickup' && !(Number(order.actualEmptiesCollected) > 0)) {
       patch.actualEmptiesCollected = (order.items || []).reduce((n, it) => n + (Number(it.quantity) || 0), 0) || 1;
     }
+    if (isFinalDelivery && order.paymentStatus !== 'Paid') {
+      patch.paymentStatus = 'Paid';
+      if (!isDigital) {
+        patch.actualCashCollected = Number(order.amount) || 0;
+      } else {
+        patch.expectedReference = order.reference || order.paymentReference;
+      }
+    }
+
     await changeOrder(order.id, patch);
+    const shortRef = getOrderRef(order);
     managementDataAdapter.recordAuditEvent?.({
       category: 'Operations',
       action: 'order_updated',
       entityType: 'order',
       entityId: order.id,
-      description: `Updated ${formatOrderTitle(order.customer, order.id)} to ${unifiedStatus} · Assigned: ${nextAssigned}`,
+      description: `Updated ${formatOrderTitle(order.customer, order.id)} to ${unifiedStatus}${isFinalDelivery ? ' (Auto-Paid)' : ''} · Assigned: ${nextAssigned}`,
       actorName: isOwner ? 'Owner / Super Admin' : 'Manager',
       actorRole: isOwner ? 'owner' : 'manager'
     });
     setSelected(null);
     pushActivityNotice({
-      title: `Order ${order.id} updated`,
-      description: `${formatOrderTitle(order.customer, order.id)} → ${unifiedStatus} · Assigned: ${nextAssigned}`,
+      title: `Order ${shortRef} updated`,
+      description: `${formatOrderTitle(order.customer, order.id)} → ${unifiedStatus}${isFinalDelivery ? ' · Paid' : ''} · Assigned: ${nextAssigned}`,
       target: 'queue',
-      iconKind: unifiedStatus === 'Delivered' || unifiedStatus === 'Picked Up' || unifiedStatus === 'Completed' ? 'completed' : 'order',
+      iconKind: isFinalDelivery ? 'completed' : 'order',
       entityId: order.id
     });
-    setNotification(`Order ${order.id} updated to ${unifiedStatus} (${nextAssigned}).`);
+    setNotification(
+      isFinalDelivery
+        ? `Order ${shortRef} marked ${unifiedStatus} and Paid (${formatMoney(order.amount || 0)}) — reflected in End-of-Day sales.`
+        : `Order ${shortRef} updated to ${unifiedStatus} (${nextAssigned}).`
+    );
   };
 
   const applyPayment = async (order = current) => {
     if (!order) return;
+    const isDigital = isDigitalPaymentMethod(order.paymentMethod);
     const res = await managementDataAdapter.updateOrder(order.id, {
       paymentStatus: 'Paid',
-      expectedReference: isDigitalPaymentMethod(order.paymentMethod) ? order.reference : undefined
+      expectedReference: isDigital ? (order.reference || order.paymentReference) : undefined
     });
     if (!res.order) throw new Error('No payment update was returned.');
+    if (isDigital && (res.order.status === 'Pending Confirmation' || order.status === 'Pending Confirmation')) {
+      try {
+        const confirmedRes = await managementDataAdapter.updateOrder(order.id, { status: 'Confirmed' });
+        if (confirmedRes?.order) res.order = { ...res.order, ...confirmedRes.order };
+      } catch {
+        // Backend RPC may have already transitioned status to Confirmed
+      }
+    }
     setOrders((previous) => previous.map((item) => item.id === res.order.id ? { ...item, ...res.order } : item));
     if (!isDemo) await syncFromBackend();
     if (isDemo) managementDataAdapter.recordAuditEvent?.({
@@ -735,18 +840,32 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
       action: 'payment_marked_paid',
       entityType: 'order',
       entityId: order.id,
-      description: `Marked payment Paid for ${formatOrderTitle(order.customer, order.id)} (${formatMoney(order.amount)})`,
+      description: `Verified payment Paid for ${formatOrderTitle(order.customer, order.id)} (${formatMoney(order.amount)})`,
       actorName: isOwner ? 'Owner / Super Admin' : 'Manager',
       actorRole: isOwner ? 'owner' : 'manager'
     });
     setSelected(null);
-    setNotification(`Payment marked Paid for ${order.id}.`);
+    setNotification(
+      isDigital
+        ? `Online payment verified for ${order.id} — order is now Confirmed for processing.`
+        : `Payment marked Paid for ${order.id}.`
+    );
   };
 
   const adjustStock = async () => {
     const n = Number(newStock.quantity);
-    const item = stock.find((s) => s.id === newStock.id);
+    const container = resolvePhysicalContainerType(newStock.containerType);
+    const matchingStockRows = stock.filter((s) => resolvePhysicalContainerType(`${s.id} ${s.label || ''}`).id === container.id);
+    const primaryStockRow = matchingStockRows.find((s) => s.id === container.defaultProductId) || matchingStockRows[0];
+    const targetProductId = primaryStockRow?.id || container.defaultProductId;
+    const poolOnHand = matchingStockRows.reduce((sum, s) => sum + (Number(s.quantity) || 0), 0);
     const reason = newStock.reason.trim();
+    const isSecondHandIn = newStock.type === 'IN' && newStock.stockOrigin === 'second_hand';
+    const currentYear = new Date().getFullYear();
+    const parsedYear = Number(newStock.acquiredYear);
+    const parsedCycles = Number(newStock.cycleCount);
+    const parsedLifespan = Number(newStock.lifespanYears);
+
     if (!Number.isInteger(n) || n < 1) {
       setStockError('Enter a valid positive whole number.');
       return;
@@ -755,18 +874,75 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
       setStockError('Reason is required.');
       return;
     }
-    if (newStock.type === 'OUT' && n > (item?.quantity || 0)) {
-      setStockError('Insufficient bottle stock.');
+    if (isSecondHandIn) {
+      if (!Number.isInteger(parsedYear) || parsedYear < 2015 || parsedYear > currentYear + 1) {
+        setStockError(`Enter a valid year acquired / in-service (2015–${currentYear}).`);
+        return;
+      }
+      if (!Number.isInteger(parsedCycles) || parsedCycles < 0) {
+        setStockError('Enter a valid cycle count (0 or higher).');
+        return;
+      }
+      if (!Number.isInteger(parsedLifespan) || parsedLifespan < 1 || parsedLifespan > 15) {
+        setStockError('Enter an expected lifespan between 1 and 15 years.');
+        return;
+      }
+    }
+    if (newStock.type === 'OUT' && n > poolOnHand) {
+      setStockError(`Insufficient ${container.label} stock (On hand: ${poolOnHand}).`);
       return;
     }
     try {
-      const res = await managementDataAdapter.recordInventoryMovement({ productId: newStock.id, type: newStock.type, quantity: n, reason });
+      const res = await managementDataAdapter.recordInventoryMovement({
+        productId: targetProductId,
+        containerType: container.id,
+        type: newStock.type,
+        quantity: n,
+        reason,
+        stockOrigin: newStock.type === 'IN' ? newStock.stockOrigin : '',
+        condition: isSecondHandIn ? newStock.condition : '',
+        acquiredYear: isSecondHandIn ? parsedYear : null,
+        cycleCount: isSecondHandIn ? parsedCycles : null,
+        lifespanYears: isSecondHandIn ? parsedLifespan : null,
+        rackLabel: isSecondHandIn ? newStock.rackLabel : ''
+      });
+
+      let batchNote = '';
+      if (newStock.type === 'IN') {
+        const batchRes = recordStockInBatchMetadata({
+          containerType: container.id,
+          stockOrigin: newStock.stockOrigin,
+          quantity: n,
+          condition: newStock.condition,
+          acquiredYear: parsedYear,
+          cycleCount: parsedCycles,
+          lifespanYears: parsedLifespan,
+          rackLabel: newStock.rackLabel,
+          reason
+        });
+        batchNote = batchRes.origin === 'new'
+          ? ' Added to untouched New Stock pool (Bottle IDs deferred until first issue).'
+          : ` Registered ${batchRes.activatedIds.length} Second-Hand bottle(s) (${newStock.condition}, Yr ${parsedYear}, ${parsedCycles} cycles) prioritized for borrows.`;
+      }
+
       if (isDemo && res.workspace) applyWorkspace(res.workspace);
       else await syncFromBackend();
-      setNotification(`Stock ${newStock.type} (${n}) saved.`);
+      setBottleUnitsSnapshot(loadLocalBottleUnits());
+      setNotification(`Stock ${newStock.type} (${n} × ${container.shortLabel}) saved.${batchNote}`);
       setStockOpen(false);
       setStockError('');
-      setNewStock({ id: 'purified_round5', type: 'IN', quantity: 1, reason: '' });
+      setNewStock({
+        containerType: '5gal_round',
+        type: 'IN',
+        stockOrigin: 'new',
+        condition: 'Good',
+        acquiredYear: String(currentYear - 1),
+        cycleCount: '0',
+        lifespanYears: '3',
+        rackLabel: 'Station Rack A',
+        quantity: 1,
+        reason: ''
+      });
     } catch (err) {
       setStockError(err.message);
     }
@@ -1092,7 +1268,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
               go={go}
               orders={orders}
               trips={trips}
-              employees={employees}
+              employees={employeesWithAvatars}
               isOwner={isOwner}
               displayName={displayName}
               onOpenOrder={openOrder}
@@ -1117,6 +1293,26 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                 setOrders((previous) => previous.map((item) => item.id === saved.id ? { ...item, ...saved } : item));
                 if (!isDemo) await syncFromBackend();
               }}
+              reviewFlaggedOrder={async (order, decision, reason) => {
+                const res = await reviewFlaggedOrderVerification({
+                  order,
+                  decision,
+                  reason,
+                  actorName: displayName || (isOwner ? 'Owner / Admin' : 'Manager'),
+                  actorRole: isOwner ? 'owner' : 'manager',
+                  isDemo,
+                  updateOrderFn: (id, patch) => managementDataAdapter.updateOrder(id, patch)
+                });
+                if (res.order) {
+                  setOrders((previous) => previous.map((item) => item.id === order.id ? { ...item, ...res.order } : item));
+                }
+                if (!isDemo) await syncFromBackend();
+                setNotification(
+                  decision === 'approve'
+                    ? `Approved ${formatOrderTitle(order.customer, order.id)} for refilling & dispatch.`
+                    : `Rejected ${formatOrderTitle(order.customer, order.id)} (${reason}).`
+                );
+              }}
             />
           )}
 
@@ -1130,10 +1326,11 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
               stockLog={stockLog}
               containerMovements={containerMovements}
               trips={trips}
-              employees={employees}
+              employees={employeesWithAvatars}
               displayName={displayName}
               onMessage={setNotification}
               onOpenOrder={openOrder}
+              onRefresh={syncFromBackend}
               expenses={expenses}
               setExpenses={setExpenses}
               isDemoMode={isDemo}
@@ -1521,7 +1718,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                               </td>
                               <td>
                                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, maxWidth: 230 }}>
-                                  <span className="ab-avatar-badge sm" aria-hidden="true">{getStaffInitials(o.customer || 'WK')}</span>
+                                  <ProfileAvatar name={o.customer || 'WK'} src={o.customerAvatarUrl} className="ab-avatar-badge sm" />
                                   <span style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                     {o.customer || 'Walk-in'}
                                   </span>
@@ -1635,19 +1832,40 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                 <Stat label="Bottles On Loan" value={lentAssets.filter((a) => a.status === 'With Customer').reduce((n, a) => n + (Number(a.quantity) || 0), 0)} Icon={FiDroplet} />
               </div>
 
-              <Section title="Station Container Stock" />
-              {stock.map((s) => {
-                const prod = resolveProduct(s.id);
-                return (
-                  <div className="mgmt-card mgmt-order" key={s.id}>
-                    <div className="mgmt-order-head">
-                      <strong>{prod ? `${prod.label} · ${prod.shape}` : s.label || s.id}</strong>
-                      <Pill>{s.quantity < s.minimum ? 'Low Stock' : 'Available'}</Pill>
-                    </div>
-                    <p className="tnum">On Hand: <strong>{s.quantity}</strong> · Minimum: {s.minimum}{s.openingQuantity !== undefined ? ` · Sep 1 Opening: ${s.openingQuantity}` : ''}</p>
+              <Section
+                title="Physical Container Stock Pools"
+                sub="Containers are tracked by physical body independently of water type (Purified, Mineral, Alkaline). Existing / Second-Hand containers in Good condition are prioritized for borrows; untouched New stock receives a Unique Bottle ID only when issued."
+              />
+              {buildPhysicalContainerStockPools(stock, bottleUnitsSnapshot).map((pool) => (
+                <div className="mgmt-card mgmt-order" key={pool.containerType}>
+                  <div className="mgmt-order-head">
+                    <strong>{pool.label}</strong>
+                    <Pill>{pool.totalOnHand < pool.minimum ? 'Low Stock' : 'Available'}</Pill>
                   </div>
-                );
-              })}
+                  <p className="tnum">
+                    Total On Hand: <strong>{pool.totalOnHand}</strong> · Minimum: {pool.minimum}
+                    {pool.hasOpening ? ` · Opening: ${pool.openingTotal}` : ''}
+                  </p>
+                  <div className="gallon-tag-row" style={{ marginTop: 6, flexWrap: 'wrap' }}>
+                    <span className="gallon-tag">
+                      Second-Hand Ready (Borrow Priority): {pool.secondHandAvailable}
+                    </span>
+                    <span className="gallon-tag">
+                      New Untouched (IDs Deferred): {pool.newUntouchedCount}
+                    </span>
+                    {pool.activeAssigned > 0 && (
+                      <span className="gallon-tag">
+                        With Customer: {pool.activeAssigned}
+                      </span>
+                    )}
+                    {pool.secondHandNeedsCheck > 0 && (
+                      <span className="gallon-tag" style={{ background: '#fff7ed', color: '#9a3412', borderColor: '#fdba74' }}>
+                        Needs Check / Refill: {pool.secondHandNeedsCheck}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
 
               <div className="owner-actions" style={{ marginBottom: 14 }}>
                 <button type="button" className="mgmt-btn" onClick={() => { setStockError(''); setStockOpen(true); }}><FiPlus /> Record Stock IN / OUT</button>
@@ -1656,23 +1874,55 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
               <BottleIdTracker products={liveProducts} customers={customers} onNotice={setNotification} />
 
               <Section title="Order Bottle Loan Records" />
-              {lentAssets.map((a) => (
-                <article className="mgmt-card mgmt-order" key={a.id}>
-                  <div className="mgmt-order-head">
-                    <strong className="ab-order-title" title={`${a.assetType} · ${a.customer}`}>
-                      {a.assetType} · {a.customer}
-                    </strong>
-                    <Pill>{a.status}</Pill>
-                  </div>
-                  {a.gallonLabel && (
-                    <div className="gallon-tag-row">
-                      <span className="gallon-tag">{a.gallonLabel}</span>
+              {lentAssets.map((a) => {
+                const refMatch = String(a.notes || '').match(/AB-[A-Z0-9-]+/i);
+                const linkedOrder = refMatch ? orders.find((o) => o.id === refMatch[0]) : null;
+                const linkedOrderId = linkedOrder?.id || refMatch?.[0] || a.id;
+                const assignedIds = linkedOrder
+                  ? getOrderAssignedBottleIds(linkedOrder)
+                  : getOrderAssignedBottleIds({ id: linkedOrderId });
+                return (
+                  <article className="mgmt-card mgmt-order" key={a.id}>
+                    <div className="mgmt-order-head">
+                      <strong className="ab-order-title" title={`${a.assetType} · ${a.customer}`}>
+                        {a.assetType} · {a.customer}
+                      </strong>
+                      <Pill>{a.status}</Pill>
                     </div>
-                  )}
-                  <p>{a.model} · Qty: <strong className="tnum">{a.quantity}</strong> · Updated {a.updatedAt || 'Today'}</p>
-                  {a.notes && <p className="mgmt-sub">{a.notes}</p>}
-                </article>
-              ))}
+                    <div className="gallon-tag-row" style={{ flexWrap: 'wrap' }}>
+                      {a.gallonLabel && <span className="gallon-tag">{a.gallonLabel}</span>}
+                      {assignedIds.map((bid) => (
+                        <span className="gallon-tag" key={bid} style={{ fontFamily: 'monospace', fontWeight: 700 }}>
+                          ID: {formatShortBottleId(bid)}
+                        </span>
+                      ))}
+                    </div>
+                    <p>{getPhysicalContainerLabel(a.model || a.assetType)} · Qty: <strong className="tnum">{a.quantity}</strong> · Updated {a.updatedAt || 'Today'}</p>
+                    {a.notes && <p className="mgmt-sub">{a.notes}</p>}
+                    {a.status === 'With Customer' && (
+                      <div className="owner-actions" style={{ marginTop: 8 }}>
+                        <button
+                          type="button"
+                          className="mgmt-btn ghost"
+                          onClick={() => setLoanChangeBottle({
+                            order: linkedOrder || {
+                              id: linkedOrderId,
+                              customer: a.customer,
+                              productId: resolvePhysicalContainerType(a.model || a.assetType).defaultProductId,
+                              gallonLabel: a.gallonLabel || '',
+                              qty: Number(a.quantity) || 1,
+                              ownership: 'lent'
+                            },
+                            currentBottleId: assignedIds[0] || ''
+                          })}
+                        >
+                          <FiRefreshCcw /> Change Bottle
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
 
               {supplies.length > 0 && (
                 <>
@@ -1693,11 +1943,17 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
               <div className="mgmt-card">
                 {stockLog.length ? (
                   stockLog.slice(0, 30).map((m) => {
-                    const prod = resolveProduct(m.productId);
+                    const containerLabel = getPhysicalContainerLabel(m.containerType || m.productId);
+                    const originTag = m.stockOrigin === 'second_hand'
+                      ? `Second-Hand${m.bottleCondition ? ` · ${m.bottleCondition}` : ''}${m.acquiredYear ? ` · Yr ${m.acquiredYear}` : ''}${m.cycleCount !== null && m.cycleCount !== undefined ? ` · ${m.cycleCount} cycles` : ''}`
+                      : m.stockOrigin === 'new'
+                        ? 'New Stock (Untouched · IDs Deferred)'
+                        : '';
                     return (
                       <div className="mgmt-row" key={m.id}>
                         <div>
-                          <div className="mgmt-row-title">{m.automatic ? 'Automatic' : 'Manual'} {m.type} · {prod ? `${prod.label} (${prod.shape})` : m.productId}</div>
+                          <div className="mgmt-row-title">{m.automatic ? 'Automatic' : 'Manual'} {m.type} · {containerLabel}</div>
+                          {originTag && <div className="mgmt-sub" style={{ fontWeight: 700, color: 'var(--ab-accent, #0369a1)' }}>{originTag}</div>}
                           <div className="mgmt-sub">{m.reason}{m.orderId ? ` · ${m.orderId}` : ''}</div>
                           <div className="mgmt-sub">{m.time}</div>
                         </div>
@@ -1838,10 +2094,20 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
               <h2>Record Stock Movement</h2>
               <button type="button" className="mgmt-icobtn" aria-label="Close" onClick={() => setStockOpen(false)}><FiX /></button>
             </div>
-              <Field label="Container Product">
-                <select value={newStock.id} onChange={(e) => setNewStock((p) => ({ ...p, id: e.target.value }))}>
-                  {(liveProducts.length ? liveProducts : AQUABEST_PRODUCTS).map((p) => (
-                    <option value={p.id} key={p.id}>{p.name || p.label} · {p.containerType || p.shape}</option>
+              <Field label="Physical Container Type (Independent of Water Type)">
+                <select
+                  value={newStock.containerType}
+                  onChange={(e) => {
+                    const chosen = resolvePhysicalContainerType(e.target.value);
+                    setNewStock((p) => ({
+                      ...p,
+                      containerType: chosen.id,
+                      lifespanYears: String(chosen.defaultLifespanYears)
+                    }));
+                  }}
+                >
+                  {PHYSICAL_CONTAINER_TYPES.map((c) => (
+                    <option value={c.id} key={c.id}>{c.label}</option>
                   ))}
                 </select>
               </Field>
@@ -1851,11 +2117,74 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                   <option value="OUT">OUT (Write-off / Issue)</option>
                 </select>
               </Field>
+              {newStock.type === 'IN' && (
+                <Field label="Stock Origin">
+                  <select value={newStock.stockOrigin} onChange={(e) => setNewStock((p) => ({ ...p, stockOrigin: e.target.value }))}>
+                    {STOCK_ORIGIN_OPTIONS.map((opt) => (
+                      <option value={opt.id} key={opt.id}>{opt.label}</option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+              {newStock.type === 'IN' && newStock.stockOrigin === 'new' && (
+                <p className="mgmt-sub" style={{ margin: '0 0 10px', padding: '8px 10px', borderRadius: 10, background: 'var(--ab-surface-soft, #f0f9ff)', border: '1px solid var(--ab-border, #bae6fd)' }}>
+                  <strong>New Stock (Untouched):</strong> Added to the untouched reserve pool without assigning premature Bottle IDs. A Unique Bottle ID and cycle counter activate only when the bottle is first issued.
+                </p>
+              )}
+              {newStock.type === 'IN' && newStock.stockOrigin === 'second_hand' && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 6 }}>
+                  <Field label="Condition">
+                    <select value={newStock.condition} onChange={(e) => setNewStock((p) => ({ ...p, condition: e.target.value }))}>
+                      {BOTTLE_CONDITION_OPTIONS.map((opt) => (
+                        <option value={opt.id} key={opt.id}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Year Acquired / In-Service">
+                    <input
+                      type="number"
+                      min="2015"
+                      max={new Date().getFullYear()}
+                      step="1"
+                      value={newStock.acquiredYear}
+                      onChange={(e) => setNewStock((p) => ({ ...p, acquiredYear: e.target.value }))}
+                    />
+                  </Field>
+                  <Field label="Completed Cycle Count">
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={newStock.cycleCount}
+                      onChange={(e) => setNewStock((p) => ({ ...p, cycleCount: e.target.value }))}
+                    />
+                  </Field>
+                  <Field label="Expected Lifespan (Years)">
+                    <input
+                      type="number"
+                      min="1"
+                      max="15"
+                      step="1"
+                      value={newStock.lifespanYears}
+                      onChange={(e) => setNewStock((p) => ({ ...p, lifespanYears: e.target.value }))}
+                    />
+                  </Field>
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <Field label="Station Rack / Location Tag">
+                      <input
+                        value={newStock.rackLabel}
+                        placeholder="e.g., Station Rack A, Second-Hand Bay"
+                        onChange={(e) => setNewStock((p) => ({ ...p, rackLabel: e.target.value }))}
+                      />
+                    </Field>
+                  </div>
+                </div>
+              )}
               <Field label="Quantity">
                 <input type="number" min="1" step="1" value={newStock.quantity} onChange={(e) => setNewStock((p) => ({ ...p, quantity: e.target.value }))} />
               </Field>
               <Field label="Reason (required)">
-                <input value={newStock.reason} placeholder="Supplier restock, damaged bottle, customer return..." onChange={(e) => { setNewStock((p) => ({ ...p, reason: e.target.value })); setStockError(''); }} />
+                <input value={newStock.reason} placeholder="Supplier delivery, returned second-hand jugs, inspection write-off..." onChange={(e) => { setNewStock((p) => ({ ...p, reason: e.target.value })); setStockError(''); }} />
               </Field>
               {stockError && <div className="mgmt-notice" role="alert">{stockError}</div>}
               <button type="button" className="mgmt-btn full" style={{ marginTop: 12 }} onClick={adjustStock}>Save Stock Movement</button>
@@ -1863,13 +2192,32 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
         </div>
       )}
 
+      <ChangeBottleModal
+        open={Boolean(loanChangeBottle)}
+        order={loanChangeBottle?.order}
+        currentBottleId={loanChangeBottle?.currentBottleId || ''}
+        availableUnits={bottleUnitsSnapshot}
+        actorName={displayName || (isOwner ? 'Owner / Admin' : 'Manager')}
+        actorRole={isOwner ? 'owner' : 'manager'}
+        onClose={() => setLoanChangeBottle(null)}
+        onChanged={(res) => {
+          setBottleUnitsSnapshot(loadLocalBottleUnits());
+          setNotification(`Bottle changed on ${loanChangeBottle?.order?.id}: ${res.changeEntry.oldBottleId} → ${res.changeEntry.newBottleId} (${res.changeEntry.reason}).`);
+          setLoanChangeBottle(null);
+          if (!isDemo) syncFromBackend();
+        }}
+      />
+
       <UnifiedOrderDetailModal
         order={current}
-        personnelOptions={employees
+        personnelOptions={employeesWithAvatars
           .filter((employee) => ['staff', 'delivery'].includes(String(employee.role || employee.primaryRole || '').toLowerCase())
             && (employee.active === true || String(employee.status || '').toLowerCase() === 'active'))
           .map((employee) => employee.fullName || employee.name)
           .filter(Boolean)}
+        actorName={displayName || (isOwner ? 'Owner / Admin' : 'Manager')}
+        actorRole={isOwner ? 'owner' : 'manager'}
+        isDemo={isDemo}
         onClose={() => setSelected(null)}
         onSave={handleSaveOrderDetails}
         onMarkPaid={current && !isDigitalPaymentMethod(current.paymentMethod) ? async (order) => {
@@ -1896,10 +2244,30 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
           setNotification(`Order ${ord.id} cancelled (${reason}).`);
         }}
         onOpenMap={setMapOrder}
-        onViewReceipt={setReceiptOrder}
-        onShareReceipt={async (ord, summaryText) => {
-          const shared = await shareReceipt(ord, summaryText);
-          setNotification(shared ? `Receipt shared / copied for ${formatOrderTitle(ord.customer, ord.id)}.` : 'Receipt ready.');
+        onBottleChanged={(ord, res) => {
+          setNotification(`Bottle updated on ${getOrderRef(ord)}: ${formatShortBottleId(res.changeEntry.oldBottleId)} → ${formatShortBottleId(res.changeEntry.newBottleId)} (${res.changeEntry.reason}).`);
+          if (!isDemo) syncFromBackend();
+        }}
+        onReviewVerification={async (ord, decision, reason) => {
+          const res = await reviewFlaggedOrderVerification({
+            order: ord,
+            decision,
+            reason,
+            actorName: displayName || (isOwner ? 'Owner / Admin' : 'Manager'),
+            actorRole: isOwner ? 'owner' : 'manager',
+            isDemo,
+            updateOrderFn: (id, patch) => managementDataAdapter.updateOrder(id, patch)
+          });
+          if (res.order) {
+            setOrders((previous) => previous.map((item) => item.id === ord.id ? { ...item, ...res.order } : item));
+          }
+          if (!isDemo) await syncFromBackend();
+          setNotification(
+            decision === 'approve'
+              ? `Approved ${formatOrderTitle(ord.customer, ord.id)} — released to operations queue.`
+              : `Rejected ${formatOrderTitle(ord.customer, ord.id)} (${reason}).`
+          );
+          if (decision === 'reject') setSelected(null);
         }}
       />
       <DigitalReceiptModal

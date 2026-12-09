@@ -10,6 +10,11 @@ import {
   getOrderRef,
   parseCancellationMeta
 } from './orderStatusWorkflow.js';
+import {
+  formatShortOrderId,
+  formatShortReceiptId,
+  generateShortOrderId
+} from './shortIds.js';
 
 function resolveReceiptProduct(sizeId, products) {
   if (Array.isArray(products) && products.length) {
@@ -77,8 +82,8 @@ function formatReceiptDateTime(rawDate) {
 export function buildDigitalReceiptModel(order, { products = null, customerFallback = null } = {}) {
   if (!order || typeof order !== 'object') return null;
 
-  const orderId = getOrderRef(order) || `AB-${String(Date.now()).slice(-6)}`;
-  const receiptId = `RCPT-${orderId.replace(/^AB-?/i, '')}`;
+  const orderId = formatShortOrderId(getOrderRef(order)) || generateShortOrderId();
+  const receiptId = formatShortReceiptId(orderId);
   const processSteps = getOrderProcessSteps(order);
   const processSummary = getOrderProcessSummary(order);
   const cancelMeta = parseCancellationMeta(order);

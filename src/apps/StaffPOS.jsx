@@ -10,6 +10,7 @@ import { WATER_TYPE_OPTIONS, computeDefaultBottlePrice, inferWaterType } from '.
 import EmployeeDeliveryQuote from '../components/EmployeeDeliveryQuote.jsx';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
+import { generateShortOrderId } from '../utils/shortIds.js';
 
 const Field = ({ label, children }) => (
   <div className="mgmt-field">
@@ -55,7 +56,7 @@ function QuantityEditor({ value, onSet, label }) {
 }
 
 export const initialStaffSale = () => ({
-  orderId: 'AB-' + crypto.randomUUID(),
+  orderId: generateShortOrderId(),
   source: 'Walk-in',
   customer: '',
   gallonLabel: '',

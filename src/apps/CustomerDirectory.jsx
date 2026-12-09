@@ -15,7 +15,10 @@ import {
 } from 'react-icons/fi';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { formatMoney, formatOrderTitle, formatShortTimestamp } from '../data/managerDemo.js';
-import { getCustomerActivityBadge, getStaffInitials, isOrderCancelled } from '../utils/orderStatusWorkflow.js';
+import { getCustomerActivityBadge, getEffectiveOrderStatus, isOrderCancelled } from '../utils/orderStatusWorkflow.js';
+import { resolvePhysicalContainerType } from '../services/bottleCustodyService.js';
+import { formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
+import ProfileAvatar from '../components/ProfileAvatar.jsx';
 import {
   buildCollectionReminderTemplate,
   confirmCustomerBottleReturn,
@@ -106,6 +109,7 @@ export default function CustomerDirectory({
           email: account?.email || '',
           phone: account?.phone || '',
           emailVerified: account?.emailVerified === true,
+          avatarUrl: account?.avatarUrl || '',
           gallonLabel: gallonLabel || account?.gallonLabel || '',
           orders: [],
           totalSpent: 0,
@@ -118,6 +122,7 @@ export default function CustomerDirectory({
         entry.email ||= account.email || '';
         entry.phone ||= account.phone || '';
         entry.emailVerified ||= account.emailVerified === true;
+        entry.avatarUrl ||= account.avatarUrl || '';
       }
       if (gallonLabel && !entry.gallonLabel) entry.gallonLabel = gallonLabel;
       return entry;
@@ -137,6 +142,7 @@ export default function CustomerDirectory({
     };
     const findAccount = (name) => byName.get(String(name || '').trim().toLowerCase()) || null;
 
+    const deliveredOrderIds = new Set();
     orders.forEach((o) => {
       const account =
         customers.find((customer) => customer.id && customer.id === o.customerId) ||
@@ -148,23 +154,41 @@ export default function CustomerDirectory({
       if (!isOrderCancelled(o)) {
         const amt = Number(o.amount) || 0;
         entry.totalSpent += amt;
+        const effStatus = getEffectiveOrderStatus(o);
+        const isCompletedDelivery = ['Delivered', 'Picked Up', 'Completed'].includes(effStatus);
+        if (isCompletedDelivery && o.id) deliveredOrderIds.add(String(o.id));
         if (o.paymentStatus !== 'Paid') entry.unpaidTotal += amt;
+        if (o.ownership === 'lent') {
+          const items = Array.isArray(o.items) && o.items.length ? o.items : [{ sizeId: o.productId || 'purified_round5', quantity: Number(o.quantity) || 1 }];
+          const reusableBorrowed = items.reduce((sum, it) => {
+            const c = resolvePhysicalContainerType(it.containerType || it.sizeId || it.product_id);
+            return sum + (c.reusable ? Math.max(0, Number(it.quantity) || 0) : 0);
+          }, 0);
+          if (reusableBorrowed > 0 && isCompletedDelivery) {
+            entry.orderBorrowedCount = (entry.orderBorrowedCount || 0) + reusableBorrowed;
+          }
+        }
       }
     });
 
     lentAssets.forEach((a) => {
-      const account = a.customerId ? customers.find((customer) => customer.id === a.customerId)
-        : managementDataAdapter.isDemo ? findAccount(a.customer) : null;
+      const account = a.customerId
+        ? customers.find((customer) => customer.id === a.customerId)
+        : findAccount(a.customer);
       const entry = findProfileForAccount(account);
       if (!entry) return;
-      if (a.status === 'With Customer') {
+      const container = resolvePhysicalContainerType(a.model || a.assetType || '');
+      if (!container.reusable) return;
+      const orderMatch = String(a.notes || '').match(/Order\s+(\S+)/i);
+      const linkedDelivered = orderMatch ? deliveredOrderIds.has(orderMatch[1]) : false;
+      if (a.status === 'With Customer' || (a.status === 'For Refill' && linkedDelivered)) {
         entry.borrowedCount += Number(a.quantity) || 0;
       }
     });
 
     return [...map.values()]
       .map((entry) => {
-        const rawBorrowed = entry.borrowedCount;
+        const rawBorrowed = Math.max(entry.borrowedCount || 0, entry.orderBorrowedCount || 0);
         const verifiedReturned = getCustomerVerifiedReturnedTotal(collectionTasks, entry.name, managementDataAdapter.isDemo ? null : entry.id);
         const activeBottles = Math.max(0, rawBorrowed - verifiedReturned);
         const activity = getCustomerActivityBadge(entry.orders);
@@ -378,7 +402,7 @@ export default function CustomerDirectory({
         onClick={() => openCustomerModal(p)}
       >
         <div className="ab-cust-card-head">
-          <span className="ab-avatar-badge" aria-hidden="true">{getStaffInitials(p.name)}</span>
+          <ProfileAvatar name={p.name} src={p.avatarUrl} className="ab-avatar-badge" />
           <div style={{ minWidth: 0, flex: 1 }}>
             <strong className="ab-order-title" style={{ display: 'block' }}>{p.name}</strong>
             {(p.email || p.phone) && (
@@ -543,9 +567,12 @@ export default function CustomerDirectory({
           >
             <header className="ab-order-modal-head">
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <span className="ab-avatar-badge" style={{ width: 44, height: 44, fontSize: 15 }} aria-hidden="true">
-                  {getStaffInitials(selectedProfile.name)}
-                </span>
+                <ProfileAvatar
+                  name={selectedProfile.name}
+                  src={selectedProfile.avatarUrl}
+                  className="ab-avatar-badge"
+                  style={{ width: 44, height: 44, fontSize: 15 }}
+                />
                 <div>
                   <h2>{selectedProfile.name}</h2>
                   <span className="mgmt-sub">
@@ -834,17 +861,21 @@ export default function CustomerDirectory({
                   Order History ({selectedProfile.orders.length})
                 </strong>
                 {selectedProfile.orders.length ? (
-                  selectedProfile.orders.slice(0, 12).map((o) => (
-                    <div className="mgmt-row" key={o.id}>
-                      <div>
-                        <div className="mgmt-row-title">{formatOrderTitle(o.customer, o.id)}</div>
-                        <div className="mgmt-sub">
-                          {o.service} · {isOrderCancelled(o) ? 'Cancelled' : o.status || o.stage} · {formatShortTimestamp(o.created_at || o.createdAt || o.date)}
+                  selectedProfile.orders.slice(0, 12).map((o) => {
+                    const ownLabel = o.ownership === 'lent' ? 'Borrowed Bottle' : o.ownership === 'sold' ? 'Bought Bottle' : 'Own Container';
+                    const payLabel = `${o.paymentStatus || 'Unpaid'} · ${formatPaymentMethodLabel(o.paymentMethod || 'Cash')}`;
+                    return (
+                      <div className="mgmt-row" key={o.id}>
+                        <div>
+                          <div className="mgmt-row-title">{formatOrderTitle(o.customer, o.id)}</div>
+                          <div className="mgmt-sub">
+                            <strong>{ownLabel}</strong> · {o.service} · {payLabel} · {isOrderCancelled(o) ? 'Cancelled' : getEffectiveOrderStatus(o)} · {formatShortTimestamp(o.created_at || o.createdAt || o.date)}
+                          </div>
                         </div>
+                        <strong className="tnum" style={{ fontSize: 13 }}>{formatMoney(o.amount)}</strong>
                       </div>
-                      <strong className="tnum" style={{ fontSize: 13 }}>{formatMoney(o.amount)}</strong>
-                    </div>
-                  ))
+                    );
+                  })
                 ) : (
                   <p className="mgmt-sub" style={{ margin: 0 }}>No orders recorded yet for this account.</p>
                 )}

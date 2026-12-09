@@ -10,7 +10,7 @@ import ProfileAvatar from './ProfileAvatar.jsx';
 import PhonePHInput from './PhonePHInput.jsx';
 import './personalAccount.css';
 
-function ProfilePictureForm({ account, profile, pending, run }) {
+function ProfilePictureForm({ account, profile, pending, run, onProfileUpdated }) {
   const [picture, setPicture] = useState(undefined);
   const [preview, setPreview] = useState('');
   const fileInput = useRef(null);
@@ -52,6 +52,10 @@ function ProfilePictureForm({ account, profile, pending, run }) {
             await savePersonalAvatar(account.userId, profile.avatar_path, picture, progress);
             reset();
             account.reload();
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('aquabest:profile-updated', { detail: { userId: account.userId } }));
+            }
+            onProfileUpdated?.();
           }, picture === null ? 'Profile picture removed.' : 'Profile picture saved.')}>Save picture</button>
       </div>
     </section>
@@ -105,7 +109,7 @@ export default function PersonalAccountSettings({ account, showDetails = false, 
       )}
       {pending && <p className="ab-account-feedback" role="status">{pending}</p>}
       {feedback && <p className="ab-account-feedback" role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
-      <ProfilePictureForm account={account} profile={profile} pending={pending} run={run} />
+      <ProfilePictureForm account={account} profile={profile} pending={pending} run={run} onProfileUpdated={onProfileUpdated} />
       {showDetails && (
         <form className="ab-account-section" key={(profile.name || '') + (profile.phone || '')} onSubmit={(event) => {
           event.preventDefault();

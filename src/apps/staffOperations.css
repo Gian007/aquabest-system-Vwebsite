@@ -1117,3 +1117,78 @@
  }
  .staffapp .staffapp-shortcut-row>.staffapp-shortcut-field input{width:100%;}
 }
+
+/* Dark Mode Overrides for Staff Sheets, Proof of Delivery, Info Boxes & Inputs */
+html[data-theme="dark"] .staffapp-sheet-info {
+  background: #111923 !important;
+  border: 1px solid #2B3746 !important;
+  color: #D9E1E6 !important;
+}
+html[data-theme="dark"] .staffapp-sheet-info svg {
+  color: #62A3FF;
+}
+html[data-theme="dark"] .staffapp-sheet-row {
+  border-bottom-color: #27303C;
+  color: #D9E1E6;
+}
+html[data-theme="dark"] .staffapp-sheet-row b {
+  color: #9FB0C4;
+}
+html[data-theme="dark"] .staffapp-collection-field,
+html[data-theme="dark"] .staffapp-proof label {
+  color: #D9E1E6;
+}
+html[data-theme="dark"] .staffapp-collection-field input,
+html[data-theme="dark"] .staffapp-collection-field select,
+html[data-theme="dark"] .staffapp-proof select,
+html[data-theme="dark"] .staffapp-proof textarea,
+html[data-theme="dark"] .staffapp-proof input {
+  background: #0D1116;
+  border-color: #31363E;
+  color: #D9E1E6;
+  color-scheme: dark;
+}
+html[data-theme="dark"] .staffapp-cod-helper {
+  background: #142235;
+  border-color: #28466E;
+  color: #D9E1E6;
+}
+html[data-theme="dark"] .staffapp-order.staffapp-type-collection {
+  background: #1E1A13;
+  border-color: #4D3F26;
+  border-left-color: #C79A4B;
+}
+html[data-theme="dark"] .staffapp-toast {
+  background: #161C23;
+  border-color: #31363E;
+  border-left-color: #2AA9C5;
+  color: #D9E1E6;
+}
+html[data-theme="dark"] .staffapp-toast p {
+  color: #9FB0C4;
+}
+html[data-theme="dark"] .staffapp-notification-row {
+  border-top-color: #27303C;
+}
+html[data-theme="dark"] .staffapp-notification-header button {
+  background: #20262D;
+  border-color: #31363E;
+  color: #79B8FF;
+}
+html[data-theme="dark"] .staffapp .staffapp-scroll-tabs,
+html[data-theme="dark"] .staffapp .staffapp-scroll-tabs.staffapp-task-tabs {
+  background: #0D1116;
+  border-color: #31363E;
+}
+html[data-theme="dark"] .staffapp .staffapp-scroll-tabs button,
+html[data-theme="dark"] .staffapp .staffapp-scroll-tabs.staffapp-task-tabs button {
+  background: #161C23;
+  border-color: #2B3440;
+  color: #B4C2D3;
+}
+html[data-theme="dark"] .staffapp .staffapp-scroll-tabs button.active,
+html[data-theme="dark"] .staffapp .staffapp-scroll-tabs.staffapp-task-tabs button.active {
+  background: #246EDC;
+  border-color: #246EDC;
+  color: #FFFFFF;
+}

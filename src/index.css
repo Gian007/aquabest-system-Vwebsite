@@ -1443,8 +1443,7 @@ html[data-theme="dark"] .sales-daily-badge,
 html[data-theme="dark"] .business-auth-demo-accounts button,
 html[data-theme="dark"] .onboarding-mode-switch,
 html[data-theme="dark"] .onboarding-text-action,
-html[data-theme="dark"] .edit-link,
-html[data-theme="dark"] .why-item span {
+html[data-theme="dark"] .edit-link {
   background: #20262D !important;
   border-color: #31363E !important;
   color: #D9E1E6 !important;

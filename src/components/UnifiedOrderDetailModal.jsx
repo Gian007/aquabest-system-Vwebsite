@@ -3,27 +3,36 @@ import {
   FiCheckCircle,
   FiClock,
   FiCreditCard,
-  FiFileText,
   FiImage,
   FiMapPin,
-  FiPrinter,
+  FiPackage,
+  FiRefreshCw,
   FiSave,
-  FiShare2,
   FiX,
   FiXCircle
 } from 'react-icons/fi';
 import { formatMoney, formatOrderTitle, orderSummary } from '../data/managerDemo.js';
 import { formatPaymentMethodLabel } from './PaymentMethodIcons.jsx';
 import OrderMetaStrip from './OrderMetaStrip.jsx';
+import ChangeBottleModal from './ChangeBottleModal.jsx';
+import {
+  describeOrderBottlesForStaff,
+  getOrderBottleChanges
+} from '../services/bottleCustodyService.js';
+import { formatShortBottleId } from '../utils/shortIds.js';
+import {
+  extractVerificationReasons,
+  isOrderPendingManagerVerification
+} from '../services/orderVerificationService.js';
 import {
   buildDigitalReceiptImage,
-  buildDigitalReceiptModel,
-  formatDigitalReceiptHtml
+  buildDigitalReceiptModel
 } from '../utils/digitalReceipt.js';
 import {
   CANCEL_DELIVERY_REASONS,
   DEFAULT_CANCEL_REASON,
   getEffectiveOrderStatus,
+  getOrderRef,
   getOrderStatusOptions,
   getOrderWorkflowSteps,
   getOrderWorkflowType,
@@ -31,6 +40,7 @@ import {
   isOrderCancelled,
   toUnifiedStatus
 } from '../utils/orderStatusWorkflow.js';
+import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
 import './unifiedOrderDetailModal.css';
 
 const DEFAULT_PERSONNEL = ['Unassigned'];
@@ -39,13 +49,16 @@ export default function UnifiedOrderDetailModal({
   order,
   personnelOptions = DEFAULT_PERSONNEL,
   readOnly = false,
+  actorName = 'Manager',
+  actorRole = 'manager',
+  isDemo = false,
   onClose,
   onSave,
   onMarkPaid,
   onCancelOrder,
   onOpenMap,
-  onViewReceipt,
-  onShareReceipt
+  onBottleChanged,
+  onReviewVerification
 }) {
   const orderKey = order ? `${order.id}:${order.status || ''}:${order.stage || ''}:${order.assigned || order.claimedBy || ''}` : '';
   const initialStatus = useMemo(() => (order ? toUnifiedStatus(order) : 'Refilling'), [order]);
@@ -65,6 +78,11 @@ export default function UnifiedOrderDetailModal({
   const [receiptFeedback, setReceiptFeedback] = useState('');
   const [savingReceiptImage, setSavingReceiptImage] = useState(false);
   const [receiptError, setReceiptError] = useState(false);
+  const [changeBottleTarget, setChangeBottleTarget] = useState('');
+  const [bottleRefreshTick, setBottleRefreshTick] = useState(0);
+  const [verifyNote, setVerifyNote] = useState('');
+  const [verifyBusy, setVerifyBusy] = useState('');
+  const [verifyError, setVerifyError] = useState('');
 
   const currentStatus = draft.key === orderKey ? draft.status : initialStatus;
   const currentAssigned = draft.key === orderKey ? draft.assigned : initialAssigned;
@@ -85,6 +103,18 @@ export default function UnifiedOrderDetailModal({
   }, [order, onClose]);
 
   const receipt = useMemo(() => (order ? buildDigitalReceiptModel(order) : null), [order]);
+  const bottleInfo = useMemo(() => {
+    void bottleRefreshTick;
+    return order ? describeOrderBottlesForStaff(order) : null;
+  }, [order, bottleRefreshTick]);
+  const assignedBottleIds = useMemo(
+    () => (bottleInfo?.entries || []).map((e) => e.id),
+    [bottleInfo]
+  );
+  const bottleChanges = useMemo(() => {
+    void bottleRefreshTick;
+    return order ? getOrderBottleChanges(order) : [];
+  }, [order, bottleRefreshTick]);
 
   if (!order) return null;
 
@@ -175,7 +205,7 @@ export default function UnifiedOrderDetailModal({
       >
         <header className="ab-order-modal-head">
           <div>
-            <h2>Order {order.id}</h2>
+            <h2>Order {getOrderRef(order)}</h2>
             <span className="mgmt-sub">
               <strong>{order.customer || 'Customer'}</strong>
               {order.source ? ` · ${order.source}` : ''}
@@ -194,6 +224,83 @@ export default function UnifiedOrderDetailModal({
             {/* Left Column: Operational Details, Address (with tucked Map trigger) & Controls */}
             <div style={{ display: 'grid', gap: 12, minWidth: 0 }}>
               <OrderMetaStrip order={order} />
+
+              {!cancelled && isOrderPendingManagerVerification(order) && (
+                <div
+                  className="mgmt-card"
+                  role="region"
+                  aria-label="Manager verification required"
+                  style={{
+                    margin: 0,
+                    background: 'rgba(245, 158, 11, 0.12)',
+                    border: '1px solid rgba(217, 119, 6, 0.45)'
+                  }}
+                >
+                  <strong style={{ display: 'block', marginBottom: 4 }}>
+                    Pending Manager Verification (Held Before Dispatch)
+                  </strong>
+                  <p className="mgmt-sub" style={{ margin: '0 0 8px' }}>
+                    {extractVerificationReasons(order).join(' · ') || 'High-value or anti-spam check triggered.'}
+                  </p>
+                  {!readOnly && onReviewVerification && (
+                    <div style={{ display: 'grid', gap: 8 }}>
+                      <input
+                        className="form-control"
+                        value={verifyNote}
+                        maxLength={240}
+                        disabled={Boolean(verifyBusy)}
+                        placeholder="Reason / note (required if rejecting, optional when approving)"
+                        onChange={(e) => { setVerifyNote(e.target.value); setVerifyError(''); }}
+                      />
+                      {verifyError && <p className="mgmt-notice" role="alert" style={{ margin: 0 }}>{verifyError}</p>}
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="mgmt-btn"
+                          disabled={Boolean(verifyBusy)}
+                          onClick={async () => {
+                            setVerifyBusy('approve');
+                            setVerifyError('');
+                            try {
+                              await onReviewVerification(order, 'approve', verifyNote.trim());
+                              setVerifyNote('');
+                            } catch (err) {
+                              setVerifyError(err?.message || 'Could not approve order.');
+                            } finally {
+                              setVerifyBusy('');
+                            }
+                          }}
+                        >
+                          <FiCheckCircle /> {verifyBusy === 'approve' ? 'Approving…' : 'Approve & Release to Queue'}
+                        </button>
+                        <button
+                          type="button"
+                          className="mgmt-btn secondary"
+                          disabled={Boolean(verifyBusy)}
+                          onClick={async () => {
+                            if (!verifyNote.trim()) {
+                              setVerifyError('Enter a rejection reason for the audit log.');
+                              return;
+                            }
+                            setVerifyBusy('reject');
+                            setVerifyError('');
+                            try {
+                              await onReviewVerification(order, 'reject', verifyNote.trim());
+                              setVerifyNote('');
+                            } catch (err) {
+                              setVerifyError(err?.message || 'Could not reject order.');
+                            } finally {
+                              setVerifyBusy('');
+                            }
+                          }}
+                        >
+                          <FiXCircle /> {verifyBusy === 'reject' ? 'Rejecting…' : 'Reject Order'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="mgmt-card" style={{ margin: 0 }}>
                 <strong style={{ display: 'block', marginBottom: 4 }}>Items &amp; Delivery Details</strong>
@@ -224,6 +331,90 @@ export default function UnifiedOrderDetailModal({
 
                 {order.notes && order.notes !== order.address && (
                   <p className="mgmt-sub" style={{ marginTop: 8 }}>Notes: {order.notes}</p>
+                )}
+
+                {bottleInfo && (
+                  <div className="ab-order-bottle-box">
+                    <div className="ab-order-bottle-box-head">
+                      <strong><FiPackage size={13} aria-hidden="true" /> Containers &amp; Unique Bottle IDs</strong>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                      <span className="gallon-tag tnum">
+                        Borrowed (5-Gal): <strong>{bottleInfo.borrowedCount}</strong>
+                      </span>
+                      <span className="gallon-tag tnum">
+                        Own Container Refill: <strong>{bottleInfo.ownCount}</strong>
+                      </span>
+                      {bottleInfo.purchasedCount > 0 && (
+                        <span className="gallon-tag tnum">
+                          {bottleInfo.nonReusableQty > 0 && bottleInfo.reusableQty === 0 ? 'Small Bottles (1L/500ml/350ml)' : 'Purchased New'}: <strong>{bottleInfo.purchasedCount}</strong>
+                        </span>
+                      )}
+                    </div>
+                    {bottleInfo.entries.length > 0 ? (
+                      <div style={{ display: 'grid', gap: 6, marginTop: 8, maxHeight: 240, overflowY: 'auto', paddingRight: 2 }}>
+                        {bottleInfo.entries.map((entry) => (
+                          <div
+                            key={entry.id}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                              flexWrap: 'wrap',
+                              padding: '6px 8px',
+                              borderRadius: 8,
+                              background: entry.isNewBottle ? 'rgba(245, 158, 11, 0.12)' : 'rgba(14, 165, 233, 0.08)',
+                              border: entry.isNewBottle ? '1px solid rgba(217, 119, 6, 0.45)' : '1px solid rgba(14, 165, 233, 0.25)'
+                            }}
+                          >
+                            <div style={{ display: 'grid', gap: 2 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <span className="ab-custody-unit-id">{entry.displayId}</span>
+                                <span
+                                  style={{
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                    padding: '2px 7px',
+                                    borderRadius: 999,
+                                    background: entry.isNewBottle ? '#d97706' : '#0369a1',
+                                    color: '#fff'
+                                  }}
+                                >
+                                  {entry.badgeText}
+                                </span>
+                              </div>
+                              <small className="mgmt-sub" style={{ margin: 0 }}>{entry.instruction}</small>
+                            </div>
+                            {!readOnly && !cancelled && (
+                              <button
+                                type="button"
+                                className="ab-table-btn"
+                                aria-label={`Change bottle ${entry.displayId}`}
+                                title={`Change bottle ${entry.displayId}`}
+                                onClick={() => setChangeBottleTarget(entry.id)}
+                              >
+                                <FiRefreshCw size={11} aria-hidden="true" /> Swap
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <small className="mgmt-sub" style={{ display: 'block', marginTop: 6 }}>
+                        {bottleInfo.ownership === 'own'
+                          ? `Customer own container refill (${bottleInfo.ownCount} container${bottleInfo.ownCount === 1 ? '' : 's'}) — no borrowed bottle ID required.`
+                          : bottleInfo.ownership === 'sold'
+                            ? `New container purchase (${bottleInfo.purchasedCount}).`
+                            : 'No bottle ID assigned yet.'}
+                      </small>
+                    )}
+                    {bottleChanges.length > 0 && (
+                      <small className="mgmt-sub" style={{ display: 'block', marginTop: 6 }}>
+                        Last swap: {formatShortBottleId(bottleChanges[0].oldBottleId)} → {formatShortBottleId(bottleChanges[0].newBottleId)} ({bottleChanges[0].reason})
+                      </small>
+                    )}
+                  </div>
                 )}
 
                 <div className="mgmt-row" style={{ marginTop: 8 }}>
@@ -290,10 +481,23 @@ export default function UnifiedOrderDetailModal({
               </div>
 
               <div style={{ display: 'grid', gap: 8 }}>
+                {!readOnly && ['Delivered', 'Picked Up', 'Completed'].includes(currentStatus) && order.paymentStatus !== 'Paid' && (
+                  <p className="mgmt-notice" role="status" style={{ margin: 0, fontSize: 12.5 }}>
+                    {isDigitalPaymentMethod(order.paymentMethod) && !(order.reference || order.paymentReference)
+                      ? 'Unpaid online payment cannot be marked Delivered yet. Verify the customer payment reference first.'
+                      : `Saving as ${currentStatus} automatically marks Payment as Paid (${formatMoney(order.amount || 0)}) so End-of-Day sales and customer balance stay accurate.`}
+                  </p>
+                )}
                 {!readOnly && onSave && (
                   <button
                     type="button"
                     className="mgmt-btn full"
+                    disabled={
+                      ['Delivered', 'Picked Up', 'Completed'].includes(currentStatus) &&
+                      order.paymentStatus !== 'Paid' &&
+                      isDigitalPaymentMethod(order.paymentMethod) &&
+                      !(order.reference || order.paymentReference)
+                    }
                     onClick={() =>
                       onSave({
                         order,
@@ -436,57 +640,32 @@ export default function UnifiedOrderDetailModal({
                   <button
                     type="button"
                     className="ab-table-btn primary"
-                    style={{ justifyContent: 'center' }}
+                    style={{ justifyContent: 'center', width: '100%' }}
                     disabled={savingReceiptImage}
                     onClick={handleSaveReceiptImage}
                   >
                     <FiImage size={13} aria-hidden="true" /> {savingReceiptImage ? 'Preparing Image…' : 'Save Image'}
                   </button>
-                  <button
-                    type="button"
-                    className="ab-table-btn"
-                    style={{ justifyContent: 'center' }}
-                    onClick={() => {
-                      const html = formatDigitalReceiptHtml(receipt);
-                      const popup = window.open('', '_blank', 'width=520,height=740');
-                      if (popup) {
-                        popup.document.write(html);
-                        popup.document.close();
-                        popup.focus();
-                        popup.print();
-                      } else {
-                        setReceiptError(true);
-                        setReceiptFeedback('Allow pop-ups to print this receipt.');
-                      }
-                    }}
-                  >
-                    <FiPrinter size={13} aria-hidden="true" /> Print
-                  </button>
-                  {onShareReceipt ? (
-                    <button
-                      type="button"
-                      className="ab-table-btn"
-                      style={{ justifyContent: 'center' }}
-                      onClick={() => onShareReceipt(order, itemsText)}
-                    >
-                      <FiShare2 size={13} aria-hidden="true" /> Share
-                    </button>
-                  ) : onViewReceipt ? (
-                    <button
-                      type="button"
-                      className="ab-table-btn"
-                      style={{ justifyContent: 'center' }}
-                      onClick={() => onViewReceipt(order)}
-                    >
-                      <FiFileText size={13} aria-hidden="true" /> Full View
-                    </button>
-                  ) : null}
                 </div>
               </aside>
             )}
           </div>
         </div>
       </div>
+
+      <ChangeBottleModal
+        open={Boolean(changeBottleTarget)}
+        order={order}
+        currentBottleId={changeBottleTarget === '__new__' ? '' : changeBottleTarget}
+        actorName={actorName}
+        actorRole={actorRole}
+        isDemo={isDemo}
+        onChanged={(res) => {
+          setBottleRefreshTick((n) => n + 1);
+          onBottleChanged?.(order, res);
+        }}
+        onClose={() => setChangeBottleTarget('')}
+      />
     </div>
   );
 }

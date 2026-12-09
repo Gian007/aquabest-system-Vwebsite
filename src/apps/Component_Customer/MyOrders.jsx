@@ -1,8 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FiAlertTriangle, FiArrowLeft, FiArrowRight, FiBookmark, FiCheckCircle, FiClock, FiFileText,
-  FiLock, FiMessageSquare, FiPackage, FiRefreshCcw, FiSearch, FiShoppingBag, FiTrash2, FiTruck, FiXCircle
+  FiLock, FiMessageSquare, FiPackage, FiRefreshCcw, FiSearch, FiShoppingBag, FiTrash2, FiTruck, FiX, FiXCircle
 } from 'react-icons/fi';
+import { useModalFocusTrap } from '../../hooks/useModalFocusTrap.js';
+import { isAutoCancelledPastCutoff } from '../../utils/deliveryScheduleCutoffs.js';
+import {
+  MANAGER_VERIFICATION_STATUS_LABEL,
+  extractVerificationReasons,
+  isOrderPendingManagerVerification
+} from '../../services/orderVerificationService.js';
 import { bottleOptions, calculateLineTotal, formatCustomerMoney, getPaymentMethodLabel, isDelivery } from './orderData.js';
 import { formatShortTimestamp, resolveProduct } from '../../data/managerDemo.js';
 import { resolveDynamicProduct } from '../../services/productCatalogService.js';
@@ -154,11 +162,18 @@ export default function MyOrders({
   const [chatOrder, setChatOrder] = useState(null);
   const [historyFilter, setHistoryFilter] = useState('All');
   const [historySearch, setHistorySearch] = useState('');
-  const [cancellingId, setCancellingId] = useState(null);
+  const [cancelOrderTarget, setCancelOrderTarget] = useState(null);
   const [cancelReason, setCancelReason] = useState(CUSTOMER_CANCEL_REASONS[0]);
   const [cancelNote, setCancelNote] = useState('');
   const [cancelBusy, setCancelBusy] = useState(false);
   const [cancelError, setCancelError] = useState('');
+  const cancelDialogRef = useRef(null);
+  const cancelCloseBtnRef = useRef(null);
+
+  useModalFocusTrap(Boolean(cancelOrderTarget), cancelDialogRef, {
+    onClose: () => { if (!cancelBusy) setCancelOrderTarget(null); },
+    initialFocusRef: cancelCloseBtnRef
+  });
 
   const consolidated = useMemo(() => consolidateOrderHistory(orders), [orders]);
   const ongoing = useMemo(
@@ -177,19 +192,19 @@ export default function MyOrders({
   const showing = tab === 'ongoing' ? ongoing : tab === 'history' ? historyFiltered : [];
 
   const openCancelForm = (order) => {
-    setCancellingId(cancellingId === order.id ? null : order.id);
+    setCancelOrderTarget(order);
     setCancelReason(CUSTOMER_CANCEL_REASONS[0]);
     setCancelNote('');
     setCancelError('');
   };
 
   const confirmCancel = async (order) => {
-    if (!onCancelOrder || cancelBusy) return;
+    if (!onCancelOrder || cancelBusy || !order) return;
     setCancelBusy(true);
     setCancelError('');
     try {
       await onCancelOrder(order, cancelReason, cancelNote);
-      setCancellingId(null);
+      setCancelOrderTarget(null);
       setCancelNote('');
       setTab('history');
     } catch (err) {
@@ -342,16 +357,23 @@ export default function MyOrders({
         const payMethod = getPaymentMethodLabel(order.paymentMethod || 'Cash', isDelivery(order.service || 'delivery'));
         const curStep = stageIndexOf(order);
         const cancelled = isOrderCancelled(order);
+        const autoCancelled = cancelled && isAutoCancelledPastCutoff(order);
+        const pendingManagerReview = !cancelled && isOrderPendingManagerVerification(order);
+        const verificationReasons = pendingManagerReview ? extractVerificationReasons(order) : [];
         const canSelfCancel = tab === 'ongoing' && canCustomerSelfCancel(order);
-        const isCancelOpen = cancellingId === order.id;
         const isTrackingOpen = expanded === order.id;
+        const assignedBottleIds = Array.isArray(order.assignedBottleIds)
+          ? order.assignedBottleIds
+          : Array.isArray(order.assigned_bottle_ids)
+            ? order.assigned_bottle_ids
+            : [];
         const isReviewOpen = reviewOpenId === order.id;
         const canFinancialReview = Boolean(onSaveReference && (order.paymentStatus === 'Paid' || order.paymentStatus === 'Refunded'));
         const showRefBar = Boolean(onSaveReference && !cancelled && order.paymentStatus === 'Pending Verification' && isDigitalPaymentMethod(order.paymentMethod));
 
         const deliveryNoteTone = cancelled || order.paymentReferenceReview
           ? 'is-danger'
-          : order.paymentStatus === 'Pending Verification'
+          : pendingManagerReview || order.paymentStatus === 'Pending Verification'
             ? 'is-warn'
             : '';
 
@@ -386,18 +408,45 @@ export default function MyOrders({
               <div className="ab-shopee-head-right">
                 <span className={'ab-shopee-delivery-note ' + deliveryNoteTone}>
                   <FiTruck size={13} aria-hidden="true" />
-                  {cancelled
-                    ? 'Order cancelled'
-                    : order.paymentReferenceReview
-                      ? 'Payment reference needs action'
-                      : `${order.paymentStatus || 'Unpaid'} · ${order.paymentMethod || 'Cash'}`}
+                  {autoCancelled
+                    ? 'Auto-cancelled · Not processed past 8:00 PM'
+                    : cancelled
+                      ? 'Order cancelled'
+                      : pendingManagerReview
+                        ? 'Awaiting quick Manager verification before refilling'
+                        : order.paymentReferenceReview
+                          ? 'Payment reference needs action'
+                          : `${order.paymentStatus || 'Unpaid'} · ${order.paymentMethod || 'Cash'}`}
                 </span>
                 <span className="ab-shopee-divider" aria-hidden="true" />
                 <span className={'ab-shopee-status-text ' + statusToneFor(order, cancelled)}>
-                  {cancelled ? 'Cancelled' : order.status}
+                  {autoCancelled ? 'Not Processed (8 PM Cutoff)' : cancelled ? 'Cancelled' : pendingManagerReview ? MANAGER_VERIFICATION_STATUS_LABEL : order.status}
                 </span>
               </div>
             </div>
+
+            {pendingManagerReview && (
+              <div
+                role="status"
+                style={{
+                  margin: '0 14px 8px',
+                  padding: '8px 11px',
+                  borderRadius: 9,
+                  background: 'rgba(245, 158, 11, 0.12)',
+                  border: '1px solid rgba(217, 119, 6, 0.4)',
+                  fontSize: 12.5,
+                  lineHeight: 1.4
+                }}
+              >
+                <strong>Pending Manager Verification:</strong>{' '}
+                Your order is queued for quick station manager confirmation before refilling and dispatch begin.
+                {verificationReasons.length > 0 && (
+                  <span style={{ display: 'block', marginTop: 2, opacity: 0.85 }}>
+                    Trigger: {verificationReasons.join(' · ')}
+                  </span>
+                )}
+              </div>
+            )}
 
             {/* MIDDLE ITEM ROWS — Horizontal Product Thumbnail + Details + Right Price */}
             <div className="ab-shopee-body">
@@ -420,6 +469,16 @@ export default function MyOrders({
                   </div>
                 );
               })}
+
+              {assignedBottleIds.length > 0 && (
+                <div className="ab-order-bottle-id-strip">
+                  <FiPackage size={13} aria-hidden="true" />
+                  <span>Assigned Bottle ID{assignedBottleIds.length > 1 ? 's' : ''}:</span>
+                  {assignedBottleIds.map((bid) => (
+                    <span className="ab-custody-unit-id" key={bid}>{bid}</span>
+                  ))}
+                </div>
+              )}
 
               {showRefBar && <PaymentReferenceBar order={order} onSave={onSaveReference} />}
             </div>
@@ -510,51 +569,6 @@ export default function MyOrders({
               </div>
             )}
 
-            {isCancelOpen && canSelfCancel && (
-              <div className="ab-shopee-drawer-panel">
-                <div className="ab-customer-cancel-form" style={{ marginTop: 0 }}>
-                  <label style={{ fontSize: 12, fontWeight: 700 }}>
-                    Cancellation reason
-                    <select
-                      className="form-select"
-                      style={{ marginTop: 4 }}
-                      value={cancelReason}
-                      onChange={(e) => setCancelReason(e.target.value)}
-                    >
-                      {CUSTOMER_CANCEL_REASONS.map((r) => (
-                        <option key={r} value={r}>{r}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label style={{ fontSize: 12, fontWeight: 700 }}>
-                    Note (optional)
-                    <input
-                      className="form-control"
-                      style={{ marginTop: 4 }}
-                      value={cancelNote}
-                      onChange={(e) => setCancelNote(e.target.value)}
-                      placeholder="Add a short note if needed"
-                    />
-                  </label>
-                  {cancelError && <p className="onboarding-error" role="alert">{cancelError}</p>}
-                  <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-                    <button type="button" className="ab-shopee-btn secondary" disabled={cancelBusy} onClick={() => setCancellingId(null)}>
-                      Keep Order
-                    </button>
-                    <button
-                      type="button"
-                      className="ab-shopee-btn primary"
-                      style={{ background: '#b42318', borderColor: '#b42318' }}
-                      disabled={cancelBusy}
-                      onClick={() => confirmCancel(order)}
-                    >
-                      <FiXCircle size={14} /> {cancelBusy ? 'Cancelling…' : 'Confirm Cancel'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
             {isReviewOpen && canFinancialReview && (
               <div className="ab-shopee-drawer-panel">
                 <RequestFinancialReview order={order} />
@@ -581,6 +595,97 @@ export default function MyOrders({
         customerFallback={customer}
         onClose={() => setReceiptOrder(null)}
       />
+
+      {cancelOrderTarget && typeof document !== 'undefined' && createPortal(
+        <div
+          className="ab-custody-backdrop"
+          role="presentation"
+          onClick={() => { if (!cancelBusy) setCancelOrderTarget(null); }}
+        >
+          <section
+            ref={cancelDialogRef}
+            className="ab-custody-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cancel-order-modal-title"
+            tabIndex={-1}
+            style={{ maxWidth: 460 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <header className="ab-custody-modal-head">
+              <div>
+                <span className="ab-custody-modal-kicker">ORDER CANCELLATION</span>
+                <h2 id="cancel-order-modal-title">
+                  <FiXCircle size={19} aria-hidden="true" style={{ color: '#dc2626' }} /> Cancel Order
+                </h2>
+                <p>Order #{getOrderRef(cancelOrderTarget) || cancelOrderTarget.id}</p>
+              </div>
+              <button
+                ref={cancelCloseBtnRef}
+                type="button"
+                className="ab-custody-close"
+                aria-label="Close cancel order dialog"
+                disabled={cancelBusy}
+                onClick={() => setCancelOrderTarget(null)}
+              >
+                <FiX size={18} aria-hidden="true" />
+              </button>
+            </header>
+
+            <div className="ab-custody-modal-body" style={{ gap: 14 }}>
+              <label style={{ display: 'grid', gap: 6, fontSize: 13, fontWeight: 700 }}>
+                Cancellation reason
+                <select
+                  className="form-select"
+                  value={cancelReason}
+                  disabled={cancelBusy}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                >
+                  {CUSTOMER_CANCEL_REASONS.map((r) => (
+                    <option key={r} value={r}>{r}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label style={{ display: 'grid', gap: 6, fontSize: 13, fontWeight: 700 }}>
+                Note (optional)
+                <textarea
+                  className="form-control"
+                  rows={3}
+                  maxLength={250}
+                  value={cancelNote}
+                  disabled={cancelBusy}
+                  onChange={(e) => setCancelNote(e.target.value)}
+                  placeholder="Add a short note if needed"
+                />
+              </label>
+
+              {cancelError && <p className="onboarding-error" role="alert" style={{ margin: 0 }}>{cancelError}</p>}
+
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="ab-shopee-btn secondary"
+                  disabled={cancelBusy}
+                  onClick={() => setCancelOrderTarget(null)}
+                >
+                  Keep Order
+                </button>
+                <button
+                  type="button"
+                  className="ab-shopee-btn primary"
+                  style={{ background: '#b42318', borderColor: '#b42318' }}
+                  disabled={cancelBusy}
+                  onClick={() => confirmCancel(cancelOrderTarget)}
+                >
+                  <FiXCircle size={14} aria-hidden="true" /> {cancelBusy ? 'Cancelling…' : 'Confirm Cancel'}
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>,
+        document.body
+      )}
 
       {tab !== 'drafts' && !showing.length && (
         <div className="order-panel empty-orders">

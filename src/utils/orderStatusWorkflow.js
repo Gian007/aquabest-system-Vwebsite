@@ -2,6 +2,12 @@
 // Ensures Orders and Operations Queue show ONLY concise, relevant statuses per service type
 // while mapping cleanly back to Supabase `orders.status` CHECK values and staff queue `stage` keys.
 
+import { formatShortOrderId } from './shortIds.js';
+import {
+  MANAGER_VERIFICATION_STATUS_LABEL,
+  isOrderPendingManagerVerification
+} from '../services/orderVerificationService.js';
+
 export const WORKFLOW_STEPS = Object.freeze({
   collect_return: Object.freeze([
     'For Pickup',
@@ -244,7 +250,7 @@ export function buildCancellationNote(existingNotes = '', reason = DEFAULT_CANCE
 
 export function getOrderRef(order) {
   if (!order || typeof order !== 'object') return '';
-  return String(order.orderNumber || order.order_number || order.id || '').trim();
+  return formatShortOrderId(order.orderNumber || order.order_number || order.id || '');
 }
 
 export function isOrderCancelled(order) {
@@ -269,6 +275,7 @@ export function getEffectiveOrderStatus(order) {
   if (stage === 'delivered') return 'Delivered';
   if (stage === 'picked') return 'Picked Up';
   if (stage === 'walkin_completed') return 'Completed';
+  if (isOrderPendingManagerVerification(order)) return MANAGER_VERIFICATION_STATUS_LABEL;
   return String(order.status || 'Pending Confirmation').trim() || 'Pending Confirmation';
 }
 

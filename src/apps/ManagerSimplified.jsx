@@ -20,7 +20,8 @@ import { formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
 import DigitalReceiptModal from '../components/DigitalReceiptModal.jsx';
 import UnifiedOrderDetailModal from '../components/UnifiedOrderDetailModal.jsx';
-import { shareReceipt } from '../services/nativeBridge.js';
+import ProfileAvatar from '../components/ProfileAvatar.jsx';
+import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
 import { isInstantWalkInOrder, isWalkInOrder } from '../utils/orderOrigin.js';
 import {
   acknowledgeRolloverAlert,
@@ -40,7 +41,6 @@ import {
   getCarryOverAgeDays,
   getExactCodAmount,
   getOrderRef,
-  getStaffInitials,
   isActiveOperationalOrder,
   isActiveQueueOrder,
   isFutureScheduledOrder,
@@ -50,6 +50,7 @@ import {
 } from '../utils/orderStatusWorkflow.js';
 import './managerControl.css';
 import './staffOperations.css';
+import { isOrderPendingManagerVerification } from '../services/orderVerificationService.js';
 import './managerSimplified.css';
 import './desktopEnterprise.css';
 import { buildWelcomeGreeting } from '../utils/portalLabels.js';
@@ -124,9 +125,10 @@ const fromManager = (o) => {
   const isCollectReturn = o.service === 'Collect & Return (Same Bottles)';
   const isPickup = o.service === 'Drop-off for Later Pickup' || o.service === 'Pickup';
   const cancelled = isOrderCancelled(o);
+  const heldForManager = !cancelled && isOrderPendingManagerVerification(o);
   const stage = cancelled
     ? 'cancelled'
-    : o.status === 'Pending Confirmation'
+    : heldForManager || o.status === 'Pending Confirmation'
       ? 'waiting'
       : o.status === 'Confirmed'
         ? (isCollectReturn && !(Number(o.actualEmptiesCollected) > 0) ? 'collection' : 'pending')
@@ -659,13 +661,25 @@ export default function ManagerSimplified({
       patch.refillCompletedAt = nowText;
       patch.refillCompletedAtISO = new Date().toISOString();
     }
-    if (nextStage === 'delivered' && !order.deliveredAt) {
-      patch.deliveredBy = nextClaimedBy || actor;
-      patch.deliveredAt = nowText;
+    if (nextStage === 'delivered') {
+      if (!order.deliveredAt) {
+        patch.deliveredBy = nextClaimedBy || actor;
+        patch.deliveredAt = nowText;
+      }
+      if (order.paymentStatus !== 'Paid') {
+        patch.paymentStatus = 'Paid';
+        patch.cashCollected = Number(order.amount) || 0;
+      }
     }
-    if (nextStage === 'picked' && !order.releasedAt) {
-      patch.releasedBy = nextClaimedBy || actor;
-      patch.releasedAt = nowText;
+    if (nextStage === 'picked') {
+      if (!order.releasedAt) {
+        patch.releasedBy = nextClaimedBy || actor;
+        patch.releasedAt = nowText;
+      }
+      if (order.paymentStatus !== 'Paid') {
+        patch.paymentStatus = 'Paid';
+        patch.cashCollected = Number(order.amount) || 0;
+      }
     }
 
     const ok = saveStaffOrder(
@@ -1056,14 +1070,14 @@ export default function ManagerSimplified({
       employee
     ])
   ), [employees]);
-  const renderEmployeeAvatar = (name) => {
-    const avatarUrl = employeeProfilesByName.get(String(name || '').trim().toLowerCase())?.avatarUrl;
+  const renderEmployeeAvatar = (name, sizeClass = '') => {
+    const avatarUrl = employeeProfilesByName.get(String(name || '').trim().toLowerCase())?.avatarUrl || '';
     return (
-      <span className="ab-avatar-badge" aria-hidden="true">
-        {avatarUrl
-          ? <img src={avatarUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} />
-          : getStaffInitials(name)}
-      </span>
+      <ProfileAvatar
+        name={name}
+        src={avatarUrl}
+        className={'ab-avatar-badge' + (sizeClass ? ` ${sizeClass}` : '')}
+      />
     );
   };
 
@@ -1214,7 +1228,15 @@ export default function ManagerSimplified({
                 </>
               )}
               {o.stage === 'waiting' && o.sourceWorkspace === 'manager' && onChangeOrder && (
-                <button type="button" className="staffapp-primary" onClick={() => confirmOnlineOrder(o)}>Confirm Order</button>
+                isDigitalPaymentMethod(o.paymentMethod) && o.paymentStatus === 'Pending Verification' ? (
+                  <button type="button" className="staffapp-primary" onClick={() => go('approvals')}>
+                    Verify Online Payment
+                  </button>
+                ) : (
+                  <button type="button" className="staffapp-primary" onClick={() => confirmOnlineOrder(o)}>
+                    Proceed to Processing
+                  </button>
+                )
               )}
               {canEditOperations && ['pending', 'refilling'].includes(o.stage) && (
                 <button type="button" className="staffapp-primary" onClick={() => setConfirmRefill(o.id)}>Mark Refill Ready</button>
@@ -1569,7 +1591,7 @@ export default function ManagerSimplified({
             <div className="ab-rider-tally-grid">
               {dailyRiderTally.map((r) => (
                 <div className="ab-rider-tally-card" key={r.name}>
-                  <span className="ab-avatar-badge" aria-hidden="true">{r.initials}</span>
+                  {renderEmployeeAvatar(r.name)}
                   <div>
                     <strong>{r.name}</strong>
                     <small className="tnum">{r.gallons} gallons delivered</small>
@@ -1605,7 +1627,7 @@ export default function ManagerSimplified({
                       <span>
                         {o.customer}{o.gallonLabel ? ` (${o.gallonLabel})` : ''} · {quantity(o)} gal ·{' '}
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, verticalAlign: 'middle' }}>
-                          <span className="ab-avatar-badge sm" aria-hidden="true">{getStaffInitials(handler)}</span>
+                          {renderEmployeeAvatar(handler, 'sm')}
                           <strong>{handler}</strong>
                         </span>
                       </span>
@@ -1631,7 +1653,7 @@ export default function ManagerSimplified({
                       </div>
                     )}
                     <p className="manager-control-help" style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                      <span className="ab-avatar-badge sm" aria-hidden="true">{getStaffInitials(rider)}</span>
+                      {renderEmployeeAvatar(rider, 'sm')}
                       <strong>Delivered by: {rider}</strong>
                       <span>· {t.items} · {t.address}</span>
                     </p>
@@ -1655,7 +1677,7 @@ export default function ManagerSimplified({
                         </div>
                       )}
                       <p className="manager-control-help" style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                        <span className="ab-avatar-badge sm" aria-hidden="true">{getStaffInitials(rider)}</span>
+                        {renderEmployeeAvatar(rider, 'sm')}
                         <strong>Delivered by: {rider}</strong>
                         <span>· {orderSummary(o.items)} · {o.address || o.service}</span>
                       </p>
@@ -1751,7 +1773,7 @@ export default function ManagerSimplified({
                     </div>
                   )}
                   <p className="manager-control-help" style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                    <span className="ab-avatar-badge sm" aria-hidden="true">{getStaffInitials(handler)}</span>
+                    {renderEmployeeAvatar(handler, 'sm')}
                     <strong>Handled by: {handler}</strong>
                     <span>· {o.address || 'Address not recorded'}</span>
                   </p>
@@ -1909,15 +1931,16 @@ export default function ManagerSimplified({
         order={selectedTask}
         personnelOptions={people}
         readOnly={!canEditOperations}
+        actorName={displayName || (isOwner ? 'Owner / Admin' : 'Manager')}
+        actorRole={isOwner ? 'owner' : 'manager'}
+        isDemo={!isApiMode}
         onClose={() => setStaffTask('')}
         onSave={saveTaskDetails}
         onMarkPaid={isApiMode ? undefined : markStaffTaskPaid}
         onCancelOrder={cancelQueueOrder}
         onOpenMap={setMapOrder}
-        onViewReceipt={setReceiptOrder}
-        onShareReceipt={async (ord, summaryText) => {
-          const shared = await shareReceipt(ord, summaryText);
-          onNotice(shared ? `Receipt shared / copied for ${formatOrderTitle(ord.customer, ord.id)}.` : 'Receipt ready.');
+        onBottleChanged={(ord, res) => {
+          onNotice?.(`Bottle updated on ${ord.id}: ${res.changeEntry.oldBottleId} → ${res.changeEntry.newBottleId} (${res.changeEntry.reason}).`);
         }}
       />
 

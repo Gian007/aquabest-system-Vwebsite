@@ -11,6 +11,15 @@ import {
 } from 'react-icons/fi';
 import { useModalFocusTrap } from '../../hooks/useModalFocusTrap.js';
 import { OperationalStateCard, SyncStatusBadge } from '../../components/ui/RoleUiPrimitives.jsx';
+import { formatShortTimestamp } from '../../data/managerDemo.js';
+import {
+  computeBottleCycleCount,
+  computeBottleDurationLabel,
+  formatBottleLifespanLabel,
+  getPhysicalContainerLabel,
+  normalizeBottleCondition
+} from '../../services/bottleCustodyService.js';
+import { formatShortBottleId } from '../../utils/shortIds.js';
 import './customerCustody.css';
 
 export function CustomerCustodyPopover({ custody, onOpenFull }) {
@@ -35,18 +44,23 @@ export function CustomerCustodyPopover({ custody, onOpenFull }) {
           <span className={'ab-color-pill tnum ' + (loanBalance > 0 ? 'amber' : 'emerald')}>{loanBalance}</span>
         </div>
 
-        {units.slice(0, 2).map((unit) => (
-          <div className="ab-custody-pop-row tone-blue" key={unit.id}>
-            <div className="ab-custody-pop-row-info">
-              <strong>
-                <span className="ab-custody-unit-id">{unit.id}</span>
-                {unit.label}
-              </strong>
-              <small>Individually registered bottle</small>
+        {units.slice(0, 2).map((unit) => {
+          const cycleCount = computeBottleCycleCount(unit, custody.events || []);
+          const duration = computeBottleDurationLabel(unit.issued_at || unit.updated_at);
+          const containerLabel = getPhysicalContainerLabel(unit.container_type || unit.containerType || unit.label);
+          return (
+            <div className="ab-custody-pop-row tone-blue" key={unit.id}>
+              <div className="ab-custody-pop-row-info">
+                <strong>
+                  <span className="ab-custody-unit-id">{formatShortBottleId(unit.id)}</span>
+                  {containerLabel}
+                </strong>
+                <small>Cycle #{Math.max(1, cycleCount)} · {duration}</small>
+              </div>
+              <span className="ab-color-pill teal">{unit.state}</span>
             </div>
-            <span className="ab-color-pill teal">{unit.state}</span>
-          </div>
-        ))}
+          );
+        })}
 
         {reminders.slice(0, 2).map((reminder) => {
           const isPending = reminder.status === 'Reminder Sent';
@@ -90,7 +104,7 @@ export default function CustomerCustodyModal({ open, custody, onClose }) {
   useModalFocusTrap(open, dialogRef, { onClose, initialFocusRef: closeBtnRef });
 
   if (!open || !custody?.enabled) return null;
-  const { loanBalance, units, reminders, pendingReminders, hasActionNeeded, error, saving, demoMode, confirmReturn } = custody;
+  const { loanBalance, units, events = [], reminders, pendingReminders, hasActionNeeded, error, saving, demoMode, confirmReturn } = custody;
 
   const handleConfirm = async (id) => {
     setConfirmFeedback('');
@@ -172,25 +186,67 @@ export default function CustomerCustodyModal({ open, custody, onClose }) {
           {/* Registered Serialized Custody */}
           <section className="ab-custody-section" aria-label="Individually registered bottles">
             <h3 className="ab-custody-section-title">
-              <span>Individually Registered Bottles in Your Custody</span>
-              <span className="ab-color-pill blue">Separate from order loans</span>
+              <span>Unique Bottle IDs &amp; Cycle Tracking</span>
+              <span className="ab-color-pill blue">ID Always Monitored</span>
             </h3>
             {units.length > 0 ? (
-              units.map((unit) => (
-                <div className="ab-custody-unit-card" key={unit.id}>
-                  <div>
-                    <span className="ab-custody-unit-id">{unit.id}</span>
-                    <strong>{unit.label}</strong>
+              units.map((unit) => {
+                const cycleNum = Math.max(1, computeBottleCycleCount(unit, events));
+                const durationLabel = computeBottleDurationLabel(unit.issued_at || unit.updated_at);
+                const lifespanLabel = formatBottleLifespanLabel(unit);
+                const containerLabel = getPhysicalContainerLabel(unit.container_type || unit.containerType || unit.label);
+                const condLabel = unit.condition ? normalizeBottleCondition(unit.condition) : '';
+                const issuedText = unit.issued_at || unit.updated_at
+                  ? formatShortTimestamp(unit.issued_at || unit.updated_at)
+                  : '';
+                return (
+                  <div className="ab-custody-unit-card" key={unit.id}>
+                    <div style={{ display: 'grid', gap: 4 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                        <span className="ab-custody-unit-id">{formatShortBottleId(unit.id)}</span>
+                        <strong>{containerLabel}</strong>
+                        {condLabel && <span className="ab-color-pill blue">{condLabel}</span>}
+                      </div>
+                      <small style={{ fontSize: 12, opacity: 0.85 }}>
+                        {lifespanLabel || `Cycle #${cycleNum}`} · {durationLabel}
+                        {issuedText ? ` · Since ${issuedText}` : ''}
+                      </small>
+                    </div>
+                    <span className={'ab-color-pill ' + (unit.state === 'With Customer' ? 'teal' : unit.state === 'Returned' ? 'emerald' : 'coral')}>
+                      {unit.state}
+                    </span>
                   </div>
-                  <span className={'ab-color-pill ' + (unit.state === 'With Customer' ? 'teal' : unit.state === 'Returned' ? 'emerald' : 'coral')}>
-                    {unit.state}
-                  </span>
-                </div>
-              ))
+                );
+              })
             ) : (
-              <p style={{ margin: 0, fontSize: 13, color: '#526785' }}>
+              <p style={{ margin: 0, fontSize: 13, opacity: 0.8 }}>
                 No individually serialized bottles are currently assigned to your account.
               </p>
+            )}
+
+            {events.length > 0 && (
+              <div style={{ display: 'grid', gap: 6, marginTop: 4 }}>
+                <small style={{ fontSize: 11.5, fontWeight: 750, opacity: 0.78 }}>
+                  Bottle Cycle History (Bottle ID remains tracked even after return &amp; label masking)
+                </small>
+                {events.slice(0, 6).map((evt, idx) => (
+                  <div className="ab-custody-pop-row" key={evt.id || `${evt.unit_id}-${idx}`}>
+                    <div className="ab-custody-pop-row-info">
+                      <strong>
+                        <span className="ab-custody-unit-id">{formatShortBottleId(evt.unit_id)}</span>
+                        {evt.prior_state ? `${evt.prior_state} → ${evt.state}` : evt.state}
+                      </strong>
+                      <small>
+                        {evt.note || (evt.state === 'Returned' ? 'Returned — customer name covered, Bottle ID preserved' : 'Lifecycle update')}
+                        {evt.happened_at ? ` · ${formatShortTimestamp(evt.happened_at)}` : ''}
+                      </small>
+                    </div>
+                    <span className={'ab-color-pill ' + (evt.state === 'Returned' ? 'emerald' : evt.state === 'With Customer' ? 'teal' : 'blue')}>
+                      {evt.state}
+                    </span>
+                  </div>
+                ))}
+              </div>
             )}
           </section>
 

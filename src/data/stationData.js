@@ -129,10 +129,12 @@ export function getCatalogUnitCost(sizeId, ownership = 'own', arrangement = 'ref
   return isSold ? prod.purchaseCost : prod.refillCost;
 }
 
+import { formatShortOrderId } from '../utils/shortIds.js';
+
 export const formatMoney = amount =>
   '₱' + Number(amount || 0).toLocaleString('en-PH', { maximumFractionDigits: 2 });
 
-// Clean concise business title: "FirstName - 5003" (prevents multi-line wrapping & duplicates)
+// Clean concise business title: "FirstName - 411086" (converts long UUIDs to 6-digit codes)
 export function formatOrderTitle(customer, orderId) {
   const rawName = String(customer || 'Walk-in').trim();
   let shortName;
@@ -144,7 +146,8 @@ export function formatOrderTitle(customer, orderId) {
   } else {
     shortName = rawName.split(/\s+/)[0] || 'Customer';
   }
-  const cleanId = String(orderId || '').replace(/^AB-/i, '').replace(/^DEMO-/i, '').trim();
+  const formatted = formatShortOrderId(orderId);
+  const cleanId = String(formatted || '').replace(/^AB-/i, '').replace(/^DEMO-/i, '').trim();
   return cleanId ? `${shortName} - ${cleanId}` : shortName;
 }
 

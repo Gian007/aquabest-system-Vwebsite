@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FiUserPlus, FiUser, FiCheckCircle, FiActivity, FiBriefcase, FiEdit2, FiKey, FiMail, FiPhone, FiShield, FiX } from 'react-icons/fi';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
-import { getStaffInitials } from '../utils/orderStatusWorkflow.js';
+import ProfileAvatar from '../components/ProfileAvatar.jsx';
 
 const emptyEmployee = { lastName: '', firstName: '', email: '', phone: '', role: 'staff' };
 const roleLabel = (role) => role === 'owner' ? 'Owner / Admin' : role === 'manager' ? 'Manager' : 'Staff / Operations';
@@ -150,7 +150,7 @@ export default function EmployeeDirectory({ initialEmployees = [], orders = [], 
         const active = isEmployeeActive(employee);
         const name = employee.fullName || employee.name || employee.email || 'Employee';
         return <button key={employee.id} type="button" className={'owner-person ' + (selected === employee.id ? 'selected' : '')} onClick={() => { setSelected(selected === employee.id ? null : employee.id); setAdding(false); setAdvanced(false); setResetModalOpen(false); }}>
-          <span className="ab-avatar-badge" aria-hidden="true">{getStaffInitials(name)}</span>
+          <ProfileAvatar name={name} src={employee.avatarUrl} className="ab-avatar-badge" />
           <span className="owner-person-name"><strong>{name}</strong><small>{roleLabel(employee.role)}{employee.email ? ` · ${employee.email}` : ''}</small></span>
           <span className={'owner-state ' + (active ? 'active' : '')}>{active ? 'Active' : 'Inactive'}</span>
           <FiEdit2 />
@@ -164,9 +164,12 @@ export default function EmployeeDirectory({ initialEmployees = [], orders = [], 
       return (
         <div className="mgmt-card owner-profile">
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', paddingBottom: 14, borderBottom: '1px solid var(--a-line, #e2eaf5)' }}>
-            <span className="ab-avatar-badge" style={{ width: 52, height: 52, fontSize: 17, borderRadius: 14 }} aria-hidden="true">
-              {getStaffInitials(displayName)}
-            </span>
+            <ProfileAvatar
+              name={displayName}
+              src={picked.avatarUrl}
+              className="ab-avatar-badge"
+              style={{ width: 52, height: 52, fontSize: 17, borderRadius: 14 }}
+            />
             <div style={{ flex: 1, minWidth: 180 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <h2 style={{ margin: 0, fontSize: 18 }}>{displayName}</h2>

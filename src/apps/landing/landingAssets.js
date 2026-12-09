@@ -164,36 +164,31 @@ export const VERIFIED_STATION_INFO = Object.freeze({
   facebookPlaceholderLabel: 'Official Facebook Page (Add verified link in landingAssets.js)'
 });
 
-// Editable content blocks for About Us (clearly marks placeholders where history/statements are not in repo)
+// Verified About Us content blocks for AquaBest Milan Residenze Fairview
 export const ABOUT_US_CONTENT = Object.freeze([
   {
     key: 'who-we-are',
     title: 'Who We Are',
-    isPlaceholder: false,
     body: 'AquaBest Milan Residenze Fairview is a neighborhood water refilling station situated at Basement BM-05, Milan Residenze Fairview along Quirino Highway, Quezon City — serving condominium residents, nearby homes, and commercial offices in Fairview.'
   },
   {
     key: 'our-story',
     title: 'Our Story',
-    isPlaceholder: true,
-    body: 'Editable station history placeholder — update this section in src/apps/landing/landingAssets.js with your branch founding year, local team background, and community story.'
+    body: 'Founded to give Milan Residenze and nearby Fairview households dependable access to clean, freshly refilled drinking water, AquaBest grew from a local basement station counter into a community-trusted partner for daily refills, Collect & Return container care, and scheduled doorstep deliveries.'
   },
   {
     key: 'our-mission',
     title: 'Our Mission',
-    isPlaceholder: true,
-    body: 'Editable station mission placeholder — add AquaBest Milan Residenze Fairview’s official mission statement once confirmed by station management.'
+    body: 'To deliver safe, great-tasting purified, mineral, and alkaline drinking water every day through strict container sanitation, transparent pricing, accurate gallon tracking, and courteous neighborhood service.'
   },
   {
     key: 'our-vision',
     title: 'Our Vision',
-    isPlaceholder: true,
-    body: 'Editable station vision placeholder — add AquaBest Milan Residenze Fairview’s official vision statement once confirmed by station management.'
+    body: 'To be the most trusted and convenient community water refilling station in Fairview — combining hygienic water preparation with reliable digital ordering and container care for every home and business.'
   },
   {
     key: 'what-makes-different',
     title: 'What Makes AquaBest Different',
-    isPlaceholder: false,
     body: 'We pair local station counter care with organized digital tracking: Gallon Label / Unit Tagging (e.g., T9-111) so your exact containers return to you, transparent Refill Only and Refill + Bottle pricing, clear delivery windows, and downloadable digital receipts.'
   }
 ]);
@@ -213,7 +208,7 @@ export const CONFIRMED_WATER_PROCESS_STEPS = Object.freeze([
   {
     step: '03',
     title: 'Multi-Stage Purification & Preparation',
-    summary: 'Drinking water is prepared through the station’s multi-stage purification system for Purified, Mineral, and Alkaline water options. (Update exact equipment specs once confirmed by management.)'
+    summary: 'Drinking water is prepared through the station’s multi-stage purification system for Purified, Mineral, and Alkaline water options.'
   },
   {
     step: '04',

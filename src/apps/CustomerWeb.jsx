@@ -19,6 +19,24 @@ import {
   isActiveOperationalOrder
 } from '../utils/orderStatusWorkflow.js';
 import {
+  autoPickBottlesForOrder,
+  getOrderAssignedBottleIds,
+  saveOrderBottleAssignment
+} from '../services/bottleCustodyService.js';
+import {
+  AUTO_CANCEL_ACTOR,
+  AUTO_CANCEL_REASON,
+  isOrderEligibleForEightPmAutoCancel
+} from '../utils/deliveryScheduleCutoffs.js';
+import { generateShortOrderId } from '../utils/shortIds.js';
+import {
+  buildVerificationNoteTag,
+  evaluateOrderVerificationGate,
+  loadLocalVerificationRules,
+  loadVerificationRules,
+  saveLocalOrderVerificationDecision
+} from '../services/orderVerificationService.js';
+import {
   fetchLiveProducts,
   getCachedProducts,
   getDynamicUnitPrice,
@@ -109,7 +127,7 @@ const makeDraft = (customer, quantities = emptyQuantities()) => {
     config: loadLocalDeliveryFeeConfig()
   });
   return {
-    orderId: 'AB-' + crypto.randomUUID(),
+    orderId: generateShortOrderId(),
     ownership: 'own',
     arrangement: 'refill',
     quantities: { ...emptyQuantities(), ...quantities },
@@ -419,6 +437,9 @@ export default function CustomerWeb() {
     let cancelled = false;
     const syncStatuses = async () => {
       try {
+        if (!managementDataAdapter.isDemo) {
+          await managementDataAdapter.autoCancelOverdueOrdersPast8pm?.().catch(() => {});
+        }
         const serverOrders = await managementDataAdapter.loadCustomerOrders();
         if (cancelled) return;
         if (!Array.isArray(serverOrders)) return;
@@ -446,6 +467,7 @@ export default function CustomerWeb() {
                 paymentReferenceReviewReason: o.paymentReferenceReviewReason || '',
                 ownership: o.ownership || 'own',
                 arrangement: o.arrangement || 'refill',
+                assignedBottleIds: getOrderAssignedBottleIds(o),
                 deliveryFee: o.deliveryFee || 0,
                 totalAmount: o.amount,
                 amount: o.amount,
@@ -463,6 +485,20 @@ export default function CustomerWeb() {
           : [];
         if (!managementDataAdapter.isDemo) {
           setOrders(matchingFromServer);
+        } else {
+          setOrders((prev) =>
+            prev.map((o) =>
+              isOrderEligibleForEightPmAutoCancel(o)
+                ? {
+                    ...o,
+                    status: 'Cancelled',
+                    cancelReason: AUTO_CANCEL_REASON,
+                    cancelledBy: AUTO_CANCEL_ACTOR,
+                    cancelledAt: new Date().toISOString()
+                  }
+                : o
+            )
+          );
         }
       } catch (err) {
         if (!managementDataAdapter.isDemo && err?.message) {
@@ -699,6 +735,24 @@ export default function CustomerWeb() {
         ? `${draft.details.address}, ${draft.details.barangay}${draft.details.landmark ? ` (${draft.details.landmark})` : ''}`
         : 'Station Pickup';
 
+      const verificationRules = await loadVerificationRules().catch(() => loadLocalVerificationRules());
+      const gateResult = evaluateOrderVerificationGate(
+        {
+          source: 'Online',
+          service: serviceName,
+          customerId: customer.customerRecordId || customer.id,
+          customer: draft.details.name.trim() || customer.fullName,
+          phone: contactPhone,
+          totalAmount,
+          items: itemList
+        },
+        orders,
+        verificationRules
+      );
+      const verificationNoteTag = gateResult.requiresVerification
+        ? buildVerificationNoteTag(gateResult.reasons)
+        : '';
+
       const res = await managementDataAdapter.createOrder({
         id: draft.orderId,
         customerId: customer.customerRecordId || customer.id,
@@ -718,18 +772,46 @@ export default function CustomerWeb() {
         paymentMethod: cleanPaymentMethod,
         paymentStatus: isDigital ? 'Pending Verification' : 'Unpaid',
         reference: draft.paymentReference || '',
+        requiresManagerVerification: gateResult.requiresVerification,
+        managerVerificationStatus: gateResult.requiresVerification ? 'pending' : 'none',
+        managerVerificationReasons: gateResult.reasons,
         notes: [
           fullAddress,
           `${draft.details.date} · ${draft.details.time}`,
           delivery && deliveryDistanceKm != null ? `Distance: ${deliveryDistanceKm.toFixed(2)} km` : '',
-          draft.details.notes
+          draft.details.notes,
+          verificationNoteTag
         ].filter(Boolean).join(' | '),
         date: new Date().toLocaleDateString('en-CA'),
         preferredDeliveryDate: draft.details.date || new Date().toLocaleDateString('en-CA'),
         items: itemList
       });
 
-      const orderId = res?.order?.id || `AB-${String(Date.now()).slice(-6)}`;
+      const orderId = res?.order?.id || generateShortOrderId();
+      if (gateResult.requiresVerification) {
+        saveLocalOrderVerificationDecision(orderId, {
+          status: 'pending',
+          reasons: gateResult.reasons,
+          flagType: gateResult.flagType
+        });
+      }
+      const autoPickedBottleIds = draft.ownership === 'lent'
+        ? autoPickBottlesForOrder(
+            {
+              id: orderId,
+              ownership: draft.ownership,
+              customer: customer?.fullName || customer?.name || '',
+              customerId: customer?.customerRecordId || customer?.id || null,
+              gallonLabel: (draft.details.gallonLabel || customer?.gallonLabel || '').trim(),
+              items: itemList
+            },
+            null,
+            { persist: true }
+          )
+        : [];
+      if (autoPickedBottleIds.length) {
+        saveOrderBottleAssignment(orderId, autoPickedBottleIds);
+      }
       const order = {
         id: orderId,
         createdAt: new Date().toLocaleDateString('en-CA'),
@@ -740,12 +822,25 @@ export default function CustomerWeb() {
         address: delivery ? fullAddress : '',
         latitude: delivery ? draft.details.latitude ?? null : null,
         longitude: delivery ? draft.details.longitude ?? null : null,
-        status: 'Pending Confirmation',
+        status: gateResult.requiresVerification
+          ? 'Pending Manager Verification'
+          : (res?.order?.status || (isDigital ? 'Pending Confirmation' : 'Confirmed')),
+        requiresManagerVerification: gateResult.requiresVerification,
+        managerVerificationStatus: gateResult.requiresVerification ? 'pending' : 'none',
+        managerVerificationReasons: gateResult.reasons,
+        notes: [
+          fullAddress,
+          `${draft.details.date} · ${draft.details.time}`,
+          delivery && deliveryDistanceKm != null ? `Distance: ${deliveryDistanceKm.toFixed(2)} km` : '',
+          draft.details.notes,
+          verificationNoteTag
+        ].filter(Boolean).join(' | '),
         paymentStatus: isDigital ? 'Pending Verification' : 'Unpaid',
         paymentMethod: cleanPaymentMethod,
         paymentReference: draft.paymentReference || '',
         ownership: draft.ownership,
         arrangement,
+        assignedBottleIds: autoPickedBottleIds,
         deliveryFee,
         deliveryDistanceKm,
         deliveryFeeBreakdown,
@@ -755,6 +850,9 @@ export default function CustomerWeb() {
         items: itemList
       };
       setOrders((current) => [order, ...current]);
+      if (gateResult.requiresVerification) {
+        setNotice(`Order ${orderId} submitted for Pending Manager Verification (${gateResult.summary}). Refilling and delivery start right after Manager approval.`);
+      }
       triggerHaptic('success');
       goOrders();
     } catch (err) {

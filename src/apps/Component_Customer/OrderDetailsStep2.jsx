@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FiArrowLeft, FiArrowRight, FiBookmark, FiCalendar, FiClock, FiCreditCard, FiMapPin, FiPhone, FiTag, FiTruck, FiUser } from 'react-icons/fi';
+import { FiAlertCircle, FiArrowLeft, FiArrowRight, FiBookmark, FiCalendar, FiClock, FiCreditCard, FiMapPin, FiPhone, FiTag, FiTruck, FiUser } from 'react-icons/fi';
 import { calculateOrderTotal, formatCustomerMoney, isDelivery } from './orderData.js';
 import { formatPhoneE164PH, normalizePhonePH } from '../../services/customerAuth.js';
 import {
@@ -13,7 +13,11 @@ import { formatPaymentMethodLabel } from '../../components/PaymentMethodIcons.js
 import PhonePHInput from '../../components/PhonePHInput.jsx';
 import { supabase, supabaseConfigured } from '../../services/supabaseClient.js';
 import SmartAddressFields from '../../components/SmartAddressFields.jsx';
-import { validateStructuredAddress } from '../../utils/stationMapConfig.js';
+import { AQUABEST_STATION, validateStructuredAddress } from '../../utils/stationMapConfig.js';
+import {
+  DELIVERY_BATCH_MORNING,
+  getBatchAvailabilityForDate
+} from '../../utils/deliveryScheduleCutoffs.js';
 
 function describeDeliveryQuoteError(error) {
   const message = String(error?.message || '');
@@ -25,14 +29,93 @@ function describeDeliveryQuoteError(error) {
 }
 
 export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onBack, onNext, verifiedPhone, products = null }) {
-  const [minDate] = useState(() => new Date().toLocaleDateString('en-CA'));
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [quoteState, setQuoteState] = useState(null);
   const [quoteRetry, setQuoteRetry] = useState(0);
   const [feeConfig, setFeeConfig] = useState(() => loadLocalDeliveryFeeConfig());
+  const [submitAttempted, setSubmitAttempted] = useState(false);
   const delivery = isDelivery(draft.service);
   const details = draft.details;
   const paymentMethod = formatPaymentMethodLabel(draft.paymentMethod || 'Cash');
   const paymentReference = draft.paymentReference || '';
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowTick(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const scheduleAvailability = useMemo(
+    () => getBatchAvailabilityForDate(details.date, new Date(nowTick)),
+    [details.date, nowTick]
+  );
+  const minDate = scheduleAvailability.todayDate;
+
+  // Auto-select recommended tomorrow morning when opening Step 2 after 7 PM,
+  // or auto-switch to Afternoon if Morning cutoff passed for today.
+  useEffect(() => {
+    if (!details.date) {
+      updateDraft({
+        details: {
+          ...details,
+          date: scheduleAvailability.recommendedDate,
+          time: scheduleAvailability.recommendedBatch
+        }
+      });
+      return;
+    }
+    const selectedBatchObj = scheduleAvailability.batches.find((b) => b.value === details.time);
+    if (scheduleAvailability.sameDayClosed && !details.dateTouched) {
+      updateDraft({
+        details: {
+          ...details,
+          date: scheduleAvailability.tomorrowDate,
+          time: DELIVERY_BATCH_MORNING
+        }
+      });
+      return;
+    }
+    if (details.time && selectedBatchObj && !selectedBatchObj.available) {
+      if (scheduleAvailability.firstAvailableBatch) {
+        updateDraft({
+          details: {
+            ...details,
+            time: scheduleAvailability.firstAvailableBatch
+          }
+        });
+      }
+    }
+  }, [
+    details,
+    scheduleAvailability.batches,
+    scheduleAvailability.firstAvailableBatch,
+    scheduleAvailability.recommendedBatch,
+    scheduleAvailability.recommendedDate,
+    scheduleAvailability.sameDayClosed,
+    scheduleAvailability.tomorrowDate,
+    updateDraft
+  ]);
+
+  // Auto-populate verified landmark pin for Milan Residence / Ayala Commercial if unpinned
+  useEffect(() => {
+    if (!delivery || details.latitude != null || details.longitude != null) return;
+    if (details.locationType === 'milan') {
+      updateDraft({
+        details: {
+          ...details,
+          latitude: AQUABEST_STATION.latitude,
+          longitude: AQUABEST_STATION.longitude
+        }
+      });
+    } else if (details.locationType === 'ayala') {
+      updateDraft({
+        details: {
+          ...details,
+          latitude: 14.7343,
+          longitude: 121.0575
+        }
+      });
+    }
+  }, [delivery, details, updateDraft]);
 
   useEffect(() => {
     let active = true;
@@ -100,17 +183,51 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
   const addressValidationError = delivery
     ? validateStructuredAddress({ ...details, street: details.address })
     : '';
-  const valid =
-    details.name.trim() &&
-    Boolean(normalizedPhone) &&
-    details.date &&
-    details.time &&
-    Boolean(paymentMethod) &&
-    (!delivery || !addressValidationError) && (!useServerQuote || quoteReady);
-  const change = (key) => (event) => setDetail(key, event.target.value);
+  const selectedBatchInfo = scheduleAvailability.batches.find((b) => b.value === details.time);
+  const batchValid = Boolean(details.date && details.time && selectedBatchInfo?.available);
+
+  const blockers = [];
+  if (delivery && addressValidationError) blockers.push(addressValidationError);
+  if (delivery && useServerQuote && !hasPin) {
+    blockers.push('Pin your delivery location on the map (tap "Use My Current Location" or "Pin on Map") so the station delivery fee can be calculated.');
+  } else if (delivery && useServerQuote && currentQuote?.error) {
+    blockers.push(`Delivery quote could not be calculated: ${currentQuote.error}`);
+  } else if (delivery && useServerQuote && !quoteReady) {
+    blockers.push('Wait a moment while the station calculates your delivery fee.');
+  }
+  if (!details.name.trim()) blockers.push('Enter the recipient / customer name.');
+  if (!normalizedPhone) blockers.push('Enter all 9 digits of your Philippine mobile number after +639.');
+  if (!details.date) {
+    blockers.push('Choose a preferred date.');
+  } else if (scheduleAvailability.sameDayClosed) {
+    blockers.push('Same-day orders close at 7:00 PM. Switch the date to tomorrow to place an advance order for tomorrow morning.');
+  } else if (!batchValid) {
+    blockers.push('Select an available delivery batch (Morning or Afternoon).');
+  }
+  if (!paymentMethod) blockers.push('Select a payment method.');
+
+  const valid = blockers.length === 0;
+  const change = (key) => (event) => {
+    if (key === 'date') {
+      const nextDate = event.target.value;
+      const nextAvail = getBatchAvailabilityForDate(nextDate, new Date(nowTick));
+      const keepTime = nextAvail.batches.some((b) => b.value === details.time && b.available);
+      updateDraft({
+        details: {
+          ...details,
+          date: nextDate,
+          dateTouched: true,
+          time: keepTime ? details.time : (nextAvail.firstAvailableBatch || '')
+        }
+      });
+      return;
+    }
+    setDetail(key, event.target.value);
+  };
 
   const handleSubmit = (event) => {
     event.preventDefault();
+    setSubmitAttempted(true);
     if (!valid) return;
     const cleanPhone = formatPhoneE164PH(activePhoneValue) || activePhoneValue;
     updateDraft({
@@ -148,6 +265,7 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
           <SmartAddressFields
             idPrefix="order-step2"
             showGallonLabel={false}
+            requirePin={useServerQuote || autoFee.needsPin}
             value={{
               locationType: details.locationType || 'other',
               tower: details.tower || '',
@@ -199,11 +317,11 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
             }}
           />
 
-          {/* Automatic Pin-to-Store Delivery Fee Display (Replaces Manual Dropdown) */}
+          {/* Automatic Pin-to-Store Delivery Fee Display */}
           <div
             className={
               'ab-auto-fee-card' +
-              (autoFee.needsPin ? ' needs-pin' : autoFee.isFree ? ' is-free' : '')
+              ((useServerQuote && !hasPin) || (!useServerQuote && autoFee.needsPin) ? ' needs-pin' : deliveryFee === 0 && (!useServerQuote || quoteReady) ? ' is-free' : '')
             }
             role="status"
             aria-live="polite"
@@ -214,16 +332,26 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
                 <span>{useServerQuote ? 'Station delivery quote' : autoFee.zoneLabel}</span>
               </span>
               <span className="ab-auto-fee-badge tnum">
-                {useServerQuote && !quoteReady
-                  ? 'Quote pending'
-                  : (!useServerQuote && autoFee.needsPin)
-                    ? 'Pin Required'
-                  : deliveryFee > 0
-                    ? `Delivery Fee: ${formatCustomerMoney(deliveryFee)}`
-                    : 'Free Delivery (₱0)'}
+                {useServerQuote && !hasPin
+                  ? 'Map Pin Required'
+                  : useServerQuote && !quoteReady
+                    ? (currentQuote?.error ? 'Quote Error' : 'Calculating…')
+                    : (!useServerQuote && autoFee.needsPin)
+                      ? 'Map Pin Required'
+                      : deliveryFee > 0
+                        ? `Delivery Fee: ${formatCustomerMoney(deliveryFee)}`
+                        : 'Free Delivery (₱0)'}
               </span>
             </div>
-            <p className="ab-auto-fee-breakdown tnum">{useServerQuote ? (quoteReady ? 'Calculated by the station for this pin.' : 'Confirm your address and pin to continue.') : autoFee.breakdown}</p>
+            <p className="ab-auto-fee-breakdown tnum">
+              {useServerQuote
+                ? quoteReady
+                  ? `Calculated by station${currentQuote?.distance != null ? ` (${Number(currentQuote.distance).toFixed(2)} km)` : ''}.`
+                  : !hasPin
+                    ? 'Tap "Use My Current Location" or "Pin on Map" above to calculate your delivery fee.'
+                    : currentQuote?.error || 'Calculating exact delivery fee for your pinned location…'
+                : autoFee.breakdown}
+            </p>
           </div>
         </div>
       )}
@@ -276,15 +404,59 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
             <input id="schedule-date" type="date" className="form-control" value={details.date} onChange={change('date')} required min={minDate} />
           </div>
           <div>
-            <label htmlFor="schedule-time"><FiClock /> Time window</label>
-            <select id="schedule-time" className="form-select" value={details.time} onChange={change('time')} required>
-              <option value="">Select time</option>
-              <option value="Morning (9 AM–12 PM)">Morning (9 AM–12 PM)</option>
-              <option value="Afternoon (1 PM–5 PM)">Afternoon (1 PM–5 PM)</option>
-            </select>
+            <span className="ab-schedule-field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 13 }}>
+              <FiClock aria-hidden="true" /> Delivery batch
+            </span>
+            <div className="ab-batch-grid" role="radiogroup" aria-label="Preferred delivery batch">
+              {scheduleAvailability.batches.map((batch) => {
+                const selected = details.time === batch.value && batch.available;
+                return (
+                  <button
+                    key={batch.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={!batch.available}
+                    className={
+                      'ab-batch-option' +
+                      (selected ? ' is-selected' : '') +
+                      (!batch.available ? ' is-disabled' : '')
+                    }
+                    onClick={() => batch.available && setDetail('time', batch.value)}
+                  >
+                    <strong>{batch.shortLabel} ({batch.windowLabel})</strong>
+                    <small>{batch.reason}</small>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
-        <small className="panel-hint">Milan Residenze delivery windows: Morning (9 AM–12 PM) and Afternoon (1 PM–5 PM).</small>
+        {scheduleAvailability.sameDayClosed && (
+          <div className="order-notice" role="status" style={{ marginTop: 10 }}>
+            <span>
+              Same-day ordering is closed after 7:00 PM. You can place an advance order for tomorrow morning!
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                updateDraft({
+                  details: {
+                    ...details,
+                    date: scheduleAvailability.tomorrowDate,
+                    dateTouched: true,
+                    time: DELIVERY_BATCH_MORNING
+                  }
+                })
+              }
+            >
+              Schedule Tomorrow Morning
+            </button>
+          </div>
+        )}
+        <small className="panel-hint">
+          Morning batch (9 AM–12 PM, cutoff 11:00 AM) · Afternoon batch (1 PM–5 PM, same-day ordering closes at 7:00 PM). Advance orders for tomorrow morning are always welcome.
+        </small>
       </div>
 
       <div className="order-panel">
@@ -311,6 +483,19 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
         <h2>Additional instructions <small>(Optional)</small></h2>
         <textarea className="form-control" rows={3} maxLength={250} value={details.notes} onChange={change('notes')} placeholder="Gate code, lobby instructions, or special requests" />
       </div>
+
+      {blockers.length > 0 && (
+        <div className="ab-step-blockers" role={submitAttempted ? 'alert' : 'status'} aria-live="polite">
+          <strong>
+            <FiAlertCircle size={15} aria-hidden="true" /> Complete before continuing:
+          </strong>
+          <ul>
+            {blockers.map((msg) => (
+              <li key={msg}>{msg}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="order-actions" style={onSaveDraft ? { gridTemplateColumns: 'auto auto minmax(0, 1fr)' } : undefined}>
         <button type="button" className="btn order-secondary" onClick={onBack}><FiArrowLeft /> Back</button>

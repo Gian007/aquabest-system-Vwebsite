@@ -763,6 +763,7 @@ html[data-theme="dark"] .customer-signup-error-box {
   flex: 1;
   min-width: 0;
   border: 0 !important;
+  border-radius: 0 !important;
   outline: 0 !important;
   box-shadow: none !important;
   background: transparent !important;
@@ -772,6 +773,23 @@ html[data-theme="dark"] .customer-signup-error-box {
   font-size: 14px !important;
   font-weight: 600;
   color: #1b2f63;
+}
+.customer-auth .ab-phone-digits:-webkit-autofill,
+.customer-auth .ab-phone-digits:-webkit-autofill:hover,
+.customer-auth .ab-phone-digits:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #e8f0fe inset !important;
+  -webkit-text-fill-color: #1b2f63 !important;
+  border-radius: 0 !important;
+}
+.customer-auth .ab-phone-split:has(.ab-phone-digits:-webkit-autofill) {
+  background: #e8f0fe;
+}
+.customer-auth .ab-phone-split:has(.ab-phone-digits:-webkit-autofill) .ab-phone-prefix {
+  background: #dce8fc;
+  border-right-color: #c5d7f5;
+}
+.customer-auth .ab-phone-split:has(.ab-phone-digits:-webkit-autofill) .ab-phone-check {
+  background: #e8f0fe;
 }
 .customer-auth .ab-phone-check {
   display: inline-flex;
@@ -791,6 +809,20 @@ html[data-theme="dark"] .customer-auth .ab-phone-prefix {
 }
 html[data-theme="dark"] .customer-auth .ab-phone-digits {
   color: #D9E1E6;
+}
+html[data-theme="dark"] .customer-auth .ab-phone-digits:-webkit-autofill,
+html[data-theme="dark"] .customer-auth .ab-phone-digits:-webkit-autofill:hover,
+html[data-theme="dark"] .customer-auth .ab-phone-digits:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #192B42 inset !important;
+  -webkit-text-fill-color: #D9E1E6 !important;
+}
+html[data-theme="dark"] .customer-auth .ab-phone-split:has(.ab-phone-digits:-webkit-autofill),
+html[data-theme="dark"] .customer-auth .ab-phone-split:has(.ab-phone-digits:-webkit-autofill) .ab-phone-check {
+  background: #192B42;
+}
+html[data-theme="dark"] .customer-auth .ab-phone-split:has(.ab-phone-digits:-webkit-autofill) .ab-phone-prefix {
+  background: #142236;
+  border-right-color: #274872;
 }
 
 @keyframes custStageSlideIn {
@@ -935,4 +967,44 @@ html[data-theme='dark'] .onboarding-demo-btn:hover {
   border-color: #58a6ff;
   background: #1f2937;
   color: #ffffff;
+}
+
+.customer-terms-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid #d7e3f4;
+  background: #f6faff;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #172a43;
+  cursor: pointer;
+}
+.customer-terms-check input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: #1f6dcf;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.customer-terms-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: #1f6dcf;
+  font: inherit;
+  font-weight: 750;
+  text-decoration: underline;
+  cursor: pointer;
+}
+html[data-theme='dark'] .customer-terms-check {
+  background: #161C23;
+  border-color: #31363E;
+  color: #D9E1E6;
+}
+html[data-theme='dark'] .customer-terms-link {
+  color: #62A3FF;
 }

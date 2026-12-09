@@ -665,60 +665,106 @@ html[data-theme='dark'] .ab-custody-close {
 }
 html[data-theme='dark'] .ab-custody-pop-row.tone-amber,
 html[data-theme='dark'] .ab-custody-kpi.tone-amber {
-  background: #29200d;
-  border-color: #6b4e16;
-  color: #fcd34d;
+  background: #1A1C22;
+  border-color: #4A3D28;
+  color: #E3C086;
 }
 html[data-theme='dark'] .ab-custody-pop-row.tone-blue,
 html[data-theme='dark'] .ab-custody-kpi.tone-blue,
 html[data-theme='dark'] .ab-custody-unit-card {
-  background: #102038;
-  border-color: #1e4273;
-  color: #93c5fd;
+  background: #161E2B;
+  border-color: #2B3E59;
+  color: #9DC1ED;
 }
 html[data-theme='dark'] .ab-custody-pop-row.tone-coral,
 html[data-theme='dark'] .ab-custody-kpi.tone-coral,
 html[data-theme='dark'] .ab-custody-reminder-card,
 html[data-theme='dark'] .ab-orders-custody-strip {
-  background: #2b1615;
-  border-color: #7f2d24;
-  color: #fca5a5;
+  background: #20191B;
+  border-color: #593333;
+  color: #E3A0A0;
 }
 html[data-theme='dark'] .ab-custody-pop-row.tone-emerald,
 html[data-theme='dark'] .ab-custody-kpi.tone-emerald,
 html[data-theme='dark'] .ab-custody-reminder-card.is-confirmed {
-  background: #0f2920;
-  border-color: #1c6248;
-  color: #6ee7b7;
+  background: #151F1E;
+  border-color: #2A4B42;
+  color: #93D1B6;
+}
+html[data-theme='dark'] .ab-custody-kpi span {
+  color: #9FB0C4;
+}
+html[data-theme='dark'] .ab-custody-kpi small {
+  color: #8C9EB0;
+  opacity: 1;
 }
 html[data-theme='dark'] .ab-orders-custody-strip.is-clear {
-  background: #102038;
-  border-color: #1e4273;
-  color: #93c5fd;
+  background: #161E2B;
+  border-color: #2B3E59;
+  color: #9DC1ED;
 }
 html[data-theme='dark'] .ab-custody-unit-id,
 html[data-theme='dark'] .ab-order-ref-code {
-  background: #1d3252;
-  color: #93c5fd;
+  background: #1C2C42;
+  color: #A9CCF5;
 }
 html[data-theme='dark'] .ab-order-ref-box {
-  background: #111b2a;
-  border-color: #263954;
+  background: #141B26;
+  border-color: #28364A;
 }
 html[data-theme='dark'] .ab-order-ref-box.is-flagged {
-  background: #291516;
-  border-color: #7f2929;
+  background: #211719;
+  border-color: #613135;
 }
 html[data-theme='dark'] .ab-order-ref-alert {
-  background: #3d181a;
-  color: #fecaca;
+  background: #2C1A1C;
+  color: #F0B4B4;
 }
-html[data-theme='dark'] .ab-color-pill.amber { background: #3b2c0c; color: #fcd34d; border-color: #856404; }
-html[data-theme='dark'] .ab-color-pill.coral { background: #3d1616; color: #fca5a5; border-color: #991b1b; }
-html[data-theme='dark'] .ab-color-pill.blue { background: #162b4d; color: #93c5fd; border-color: #1d4ed8; }
-html[data-theme='dark'] .ab-color-pill.teal { background: #0f3330; color: #5eead4; border-color: #0f766e; }
-html[data-theme='dark'] .ab-color-pill.emerald { background: #0e3326; color: #6ee7b7; border-color: #047857; }
-html[data-theme='dark'] .ab-color-pill.purple { background: #2a1c4d; color: #c4b5fd; border-color: #6d28d9; }
+html[data-theme='dark'] .ab-color-pill.amber { background: #262014; color: #E3C086; border-color: #544225; }
+html[data-theme='dark'] .ab-color-pill.coral { background: #28191A; color: #E3A0A0; border-color: #5E3033; }
+html[data-theme='dark'] .ab-color-pill.blue { background: #18253A; color: #9DC1ED; border-color: #2B456B; }
+html[data-theme='dark'] .ab-color-pill.teal { background: #152629; color: #8DD4CD; border-color: #254F52; }
+html[data-theme='dark'] .ab-color-pill.emerald { background: #162621; color: #93D1B6; border-color: #295244; }
+html[data-theme='dark'] .ab-color-pill.purple { background: #211C33; color: #BEB0EA; border-color: #44396B; }
+
+.ab-order-bottle-id-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid #d7e5f7;
+  background: #f5f9ff;
+  color: #16315c;
+  font-size: 12px;
+  font-weight: 700;
+  margin-top: 8px;
+}
+
+.ab-order-bottle-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid #d5e2f2;
+  background: #f6faff;
+}
+
+.ab-order-bottle-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+
+html[data-theme='dark'] .ab-order-bottle-id-strip,
+html[data-theme='dark'] .ab-order-bottle-box {
+  background: #141C27;
+  border-color: #29384D;
+  color: #D9E1E6;
+}
 
 @media (max-width: 600px) {
   .ab-custody-kpi-grid {

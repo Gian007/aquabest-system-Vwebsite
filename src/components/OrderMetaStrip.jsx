@@ -7,16 +7,25 @@ import {
 import { formatPaymentMethodLabel } from './PaymentMethodIcons.jsx';
 import './orderMetaBadges.css';
 
+export function getOwnershipBadgeMeta(order) {
+  const raw = String(order?.ownership || 'own').trim().toLowerCase();
+  if (raw === 'lent') return { label: 'Borrowed Bottle', tone: 'borrowed' };
+  if (raw === 'sold') return { label: 'Bought Bottle', tone: 'bought' };
+  return { label: 'Own Container', tone: 'own' };
+}
+
 export default function OrderMetaStrip({
   order,
   showProcessTrail = true,
   showPayment = true,
+  showOwnership = true,
   showCancelMeta = true,
   compact = false
 }) {
   if (!order) return null;
   const ref = getOrderRef(order);
   const payment = getPaymentStatusBadge(order);
+  const ownershipMeta = getOwnershipBadgeMeta(order);
   const methodLabel = formatPaymentMethodLabel(order.paymentMethod || order.method || 'Cash');
   const steps = showProcessTrail ? getOrderProcessSteps(order) : [];
   const cancelMeta = showCancelMeta ? parseCancellationMeta(order) : null;
@@ -32,6 +41,11 @@ export default function OrderMetaStrip({
         {showPayment && (
           <span className={`ab-pay-pill is-${payment.tone}`}>
             {payment.label} · {methodLabel}
+          </span>
+        )}
+        {showOwnership && (
+          <span className={`ab-own-pill is-${ownershipMeta.tone}`}>
+            {ownershipMeta.label}
           </span>
         )}
         {steps.map((step) => (

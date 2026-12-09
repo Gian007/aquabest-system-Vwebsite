@@ -1,14 +1,13 @@
 import { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FiCheck, FiFileText, FiImage, FiPrinter, FiShare2, FiX } from 'react-icons/fi';
+import { FiCheck, FiImage, FiX } from 'react-icons/fi';
 import { formatMoney } from '../data/managerDemo.js';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js';
 import {
   buildDigitalReceiptImage,
-  buildDigitalReceiptModel,
-  downloadDigitalReceiptPdf,
-  printDigitalReceipt
+  buildDigitalReceiptModel
 } from '../utils/digitalReceipt.js';
+import { formatShortBottleId } from '../utils/shortIds.js';
 import './digitalReceiptModal.css';
 
 export default function DigitalReceiptModal({
@@ -30,44 +29,30 @@ export default function DigitalReceiptModal({
 
   if (!order || !receipt) return null;
 
-  const handlePdf = async () => {
-    if (preparing) return;
-    setPreparing(true);
-    setExportError('');
-    setDownloadedLabel('');
-    try {
-      const { filename } = await downloadDigitalReceiptPdf(receipt);
-      setDownloadedLabel('PDF download started for ' + filename + '.');
-    } catch (error) {
-      setExportError(error?.message || 'Could not generate the receipt PDF.');
-    } finally {
-      setPreparing(false);
-    }
-  };
-
-  const handleImage = async (share) => {
+  const handleSaveImage = async () => {
     if (preparing) return;
     setPreparing(true);
     setExportError('');
     setDownloadedLabel('');
     try {
       const file = await buildDigitalReceiptImage(receipt);
-      if (share && navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'AquaBest receipt' });
-        setDownloadedLabel('Receipt handed to your sharing app.');
-        return;
-      }
       const url = URL.createObjectURL(file);
       const link = document.createElement('a');
       link.href = url;
       link.download = file.name;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 30000);
-      setDownloadedLabel(share ? 'Image download started. Use the PNG to share the receipt.' : 'Receipt image download started.');
+      setDownloadedLabel('Receipt image download started.');
     } catch (error) {
-      if (error.name !== 'AbortError') setExportError(error.message || 'Could not prepare the receipt.');
+      if (error.name !== 'AbortError') setExportError(error.message || 'Could not prepare the receipt image.');
     } finally { setPreparing(false); }
   };
+
+  const assignedBottleIds = Array.isArray(order?.assignedBottleIds)
+    ? order.assignedBottleIds
+    : Array.isArray(order?.assigned_bottle_ids)
+      ? order.assigned_bottle_ids
+      : [];
 
   const badgeTone = receipt.isCancelled ? 'is-cancelled' : receipt.isPaid ? 'is-paid' : 'is-unpaid';
 
@@ -130,6 +115,12 @@ export default function DigitalReceiptModal({
             <div className="ab-receipt-row">
               <span>Gallon Label</span>
               <strong>{receipt.gallonLabel}</strong>
+            </div>
+          )}
+          {assignedBottleIds.length > 0 && (
+            <div className="ab-receipt-row">
+              <span>Bottle ID{assignedBottleIds.length > 1 ? 's' : ''}</span>
+              <strong className="tnum">{assignedBottleIds.map((bid) => formatShortBottleId(bid)).join(', ')}</strong>
             </div>
           )}
           {receipt.phone && (
@@ -235,17 +226,8 @@ export default function DigitalReceiptModal({
         )}
 
         <div className="ab-receipt-actions">
-          <button type="button" className="ab-receipt-btn primary" disabled={preparing} onClick={() => handleImage(false)}>
-            <FiImage size={15} aria-hidden="true" /> Save Image
-          </button>
-          <button type="button" className="ab-receipt-btn secondary" onClick={() => printDigitalReceipt(receipt)}>
-            <FiPrinter size={15} aria-hidden="true" /> Print
-          </button>
-          <button type="button" className="ab-receipt-btn secondary" disabled={preparing} onClick={() => handleImage(true)}>
-            <FiShare2 size={15} aria-hidden="true" /> Share
-          </button>
-          <button type="button" className="ab-receipt-btn secondary" disabled={preparing} onClick={handlePdf}>
-            <FiFileText size={15} aria-hidden="true" /> PDF
+          <button type="button" className="ab-receipt-btn primary ab-receipt-btn-wide" disabled={preparing} onClick={handleSaveImage}>
+            <FiImage size={15} aria-hidden="true" /> {preparing ? 'Preparing Image…' : 'Save Image'}
           </button>
         </div>
       </section>

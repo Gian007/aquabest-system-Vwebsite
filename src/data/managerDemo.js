@@ -290,26 +290,29 @@ export const INITIAL_LENT_ASSETS = [
   }
 ];
 
-// Unique store-owned Bottle IDs implementing the 7-stage container lifecycle + per-unit COGS
+// Unique store-owned Bottle IDs implementing the 7-stage physical container lifecycle + per-unit COGS
+// Physical containers are decoupled from water type (Purified, Mineral, Alkaline share the same physical 5-Gal bottle pools).
 export const INITIAL_BOTTLE_UNITS = [
-  { id: 'AB-BTL-001', productId: 'purified_round5', label: 'Purified 5 Gal (Round)', unitCost: 95, status: 'With Customer', customer: 'Liza Navarro', gallonLabel: 'T9-111', updatedAt: '2026-11-29' },
-  { id: 'AB-BTL-002', productId: 'purified_round5', label: 'Purified 5 Gal (Round)', unitCost: 95, status: 'With Customer', customer: 'Liza Navarro', gallonLabel: 'T9-111', updatedAt: '2026-11-29' },
-  { id: 'AB-BTL-003', productId: 'ayala_commercial5', label: 'Ayala Commercial 5 Gal', unitCost: 95, status: 'With Customer', customer: 'Ayala Fairview — BDO Branch', gallonLabel: 'Ayala — BDO', updatedAt: '2026-11-29' },
-  { id: 'AB-BTL-004', productId: 'ayala_commercial5', label: 'Ayala Commercial 5 Gal', unitCost: 95, status: 'With Customer', customer: 'Ayala Fairview — BDO Branch', gallonLabel: 'Ayala — BDO', updatedAt: '2026-11-29' },
-  { id: 'AB-BTL-005', productId: 'ayala_commercial5', label: 'Ayala Commercial 5 Gal', unitCost: 95, status: 'With Customer', customer: 'Ayala Fairview — Chowking', gallonLabel: 'Ayala — Chowking', updatedAt: '2026-11-29' },
-  { id: 'AB-BTL-006', productId: 'alkaline5', label: 'Alkaline 5 Gal', unitCost: 105, status: 'Available', customer: '', gallonLabel: 'Station Rack A', updatedAt: '2026-11-29' },
-  { id: 'AB-BTL-007', productId: 'purified_slim5', label: 'Purified 5 Gal (Slim)', unitCost: 95, status: 'Available', customer: '', gallonLabel: 'Station Rack B', updatedAt: '2026-11-29' },
-  { id: 'AB-BTL-008', productId: 'ayala_commercial5', label: 'Ayala Commercial 5 Gal', unitCost: 95, status: 'Returned', customer: 'Ayala Fairview — Mabini Clinic', gallonLabel: 'Ayala — Mabini Clinic', updatedAt: '2026-11-28' },
-  { id: 'AB-BTL-009', productId: 'purified_round5', label: 'Purified 5 Gal (Round)', unitCost: 95, status: 'For Refill', customer: 'Grace Soriano', gallonLabel: 'Blk 4 Lot 12, Milan Residenze', updatedAt: '2026-11-29' },
-  { id: 'AB-BTL-010', productId: 'purified_slim5', label: 'Purified 5 Gal (Slim)', unitCost: 95, status: 'Damaged', customer: '', gallonLabel: 'Station Quarantine', updatedAt: '2026-11-26' },
-  { id: 'AB-BTL-011', productId: 'alkaline5', label: 'Alkaline 5 Gal', unitCost: 105, status: 'Sold', customer: 'Walk-in Customer', gallonLabel: 'Walk-in Counter', updatedAt: '2026-11-29' },
-  { id: 'AB-BTL-012', productId: 'purified_round5', label: 'Purified 5 Gal (Round)', unitCost: 95, status: 'Lost', customer: 'Unreturned Unit', gallonLabel: 'T4-210', updatedAt: '2026-11-20' }
+  { id: 'AB-BTL-001', productId: 'purified_round5', containerType: '5gal_round', label: '5-Gallon Round Container', stockOrigin: 'second_hand', condition: 'Good', acquiredYear: 2025, lifespanYears: 3, cycleCount: 14, unitCost: 95, status: 'With Customer', customer: 'Liza Navarro', gallonLabel: 'T9-111', issuedAt: '2026-11-29T09:00:00+08:00', updatedAt: '2026-11-29' },
+  { id: 'AB-BTL-002', productId: 'purified_round5', containerType: '5gal_round', label: '5-Gallon Round Container', stockOrigin: 'second_hand', condition: 'Good', acquiredYear: 2025, lifespanYears: 3, cycleCount: 11, unitCost: 95, status: 'With Customer', customer: 'Liza Navarro', gallonLabel: 'T9-111', issuedAt: '2026-11-29T09:00:00+08:00', updatedAt: '2026-11-29' },
+  { id: 'AB-BTL-003', productId: 'ayala_commercial5', containerType: '5gal_commercial', label: '5-Gallon Commercial Container', stockOrigin: 'second_hand', condition: 'Good', acquiredYear: 2024, lifespanYears: 3, cycleCount: 22, unitCost: 95, status: 'With Customer', customer: 'Ayala Fairview — BDO Branch', gallonLabel: 'Ayala — BDO', issuedAt: '2026-11-29T10:00:00+08:00', updatedAt: '2026-11-29' },
+  { id: 'AB-BTL-004', productId: 'ayala_commercial5', containerType: '5gal_commercial', label: '5-Gallon Commercial Container', stockOrigin: 'second_hand', condition: 'Good', acquiredYear: 2024, lifespanYears: 3, cycleCount: 19, unitCost: 95, status: 'With Customer', customer: 'Ayala Fairview — BDO Branch', gallonLabel: 'Ayala — BDO', issuedAt: '2026-11-29T10:00:00+08:00', updatedAt: '2026-11-29' },
+  { id: 'AB-BTL-005', productId: 'ayala_commercial5', containerType: '5gal_commercial', label: '5-Gallon Commercial Container', stockOrigin: 'second_hand', condition: 'Fair', acquiredYear: 2024, lifespanYears: 3, cycleCount: 28, unitCost: 95, status: 'With Customer', customer: 'Ayala Fairview — Chowking', gallonLabel: 'Ayala — Chowking', issuedAt: '2026-11-29T11:00:00+08:00', updatedAt: '2026-11-29' },
+  { id: 'AB-BTL-006', productId: 'purified_round5', containerType: '5gal_round', label: '5-Gallon Round Container', stockOrigin: 'second_hand', condition: 'Good', acquiredYear: 2025, lifespanYears: 3, cycleCount: 8, unitCost: 95, status: 'Available', customer: '', gallonLabel: 'Station Rack A', updatedAt: '2026-11-29' },
+  { id: 'AB-BTL-007', productId: 'purified_slim5', containerType: '5gal_slim', label: '5-Gallon Slim Container', stockOrigin: 'second_hand', condition: 'Good', acquiredYear: 2025, lifespanYears: 3, cycleCount: 6, unitCost: 95, status: 'Available', customer: '', gallonLabel: 'Station Rack B', updatedAt: '2026-11-29' },
+  { id: 'AB-BTL-008', productId: 'ayala_commercial5', containerType: '5gal_commercial', label: '5-Gallon Commercial Container', stockOrigin: 'second_hand', condition: 'Fair', acquiredYear: 2024, lifespanYears: 3, cycleCount: 25, unitCost: 95, status: 'Returned', customer: 'Ayala Fairview — Mabini Clinic', gallonLabel: 'Ayala — Mabini Clinic', updatedAt: '2026-11-28' },
+  { id: 'AB-BTL-009', productId: 'purified_round5', containerType: '5gal_round', label: '5-Gallon Round Container', stockOrigin: 'second_hand', condition: 'Needs Check', acquiredYear: 2023, lifespanYears: 3, cycleCount: 41, unitCost: 95, status: 'For Refill', customer: 'Grace Soriano', gallonLabel: 'Blk 4 Lot 12, Milan Residenze', updatedAt: '2026-11-29' },
+  { id: 'AB-BTL-010', productId: 'purified_slim5', containerType: '5gal_slim', label: '5-Gallon Slim Container', stockOrigin: 'second_hand', condition: 'Damaged', acquiredYear: 2023, lifespanYears: 3, cycleCount: 38, unitCost: 95, status: 'Damaged', customer: '', gallonLabel: 'Station Quarantine', updatedAt: '2026-11-26' },
+  { id: 'AB-BTL-011', productId: 'purified_round5', containerType: '5gal_round', label: '5-Gallon Round Container', stockOrigin: 'new', condition: 'Good', acquiredYear: 2026, lifespanYears: 3, cycleCount: 1, unitCost: 95, status: 'Sold', customer: 'Walk-in Customer', gallonLabel: 'Walk-in Counter', updatedAt: '2026-11-29' },
+  { id: 'AB-BTL-012', productId: 'purified_round5', containerType: '5gal_round', label: '5-Gallon Round Container', stockOrigin: 'second_hand', condition: 'Good', acquiredYear: 2025, lifespanYears: 3, cycleCount: 9, unitCost: 95, status: 'Lost', customer: 'Unreturned Unit', gallonLabel: 'T4-210', updatedAt: '2026-11-20' }
 ];
+
+import { formatShortOrderId } from '../utils/shortIds.js';
 
 export const formatMoney = amount =>
   '₱' + Number(amount || 0).toLocaleString('en-PH', { maximumFractionDigits: 2 });
 
-// Clean concise business title: "FirstName - 5003" (prevents multi-line wrapping & duplicates)
+// Clean concise business title: "FirstName - 411086" (converts long UUIDs to 6-digit codes)
 export function formatOrderTitle(customer, orderId) {
   const rawName = String(customer || 'Walk-in').trim();
   let shortName;
@@ -321,7 +324,8 @@ export function formatOrderTitle(customer, orderId) {
   } else {
     shortName = rawName.split(/\s+/)[0] || 'Customer';
   }
-  const cleanId = String(orderId || '').replace(/^AB-/i, '').replace(/^DEMO-/i, '').trim();
+  const formatted = formatShortOrderId(orderId);
+  const cleanId = String(formatted || '').replace(/^AB-/i, '').replace(/^DEMO-/i, '').trim();
   return cleanId ? `${shortName} - ${cleanId}` : shortName;
 }
 

@@ -32,7 +32,12 @@ export function usePersonalProfile(userId) {
     };
     load();
     window.addEventListener('focus', load);
-    return () => { active = false; window.removeEventListener('focus', load); };
+    window.addEventListener('aquabest:profile-updated', load);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', load);
+      window.removeEventListener('aquabest:profile-updated', load);
+    };
   }, [enabled, userId, request]);
 
   const profile = enabled && state?.userId === userId ? state.profile : null;

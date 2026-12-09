@@ -46,9 +46,9 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .bulk-card p { font-size: 12px; color: #7C90A8; margin-bottom: 8px; }
 .bulk-link { color: #1F6DCF; font-size: 13px; font-weight: 700; text-decoration: none; display: inline-flex; gap: 6px; align-items: center; }
 .why-section { margin: 33px -12px 0; padding: 26px 16px 22px; background: #EBF5FF; }
-.why-item { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
-.why-item span { width: 53px; height: 53px; display: grid; place-items: center; background: #FFFFFF; color: #1F6DCF; border-radius: 14px; }
-.why-item p { font-size: 11px; font-weight: 650; line-height: 1.3; margin: 0; }
+.why-item { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; background: transparent; border: 0; box-shadow: none; cursor: default; }
+.why-item span { width: 44px; height: 44px; display: grid; place-items: center; background: transparent; border: 0; box-shadow: none; color: #1F6DCF; border-radius: 0; }
+.why-item p { font-size: 12px; font-weight: 650; line-height: 1.3; margin: 0; color: #172A43; }
 .tips-section { margin-top: 33px; }
 .tips-track { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 12px; padding-bottom: 9px; scrollbar-width: thin; }
 .tip-card { flex: 0 0 min(78%, 300px); min-height: 138px; background: linear-gradient(135deg, #187bb2, #2aa9c5); border-radius: 15px; padding: 20px; color: #fff; scroll-snap-align: start; }
@@ -508,9 +508,326 @@ html[data-theme="dark"] .why-section {
 }
 
 html[data-theme="dark"] .why-item span {
-  background: #20262D;
+  background: transparent;
   color: #62A3FF;
-  border: 1px solid #31363E;
+  border: 0;
+  box-shadow: none;
+}
+
+html[data-theme="dark"] .why-item p {
+  color: #D9E1E6;
+}
+
+/* Shared Split +639 Phone Input & Delivery Quote Card (Customer Portal) */
+.ab-phone-split-wrap {
+  display: grid;
+  gap: 5px;
+}
+
+.ab-phone-split {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  min-height: 46px;
+  border: 1px solid #cbd7e6;
+  border-radius: 12px;
+  background: #ffffff;
+  overflow: hidden;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.ab-phone-split:focus-within {
+  border-color: #244ea3;
+  box-shadow: 0 0 0 3px rgba(36, 78, 163, 0.14);
+}
+
+.ab-phone-split.is-disabled {
+  background: #f1f5f9;
+  opacity: 0.85;
+}
+
+.ab-phone-prefix {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 13px;
+  background: #eef4fc;
+  border-right: 1px solid #d5e1ee;
+  color: #1b2f63;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.ab-phone-digits {
+  flex: 1;
+  min-width: 0;
+  border: 0 !important;
+  border-radius: 0 !important;
+  outline: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 10px 12px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #16243a;
+}
+
+.ab-phone-digits:-webkit-autofill,
+.ab-phone-digits:-webkit-autofill:hover,
+.ab-phone-digits:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #e8f0fe inset !important;
+  -webkit-text-fill-color: #16243a !important;
+  border-radius: 0 !important;
+}
+
+.ab-phone-split:has(.ab-phone-digits:-webkit-autofill),
+.ab-phone-split:has(.ab-phone-digits:-webkit-autofill) .ab-phone-check {
+  background: #e8f0fe;
+}
+
+.ab-phone-split:has(.ab-phone-digits:-webkit-autofill) .ab-phone-prefix {
+  background: #dce8fc;
+  border-right-color: #c5d7f5;
+}
+
+.ab-phone-check {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 12px 0 4px;
+  color: #0f8a5b;
+  flex-shrink: 0;
+}
+
+.ab-phone-hint {
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.4;
+}
+
+.ab-auto-fee-card {
+  margin-top: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid #cfe0f4;
+  background: #f3f8ff;
+  display: grid;
+  gap: 6px;
+}
+
+.ab-auto-fee-card.is-free {
+  border-color: #bfe6d2;
+  background: #effaf4;
+}
+
+.ab-auto-fee-card.needs-pin {
+  border-color: #f3d7a8;
+  background: #fffaf0;
+}
+
+.ab-auto-fee-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ab-auto-fee-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #1b2f63;
+}
+
+.ab-auto-fee-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 800;
+  background: #244ea3;
+  color: #ffffff;
+}
+
+.ab-auto-fee-card.is-free .ab-auto-fee-badge {
+  background: #0f8a5b;
+}
+
+.ab-auto-fee-card.needs-pin .ab-auto-fee-badge {
+  background: #b45309;
+}
+
+.ab-auto-fee-breakdown {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #42556e;
+}
+
+/* Delivery Batch Selector Grid */
+.ab-batch-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 6px;
+}
+
+@media (max-width: 560px) {
+  .ab-batch-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ab-batch-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1.5px solid #cbd7e6;
+  background: #ffffff;
+  color: #172a43;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.ab-batch-option strong {
+  font-size: 13.5px;
+  font-weight: 750;
+}
+
+.ab-batch-option small {
+  font-size: 12px;
+  color: #5b7291;
+}
+
+.ab-batch-option.is-selected {
+  border-color: #1f6dcf;
+  background: #ebf5ff;
+  box-shadow: 0 0 0 2px rgba(31, 109, 207, 0.16);
+}
+
+.ab-batch-option:disabled,
+.ab-batch-option.is-disabled {
+  background: #f1f5f9;
+  border-color: #dbe3ee;
+  color: #94a3b8;
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.ab-batch-option:disabled small,
+.ab-batch-option.is-disabled small {
+  color: #94a3b8;
+}
+
+.ab-step-blockers {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid #f5c694;
+  background: #fff9f0;
+  color: #92400e;
+  font-size: 13px;
+  display: grid;
+  gap: 6px;
+}
+
+.ab-step-blockers strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.ab-step-blockers ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 3px;
+}
+
+html[data-theme="dark"] .ab-phone-split {
+  background: #0D1116;
+  border-color: #31363E;
+}
+
+html[data-theme="dark"] .ab-phone-split:focus-within {
+  border-color: #246EDC;
+  box-shadow: 0 0 0 3px rgba(36, 110, 220, 0.22);
+}
+
+html[data-theme="dark"] .ab-phone-prefix {
+  background: #161C23;
+  border-right-color: #31363E;
+  color: #D9E1E6;
+}
+
+html[data-theme="dark"] .ab-phone-digits {
+  color: #D9E1E6 !important;
+}
+
+html[data-theme="dark"] .ab-phone-hint {
+  color: #8C9EB0;
+}
+
+html[data-theme="dark"] .ab-auto-fee-card {
+  background: #142236;
+  border-color: #274872;
+}
+
+html[data-theme="dark"] .ab-auto-fee-card.is-free {
+  background: #10241d;
+  border-color: #1f5c43;
+}
+
+html[data-theme="dark"] .ab-auto-fee-card.needs-pin {
+  background: #241e12;
+  border-color: #6b5220;
+}
+
+html[data-theme="dark"] .ab-auto-fee-title {
+  color: #D9E1E6;
+}
+
+html[data-theme="dark"] .ab-auto-fee-breakdown {
+  color: #9FB0C4;
+}
+
+html[data-theme="dark"] .ab-batch-option {
+  background: #161C23;
+  border-color: #31363E;
+  color: #D9E1E6;
+}
+
+html[data-theme="dark"] .ab-batch-option small {
+  color: #8C9EB0;
+}
+
+html[data-theme="dark"] .ab-batch-option.is-selected {
+  background: #192B42;
+  border-color: #246EDC;
+}
+
+html[data-theme="dark"] .ab-batch-option:disabled,
+html[data-theme="dark"] .ab-batch-option.is-disabled {
+  background: #11161D;
+  border-color: #242B35;
+  color: #667588;
+}
+
+html[data-theme="dark"] .ab-step-blockers {
+  background: #241b10;
+  border-color: #6c4b1c;
+  color: #f6c881;
 }
 
 html[data-theme="dark"] .ab-loc-type-pill {

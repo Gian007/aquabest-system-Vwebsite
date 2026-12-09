@@ -15,6 +15,7 @@ export default function CustomerLocationPinPicker({
   longitude,
   onChange,
   compactHint = 'Pin your exact gate or tower for faster delivery routing.',
+  requirePin = false,
   defaultExpanded = false
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
@@ -266,15 +267,21 @@ export default function CustomerLocationPinPicker({
     <div className={`ab-pin-picker ${expanded ? 'is-expanded' : ''}`}>
       <div className="ab-pin-picker-bar">
         <div className="ab-pin-picker-status">
-          <span className={`ab-pin-dot ${pinnedCoords ? 'is-set' : ''}`} aria-hidden="true" />
+          <span className={`ab-pin-dot ${pinnedCoords ? 'is-set' : requirePin ? 'is-required' : ''}`} aria-hidden="true" />
           <div>
             <strong>
-              {pinnedCoords ? 'Delivery Location Pinned' : 'Map Delivery Pin (Optional)'}
+              {pinnedCoords
+                ? 'Delivery Location Pinned'
+                : requirePin
+                  ? 'Map Delivery Pin (Required)'
+                  : 'Map Delivery Pin (Optional)'}
             </strong>
             <small>
               {pinnedCoords
                 ? `${formatCoordsLabel(pinnedCoords)}${distanceKm !== null ? ` · ~${formatDistanceLabel(distanceKm)} from AquaBest Station` : ''}`
-                : compactHint}
+                : requirePin
+                  ? 'Required to calculate your exact delivery fee — tap "Use My Current Location" or "Pin on Map".'
+                  : compactHint}
             </small>
           </div>
         </div>

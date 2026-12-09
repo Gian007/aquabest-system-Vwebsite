@@ -754,13 +754,11 @@ export default function PublicLandingPage({ onSignIn, onSignUp }) {
                     key={block.key}
                     className={
                       'ab-glass-card' +
-                      (block.isPlaceholder ? ' is-placeholder' : '') +
                       (block.key === 'what-makes-different' ? ' is-wide' : '')
                     }
                   >
                     <div className="ab-card-head">
                       <h3>{block.title}</h3>
-                      {block.isPlaceholder && <span className="ab-edit-pill">Editable</span>}
                     </div>
                     <p>{block.body}</p>
                   </article>

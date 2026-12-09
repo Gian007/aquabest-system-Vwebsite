@@ -9,6 +9,7 @@ import {
 } from './offlineOutbox.js';
 import { loadAuditHistory, recordAuditEvent } from './auditLogService.js';
 import { loadOperatingSchedule, saveOperatingSchedule } from './operatingScheduleService.js';
+import { generateShortOrderId } from '../utils/shortIds.js';
 
 export const DEMO_WORKSPACE_STORAGE_KEY = 'aquabest-demo-workspace-2026-v2';
 
@@ -72,7 +73,7 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
       updateProduct: async (id, patch) => ({ id, ...patch }),
       createOrder: async (payload) => {
         const ws = loadDemoWorkspace(storage);
-        const order = { id: payload.id || `AB-${String(Date.now()).slice(-6)}`, ...payload };
+        const order = { id: payload.id || generateShortOrderId(), ...payload };
         ws.orders = [order, ...(ws.orders || [])];
         saveDemoWorkspace(ws, storage);
         return { order };
@@ -86,7 +87,14 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
           if (expectedReference !== undefined && expectedReference !== o.reference) {
             throw new Error('Payment reference changed. Refresh and review it again.');
           }
-          updated = { ...o, ...changes };
+          const isFinalDelivery = ['Delivered', 'Picked Up', 'Completed'].includes(changes.status);
+          const autoPaidPatch = isFinalDelivery && o.paymentStatus !== 'Paid' && changes.paymentStatus !== 'Refunded'
+            ? {
+                paymentStatus: 'Paid',
+                actualCashCollected: changes.actualCashCollected ?? (String(o.paymentMethod || 'Cash').toLowerCase() === 'cash' ? Number(o.amount) || 0 : o.actualCashCollected)
+              }
+            : {};
+          updated = { ...o, ...changes, ...autoPaidPatch };
           return updated;
         });
         saveDemoWorkspace(ws, storage);
@@ -169,6 +177,55 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
         saveDemoWorkspace(ws, storage);
         return { expense };
       },
+      recordInventoryMovement: async ({
+        productId,
+        containerType = '',
+        type = 'IN',
+        quantity = 1,
+        reason = '',
+        stockOrigin = '',
+        condition = '',
+        acquiredYear = null,
+        cycleCount = null,
+        lifespanYears = null
+      }) => {
+        const ws = loadDemoWorkspace(storage);
+        const qty = Math.max(1, Math.floor(Number(quantity) || 1));
+        const delta = type === 'OUT' ? -qty : qty;
+        let nextQty = qty;
+        let found = false;
+        ws.stock = (ws.stock || []).map((item) => {
+          if (item.id !== productId) return item;
+          found = true;
+          nextQty = Math.max(0, (Number(item.quantity) || 0) + delta);
+          return { ...item, quantity: nextQty };
+        });
+        if (!found) {
+          nextQty = Math.max(0, delta);
+          ws.stock = [...(ws.stock || []), { id: productId, label: containerType || productId, quantity: nextQty, minimum: 5 }];
+        }
+        const nowIso = new Date().toISOString();
+        const movement = {
+          id: `MOV-${Date.now()}`,
+          productId,
+          containerType: containerType || '',
+          stockOrigin: stockOrigin || '',
+          bottleCondition: stockOrigin === 'second_hand' ? (condition || 'Good') : '',
+          acquiredYear: stockOrigin === 'second_hand' && acquiredYear ? Number(acquiredYear) : null,
+          cycleCount: stockOrigin === 'second_hand' && cycleCount !== null && cycleCount !== '' ? Number(cycleCount) : null,
+          lifespanYears: stockOrigin === 'second_hand' && lifespanYears ? Number(lifespanYears) : null,
+          type,
+          quantity: qty,
+          reason: String(reason || '').trim(),
+          orderId: null,
+          automatic: false,
+          date: nowIso.slice(0, 10),
+          time: nowIso
+        };
+        ws.stockLog = [movement, ...(ws.stockLog || [])];
+        saveDemoWorkspace(ws, storage);
+        return { movement, quantity: nextQty, workspace: ws, createdBottleIds: [] };
+      },
       updateExpense: async (id, patch) => {
         const ws = loadDemoWorkspace(storage);
         let updated = null;
@@ -186,6 +243,7 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
         return fresh;
       },
       completeMyTaskWithOfflineSupport: async () => ({ synced: true, queued: false, error: '' }),
+      autoCancelOverdueOrdersPast8pm: async () => ({ cancelledIds: [] }),
       flushOutbox: async () => ({ synced: 0, remaining: 0 }),
       loadAuditLogs: (context) => loadAuditHistory(context),
       recordAuditEvent: (payload) => recordAuditEvent(payload),
@@ -218,6 +276,7 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
     dispatchDeliveryOrders: (orderIds) => supabaseDataAdapter.dispatchDeliveryOrders(orderIds),
     closeDeliveryTrip: (tripId) => supabaseDataAdapter.closeDeliveryTrip(tripId),
     cancelCustomerOrder: (id, opts) => supabaseDataAdapter.cancelCustomerOrder(id, opts),
+    autoCancelOverdueOrdersPast8pm: () => supabaseDataAdapter.autoCancelOverdueOrdersPast8pm(),
     recordInventoryMovement: (input) => supabaseDataAdapter.recordInventoryMovement(input),
     createExpense: (payload) => supabaseDataAdapter.createExpense(payload),
     updateExpense: (id, patch) => supabaseDataAdapter.updateExpense(id, patch),

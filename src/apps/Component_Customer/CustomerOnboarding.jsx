@@ -2,7 +2,7 @@ import { useResendCooldown } from '../../hooks/useResendCooldown.js';
 import { useEffect, useRef, useState } from 'react';
 import {
   FiArrowLeft, FiArrowRight, FiCheckCircle, FiEdit2, FiEye, FiEyeOff, FiLock,
-  FiMail, FiMapPin, FiPhone, FiRefreshCw, FiShield, FiUser
+  FiMail, FiMapPin, FiPhone, FiRefreshCw, FiShield, FiUser, FiX
 } from 'react-icons/fi';
 import logo from '../../assets/AquaBest logo.png';
 import ThemeToggle from '../../components/ThemeToggle.jsx';
@@ -123,6 +123,8 @@ export default function CustomerOnboarding({
   const [resetCooldownMs, setResetCooldownMs] = useState(() => getResetCooldownMs(forgotEmail));
   const [addressDialogOpen, setAddressDialogOpen] = useState(false);
   const [addressConfirmed, setAddressConfirmed] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [legalDialog, setLegalDialog] = useState(null); // 'terms' | 'privacy' | null
   const autoResendStarted = useRef(false);
   const signupErrorRef = useRef(null);
 
@@ -219,7 +221,8 @@ export default function CustomerOnboarding({
       : !isValidEmail(signup.email.trim()) ? 'Enter a valid email address.'
       : !normalizePhonePH(signup.phone) ? 'Enter a valid Philippine mobile number.'
       : !pwStrength.valid ? 'Use a stronger password. ' + pwStrength.errors.join(', ') + '.'
-      : signup.password !== signup.confirmPassword ? 'Your passwords do not match.' : '';
+      : signup.password !== signup.confirmPassword ? 'Your passwords do not match.'
+      : !acceptedTerms ? 'Please read and accept the Terms & Conditions and Privacy Policy to create an account.' : '';
     if (invalid) {
       setError(invalid);
       focusSignupError();
@@ -250,12 +253,32 @@ export default function CustomerOnboarding({
         }
       });
       if (res.requiresVerification) {
-        setUnverifiedProfile(res.customer);
-        setVerifyEmailAddr(res.customer.email);
+        const draftProfile = {
+          id: res.customer?.id || `cust-pending-${Date.now()}`,
+          customerRecordId: res.customer?.customerRecordId || res.customer?.id || null,
+          firstName: signup.firstName.trim(),
+          lastName: signup.lastName.trim(),
+          suffix: signup.suffix.trim(),
+          fullName: [signup.firstName.trim(), signup.lastName.trim(), signup.suffix.trim()].filter(Boolean).join(' '),
+          email: signup.email.trim().toLowerCase(),
+          phone: normalizePhonePH(signup.phone) || signup.phone,
+          gallonLabel: signup.gallonLabel || formatted.gallonLabel || '',
+          address: {
+            ...formatted,
+            latitude: signup.latitude,
+            longitude: signup.longitude
+          },
+          emailVerified: false,
+          verifiedAt: null,
+          ...res.customer
+        };
+        setUnverifiedProfile(draftProfile);
+        setVerifyEmailAddr(draftProfile.email);
         setLocalCodeHint(res.localVerificationCode || '');
         setVerifyCode('');
-        setStage('verify');
-        setStatusMsg('Check your inbox and spam folder for a verification link or code. If you already have an account, sign in or use Forgot Password.');
+        // Direct customers right into the customer dashboard (with verification banner if email is unconfirmed),
+        // matching the previous onboarding flow.
+        onComplete(draftProfile);
       } else {
         onComplete(res.customer);
       }
@@ -446,7 +469,7 @@ export default function CustomerOnboarding({
           </div>
 
           <div className={`customer-auth-card ${stage === 'signup' ? 'is-wide' : ''}`}>
-            {onBackToHome && (
+            {onBackToHome && (stage === 'signin' || stage === 'signup') && (
               <div className="customer-auth-back-wrap">
                 <button
                   type="button"
@@ -614,6 +637,9 @@ export default function CustomerOnboarding({
 
             {stage === 'reset' && (
               <section key="stage-reset" className="onboarding-step customer-auth-stage" aria-labelledby="customer-reset-title">
+                <button type="button" className="onboarding-back" onClick={() => switchStage('signin')}>
+                  <FiArrowLeft /> Back to Sign In
+                </button>
                 <div className="customer-auth-heading">
                   <span className="customer-auth-eyebrow">SET NEW PASSWORD</span>
                   <h1 id="customer-reset-title">Choose a new password</h1>
@@ -880,16 +906,43 @@ export default function CustomerOnboarding({
                     </div>
                   )}
 
-                  <p className="customer-signup-note">
-                    By creating an account, you acknowledge that your contact and delivery details are used strictly for AquaBest Milan Residenze order fulfillment and receipts.
-                  </p>
+                  <label className="customer-terms-check" htmlFor="signup-accept-terms">
+                    <input
+                      id="signup-accept-terms"
+                      type="checkbox"
+                      checked={acceptedTerms}
+                      onChange={(e) => {
+                        setAcceptedTerms(e.target.checked);
+                        setError('');
+                      }}
+                    />
+                    <span>
+                      I have read and agree to the{' '}
+                      <button
+                        type="button"
+                        className="customer-terms-link"
+                        onClick={() => setLegalDialog('terms')}
+                      >
+                        Terms &amp; Conditions
+                      </button>{' '}
+                      and{' '}
+                      <button
+                        type="button"
+                        className="customer-terms-link"
+                        onClick={() => setLegalDialog('privacy')}
+                      >
+                        Privacy Policy
+                      </button>{' '}
+                      of AquaBest Milan Residenze Fairview.
+                    </span>
+                  </label>
 
                   <button type="button" className="onboarding-forgot-link" onClick={() => {
                     setForgotEmail(signup.email.trim());
                     switchStage('forgot');
                   }}>Already registered? Forgot password</button>
-                  <button type="submit" className="btn order-primary customer-signup-submit-btn" disabled={busy}>
-                    {busy ? 'Creating account…' : 'Create Account & Send Verification'} <FiArrowRight aria-hidden="true" />
+                  <button type="submit" className="btn order-primary customer-signup-submit-btn" disabled={busy || !acceptedTerms}>
+                    {busy ? 'Creating account…' : 'Create Account & Continue'} <FiArrowRight aria-hidden="true" />
                   </button>
                 </form>
               </section>
@@ -971,6 +1024,76 @@ export default function CustomerOnboarding({
           setError('');
         }}
       />
+
+      {legalDialog && (
+        <div className="ab-custody-backdrop" role="presentation" onClick={() => setLegalDialog(null)}>
+          <section
+            className="ab-custody-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="customer-legal-modal-title"
+            style={{ maxWidth: 540 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <header className="ab-custody-modal-head">
+              <div>
+                <span className="ab-custody-modal-kicker">AQUABEST MILAN RESIDENZE FAIRVIEW</span>
+                <h2 id="customer-legal-modal-title">
+                  {legalDialog === 'terms' ? 'Terms & Conditions' : 'Privacy Policy'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="ab-custody-close"
+                aria-label="Close legal dialog"
+                onClick={() => setLegalDialog(null)}
+              >
+                <FiX size={18} aria-hidden="true" />
+              </button>
+            </header>
+            <div className="ab-custody-modal-body" style={{ fontSize: 13.5, lineHeight: 1.6 }}>
+              {legalDialog === 'terms' ? (
+                <>
+                  <p style={{ margin: 0 }}>
+                    By creating an AquaBest customer account, you agree to provide accurate contact and delivery details for order scheduling, container tagging, and receipt generation.
+                  </p>
+                  <ul style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 6 }}>
+                    <li>Same-day delivery windows are Morning (9 AM–12 PM, cutoff 11:00 AM) and Afternoon (1 PM–5 PM, same-day ordering closes at 7:00 PM). Advance orders for tomorrow morning may be placed anytime.</li>
+                    <li>Unprocessed same-day orders past 8:00 PM are automatically cancelled with clear status updates.</li>
+                    <li>Borrowed AquaBest containers remain station property, are tracked by unique Bottle ID, and must be returned in good condition.</li>
+                    <li>Digital payments (GCash, BPI, BDO) are verified manually against station records before marking Paid.</li>
+                  </ul>
+                </>
+              ) : (
+                <>
+                  <p style={{ margin: 0 }}>
+                    AquaBest Milan Residenze Fairview collects your name, mobile number, email address, delivery address/pin, and gallon label strictly for water refill fulfillment, delivery routing, bottle custody tracking, and digital receipts.
+                  </p>
+                  <p style={{ margin: 0 }}>
+                    Your information is never sold to third parties. You may update your contact details, address, or profile photo anytime in Account Management.
+                  </p>
+                </>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+                <button type="button" className="btn order-secondary" onClick={() => setLegalDialog(null)}>
+                  Close
+                </button>
+                <button
+                  type="button"
+                  className="btn order-primary"
+                  onClick={() => {
+                    setAcceptedTerms(true);
+                    setLegalDialog(null);
+                    setError('');
+                  }}
+                >
+                  I Agree
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

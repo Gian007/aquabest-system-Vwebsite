@@ -201,6 +201,16 @@
   justify-content: center;
   flex-shrink: 0;
   border: 1px solid #cddff8;
+  overflow: hidden;
+  padding: 0;
+}
+
+.ab-avatar-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  display: block;
 }
 
 .ab-avatar-badge.sm {
@@ -1198,6 +1208,7 @@ html[data-theme='dark'] .mgmt-card.ab-history-card {
   flex: 1;
   min-width: 0;
   border: 0 !important;
+  border-radius: 0 !important;
   outline: 0 !important;
   box-shadow: none !important;
   background: transparent !important;
@@ -1205,6 +1216,24 @@ html[data-theme='dark'] .mgmt-card.ab-history-card {
   font-size: 15px;
   font-weight: 600;
   color: #16243a;
+}
+
+.ab-phone-digits:-webkit-autofill,
+.ab-phone-digits:-webkit-autofill:hover,
+.ab-phone-digits:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #e8f0fe inset !important;
+  -webkit-text-fill-color: #16243a !important;
+  border-radius: 0 !important;
+}
+
+.ab-phone-split:has(.ab-phone-digits:-webkit-autofill),
+.ab-phone-split:has(.ab-phone-digits:-webkit-autofill) .ab-phone-check {
+  background: #e8f0fe;
+}
+
+.ab-phone-split:has(.ab-phone-digits:-webkit-autofill) .ab-phone-prefix {
+  background: #dce8fc;
+  border-right-color: #c5d7f5;
 }
 
 .ab-phone-check {

@@ -34,10 +34,12 @@ import EmployeeDirectory from './EmployeeDirectory.jsx';
 import ProductCatalog from './ProductCatalog.jsx';
 import AdminStationPinEditor from '../components/AdminStationPinEditor.jsx';
 import AdminDeliveryFeeCard from '../components/AdminDeliveryFeeCard.jsx';
+import AdminOrderVerificationCard from '../components/AdminOrderVerificationCard.jsx';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
 import SalesReports from './SalesReports.jsx';
 import { isOrderCancelled } from '../utils/orderStatusWorkflow.js';
 import { buildWelcomeGreeting } from '../utils/portalLabels.js';
+import { formatShortEntityId } from '../utils/shortIds.js';
 
 const buildSmoothOwnerArea = (pts, baselineY, minY) => {
  if (!pts.length) return { lineD: '', areaD: '' };
@@ -84,6 +86,7 @@ export default function OwnerOperations({
  displayName='',
  onMessage,
  onOpenOrder,
+ onRefresh,
  expenses,
  setExpenses,
  isDemoMode=true,
@@ -852,7 +855,7 @@ export default function OwnerOperations({
  </div>}
 
  {page==='reports'&&<SalesReports orders={orders} expenses={expenses} setExpenses={setExpenses} onNotice={record} isOwner/>}
- {page==='employees'&&<EmployeeDirectory initialEmployees={employees} orders={orders} onEvent={record}/>}
+ {page==='employees'&&<EmployeeDirectory initialEmployees={employees} orders={orders} onEvent={record} onRefresh={onRefresh}/>}
  {page==='products'&&<ProductCatalog onEvent={record}/>}
  {page==='settings'&&<>
   <Title eyebrow="Configuration" title="Business Settings" description="Operating information, delivery fees, and Dashboard customization."/>
@@ -944,6 +947,10 @@ export default function OwnerOperations({
     actorName="Owner / Super Admin"
     onSaved={(msg) => onMessage(msg)}
   />
+  <AdminOrderVerificationCard
+    actorName="Owner / Super Admin"
+    onSaved={(msg) => onMessage(msg)}
+  />
   <AdminStationPinEditor actorName="Owner / Super Admin" onSaved={(saved)=>onMessage(`Station map pin updated to ${saved.name} (${saved.latitude.toFixed(5)}, ${saved.longitude.toFixed(5)}).`)} />
   {demo}
  </>}
@@ -992,7 +999,7 @@ export default function OwnerOperations({
           <td><span className={'owner-audit-cat cat-'+String(e.category||'Operations').toLowerCase()}>{e.category||'Operations'}</span></td>
           <td>
            <strong className="owner-audit-desc">{e.description}</strong>
-           {e.entityId&&<small className="owner-audit-ref">Ref: {e.entityId}</small>}
+           {e.entityId&&<small className="owner-audit-ref">Ref: {formatShortEntityId(e.entityId)}</small>}
           </td>
           <td>{e.actorName||'System'}</td>
           <td><span className={'owner-audit-src src-'+(e.source||'local')}>{e.source==='supabase'?'Supabase':e.source==='activity'?'Operations':'Local'}</span></td>

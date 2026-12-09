@@ -3,7 +3,7 @@ import {
   FiActivity, FiBell, FiCamera, FiCheck, FiCheckCircle, FiChevronDown, FiChevronRight, FiChevronsLeft, FiChevronsRight, FiClipboard,
   FiDroplet, FiHome, FiLogOut, FiMapPin, FiSearch, FiShoppingCart, FiTruck, FiX,
   FiSettings, FiMenu, FiArrowLeft, FiArrowUp, FiArrowDown, FiPlus, FiPackage, FiArrowRight,
-  FiTarget, FiFilter, FiTrash2, FiList, FiCheckSquare, FiUsers, FiShare2, FiXCircle, FiFileText, FiMessageSquare
+  FiTarget, FiFilter, FiTrash2, FiList, FiCheckSquare, FiUsers, FiRefreshCw, FiXCircle, FiFileText, FiMessageSquare
 } from 'react-icons/fi';
 import logo from '../assets/AquaBest logo.png';
 import { usePersonalProfile } from '../hooks/usePersonalProfile.js';
@@ -14,6 +14,7 @@ import { deliveryQuoteKey } from '../services/deliveryFeeService.js';
 import StaffTripWorkspace from './StaffTripWorkspace.jsx';
 import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
 import DigitalReceiptModal from '../components/DigitalReceiptModal.jsx';
+import ChangeBottleModal from '../components/ChangeBottleModal.jsx';
 import OrderChatDrawer from '../components/OrderChatDrawer.jsx';
 import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
 import CustomerDirectory from './CustomerDirectory.jsx';
@@ -37,10 +38,23 @@ import {
   fireBatchCutoffWarning,
   fireTaskAssignedNotification,
   scheduleRefillOverdueWarning,
-  shareReceipt,
   syncNativeWidget,
   triggerHaptic
 } from '../services/nativeBridge.js';
+import {
+  describeOrderBottlesForStaff,
+  getOrderBottleChanges
+} from '../services/bottleCustodyService.js';
+import { formatShortBottleId, formatShortOrderId } from '../utils/shortIds.js';
+import {
+  extractVerificationReasons,
+  isOrderPendingManagerVerification
+} from '../services/orderVerificationService.js';
+import {
+  AUTO_CANCEL_ACTOR,
+  AUTO_CANCEL_REASON,
+  isOrderEligibleForEightPmAutoCancel
+} from '../utils/deliveryScheduleCutoffs.js';
 import { formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import OfflineStatusBanner from '../components/OfflineStatusBanner.jsx';
 import { makeClientEventId } from '../services/offlineOutbox.js';
@@ -199,6 +213,7 @@ const labels = {
   collection: 'Pending Collection',
   collectionClaimed: 'Collection Claimed',
   collectionTransit: 'Returning to Station',
+  manager_review: 'Pending Manager Verification',
   pending: 'Pending Refill',
   refilling: 'Refill Claimed',
   ready: 'Ready for Delivery',
@@ -270,6 +285,8 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
   const [cancellingOrder, setCancellingOrder] = useState(false);
   const [receiptOrder, setReceiptOrder] = useState(null);
   const [chatOrder, setChatOrder] = useState(null);
+  const [changeBottleState, setChangeBottleState] = useState(null); // { order, currentBottleId }
+  const [bottleSyncTick, setBottleSyncTick] = useState(0);
   const [liveProducts, setLiveProducts] = useState(() => getCachedProducts({ activeOnly: true }));
 
   useEffect(() => {
@@ -302,11 +319,39 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     if (!isApiMode && !saveStaffDemo(STORE_KEY, orders)) setNotice('Browser storage is unavailable; changes may not persist.');
   }, [orders, isApiMode]);
 
+  useEffect(() => {
+    if (isApiMode) return undefined;
+    const enforceCutoff = () => {
+      setOrders((prev) => {
+        let changed = false;
+        const next = prev.map((o) => {
+          if (!isOrderEligibleForEightPmAutoCancel(o)) return o;
+          changed = true;
+          return {
+            ...o,
+            stage: 'failed',
+            status: 'Cancelled',
+            cancelReason: AUTO_CANCEL_REASON,
+            cancelledBy: AUTO_CANCEL_ACTOR,
+            cancelledAt: new Date().toISOString(),
+            issueReason: AUTO_CANCEL_REASON,
+            notes: buildCancellationNote(o.notes, AUTO_CANCEL_REASON, 'Order was not processed before 8:00 PM', AUTO_CANCEL_ACTOR)
+          };
+        });
+        return changed ? next : prev;
+      });
+    };
+    enforceCutoff();
+    const timer = setInterval(enforceCutoff, 60000);
+    return () => clearInterval(timer);
+  }, [isApiMode]);
+
   // In API Mode, hydrate Staff Queues live from the central backend & poll every 5 seconds
   useEffect(() => {
     if (!isApiMode) return undefined;
     const syncFromApi = async () => {
       try {
+        await managementDataAdapter.autoCancelOverdueOrdersPast8pm?.().catch(() => {});
         const ws = await managementDataAdapter.loadWorkspace();
         let remittanceByOrder = new Map();
         try {
@@ -336,8 +381,10 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
             const collectionRequired = o.service === 'Collect & Return (Same Bottles)';
             const isPickup = o.service === 'Drop-off for Later Pickup' || o.service === 'Pickup';
             const cancelled = isOrderCancelled(o);
+            const heldForManager = !cancelled && isOrderPendingManagerVerification(o);
             let stage = 'pending';
             if (cancelled) stage = 'failed';
+            else if (heldForManager) stage = 'manager_review';
             else if (isWalkIn && o.status === 'Completed') stage = 'walkin_completed';
             else if (o.status === 'Delivered') stage = 'delivered';
             else if (o.status === 'Picked Up') stage = 'picked';
@@ -390,6 +437,12 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
               customerUserId: o.customerUserId || null,
               notes: o.notes || '',
               status: cancelled ? 'Cancelled' : o.status,
+              ownership: o.ownership || existing?.ownership || 'own',
+              assignedBottleIds: Array.isArray(o.assignedBottleIds) ? o.assignedBottleIds : (existing?.assignedBottleIds || []),
+              bottleChanges: Array.isArray(o.bottleChanges) ? o.bottleChanges : (existing?.bottleChanges || []),
+              requiresManagerVerification: Boolean(o.requiresManagerVerification),
+              managerVerificationStatus: o.managerVerificationStatus || '',
+              managerVerificationReasons: Array.isArray(o.managerVerificationReasons) ? o.managerVerificationReasons : [],
               cancelReason: o.cancelReason || existing?.cancelReason || '',
               cancelledBy: o.cancelledBy || existing?.cancelledBy || '',
               cancelledAt: o.cancelledAt || existing?.cancelledAt || null,
@@ -773,8 +826,9 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
   const mine = orders.filter(
     (o) => !isOrderCancelled(o) && o.claimedBy === currentStaffId && ['collectionClaimed', 'collectionTransit', 'refilling', 'delivery', 'out'].includes(o.stage)
   );
-  const collection = orders.filter((o) => !isOrderCancelled(o) && o.stage === 'collection');
-  const pending = orders.filter((o) => !isOrderCancelled(o) && o.stage === 'pending');
+  const heldForManager = orders.filter((o) => !isOrderCancelled(o) && (o.stage === 'manager_review' || isOrderPendingManagerVerification(o)));
+  const collection = orders.filter((o) => !isOrderCancelled(o) && !isOrderPendingManagerVerification(o) && o.stage === 'collection');
+  const pending = orders.filter((o) => !isOrderCancelled(o) && !isOrderPendingManagerVerification(o) && o.stage === 'pending');
   const ready = orders.filter((o) => !isOrderCancelled(o) && o.stage === 'ready');
   const pickup = orders.filter((o) => !isOrderCancelled(o) && o.stage === 'pickup');
   const count = { all: collection.length + pending.length + ready.length + pickup.length, collection: collection.length, refill: pending.length, delivery: ready.length, pickup: pickup.length };
@@ -988,7 +1042,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
         return;
       }
     }
-    update([id], { stage: 'picked', releasedBy: currentStaffId, releasedAt: now() }, 'Pickup ' + id + ' confirmed.');
+    update([id], { stage: 'picked', status: 'Picked Up', paymentStatus: 'Paid', releasedBy: currentStaffId, releasedAt: now() }, 'Pickup ' + id + ' confirmed & marked Paid.');
   };
   const dispatchDeliveries = async (ids) => {
     const valid = orders.filter((o) => ids.includes(o.id) && o.stage === 'delivery' && o.claimedBy === currentStaffId).map((o) => o.id);
@@ -1055,10 +1109,6 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     }
   };
   const openCancelOrder = (id) => {
-    if (isApiMode) {
-      setNotice('Report a failed visit to return the stop for station review. Cancellation after dispatch needs supervisor review.');
-      return;
-    }
     setCancelTargetId(id);
     setCancelReason(DEFAULT_CANCEL_REASON);
     setCancelNote('');
@@ -1088,6 +1138,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
           assigned: currentStaffId,
           actualCashCollected: 0,
           cancelReason: cleanReason,
+          cancelNote: String(cancelNote || '').trim(),
           cancelledBy: actorLabel,
           cancelledAt: nowIso,
           processSteps: nextSteps,
@@ -1198,6 +1249,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
         {
           stage: 'delivered',
           status: 'Delivered',
+          paymentStatus: 'Paid',
           deliveredBy: currentStaffId,
           deliveredAt: now(),
           cashCollected: exactCash,
@@ -1829,6 +1881,26 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
 
           {(page === 'queue' || page === 'tasks' || page === 'history') && (
             <>
+              {page === 'queue' && heldForManager.length > 0 && (
+                <div
+                  className="staffapp-sheet-info"
+                  role="status"
+                  style={{
+                    marginBottom: 10,
+                    background: 'rgba(245, 158, 11, 0.14)',
+                    border: '1px solid rgba(217, 119, 6, 0.45)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <span>
+                    <strong>{heldForManager.length} order{heldForManager.length === 1 ? '' : 's'} held in Pending Manager Verification</strong> (high-value / anti-spam check) — excluded from active refilling and dispatch until approved by Manager/Admin.
+                  </span>
+                </div>
+              )}
               {(page === 'queue' || page === 'tasks') && (
                 <div className="staffapp-filter-controls">
                   <div className="staffapp-category-wrap">
@@ -2276,7 +2348,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
         <div className="staffapp-overlay" onClick={() => { setDetail(null); setCameraOrder(null); setPhoto(null); }}>
           <section className="staffapp-sheet" role="dialog" aria-modal="true" aria-label="Order details" onClick={(e) => e.stopPropagation()}>
             <div className="staffapp-sheet-head">
-              <h2>{cameraOrder ? 'Confirm Delivery' : detailOrder.id}</h2>
+              <h2>{cameraOrder ? 'Confirm Delivery' : formatShortOrderId(detailOrder.orderNumber || detailOrder.id)}</h2>
               <button type="button" aria-label="Close" onClick={() => { setDetail(null); setCameraOrder(null); setPhoto(null); }}><FiX /></button>
             </div>
             <div className="staffapp-sheet-row"><b>Customer</b><span>{detailOrder.customer}</span></div>
@@ -2287,6 +2359,20 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
             <div className="staffapp-sheet-row"><b>Type</b><span>{detailOrder.collectionRequired ? 'Collect & Return' : detailOrder.service}</span></div>
             <div className="staffapp-sheet-row"><b>Source</b><span>{detailOrder.source}</span></div>
             <div className="staffapp-sheet-row"><b>Status</b><span>{labels[detailOrder.stage] || detailOrder.stage}</span></div>
+            {isOrderPendingManagerVerification(detailOrder) && (
+              <div
+                className="staffapp-sheet-info"
+                role="status"
+                style={{ background: 'rgba(245, 158, 11, 0.14)', border: '1px solid rgba(217, 119, 6, 0.45)' }}
+              >
+                <strong>Held — Pending Manager Verification:</strong> Do not refill or dispatch until a Manager/Admin approves this order.
+                {extractVerificationReasons(detailOrder).length > 0 && (
+                  <div style={{ marginTop: 4, fontSize: 12 }}>
+                    Flag: {extractVerificationReasons(detailOrder).join(' · ')}
+                  </div>
+                )}
+              </div>
+            )}
             {detailOrder.address && <div className="staffapp-sheet-info"><FiMapPin /> {detailOrder.address}</div>}
             {(detailOrder.address || detailOrder.latitude != null || detailOrder.service === 'Delivery') && (
               <button
@@ -2299,6 +2385,94 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
               </button>
             )}
             {detailOrder.notes && <div className="staffapp-sheet-info">Notes: {detailOrder.notes}</div>}
+            {(() => {
+              void bottleSyncTick;
+              const bottleInfo = describeOrderBottlesForStaff(detailOrder);
+              const swaps = getOrderBottleChanges(detailOrder);
+              const canChangeBottle = !isOrderCancelled(detailOrder) && !['delivered', 'picked', 'walkin_completed'].includes(detailOrder.stage);
+              return (
+                <div className="ab-order-bottle-box" style={{ marginTop: 10 }}>
+                  <div className="ab-order-bottle-box-head">
+                    <strong><FiPackage size={13} aria-hidden="true" /> Container &amp; Bottle Breakdown</strong>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                    <span className="gallon-tag tnum">
+                      Borrowed: <strong>{bottleInfo.borrowedCount}</strong>
+                    </span>
+                    <span className="gallon-tag tnum">
+                      Own Container Refill: <strong>{bottleInfo.ownCount}</strong>
+                    </span>
+                    {bottleInfo.purchasedCount > 0 && (
+                      <span className="gallon-tag tnum">
+                        Purchased New: <strong>{bottleInfo.purchasedCount}</strong>
+                      </span>
+                    )}
+                  </div>
+                  {bottleInfo.entries.length > 0 ? (
+                    <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
+                      {bottleInfo.entries.map((entry) => (
+                        <div
+                          key={entry.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            flexWrap: 'wrap',
+                            padding: '6px 8px',
+                            borderRadius: 8,
+                            background: entry.isNewBottle ? 'rgba(245, 158, 11, 0.12)' : 'rgba(14, 165, 233, 0.08)',
+                            border: entry.isNewBottle ? '1px solid rgba(217, 119, 6, 0.45)' : '1px solid rgba(14, 165, 233, 0.25)'
+                          }}
+                        >
+                          <div style={{ display: 'grid', gap: 2 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span className="ab-custody-unit-id">{entry.displayId}</span>
+                              <span
+                                style={{
+                                  fontSize: 11,
+                                  fontWeight: 800,
+                                  padding: '2px 7px',
+                                  borderRadius: 999,
+                                  background: entry.isNewBottle ? '#d97706' : '#0369a1',
+                                  color: '#fff'
+                                }}
+                              >
+                                {entry.badgeText}
+                              </span>
+                            </div>
+                            <small style={{ fontSize: 11.5, opacity: 0.85 }}>{entry.instruction}</small>
+                          </div>
+                          {canChangeBottle && (
+                            <button
+                              type="button"
+                              className="ab-table-btn"
+                              aria-label={`Change bottle ${entry.displayId}`}
+                              onClick={() => setChangeBottleState({ order: detailOrder, currentBottleId: entry.id })}
+                            >
+                              <FiRefreshCw size={11} aria-hidden="true" /> Swap
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <small style={{ display: 'block', marginTop: 6, fontSize: 11.5, opacity: 0.8 }}>
+                      {bottleInfo.ownership === 'own'
+                        ? `Customer provides ${bottleInfo.ownCount} own container(s) for refill — no store bottle loan ID required.`
+                        : bottleInfo.ownership === 'sold'
+                          ? `Customer purchased ${bottleInfo.purchasedCount} new container(s).`
+                          : 'No bottle ID assigned yet.'}
+                    </small>
+                  )}
+                  {swaps.length > 0 && (
+                    <small style={{ display: 'block', marginTop: 6, fontSize: 11.5, opacity: 0.85 }}>
+                      Last swap: {formatShortBottleId(swaps[0].oldBottleId)} → {formatShortBottleId(swaps[0].newBottleId)} ({swaps[0].reason})
+                    </small>
+                  )}
+                </div>
+              );
+            })()}
             <div className="staffapp-sheet-row"><b>Amount</b><span className="tnum">{formatPaymentMethodLabel(detailOrder.paymentMethod || 'Cash')} · {formatMoney(detailOrder.amount)} ({detailOrder.paymentStatus || 'Unpaid'})</span></div>
             {cameraOrder && (
               <div className="staffapp-proof">
@@ -2369,18 +2543,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
               style={{ width: '100%', marginTop: 8 }}
               onClick={() => setReceiptOrder(detailOrder)}
             >
-              <FiFileText /> View &amp; Download Receipt
-            </button>
-            <button
-              type="button"
-              className="staffapp-secondary"
-              style={{ width: '100%', marginTop: 8 }}
-              onClick={async () => {
-                const ok = await shareReceipt(detailOrder, orderItems(detailOrder));
-                setNotice(ok ? `Receipt shared / copied for ${formatOrderTitle(detailOrder.customer, detailOrder.id)}.` : 'Receipt ready.');
-              }}
-            >
-              <FiShare2 /> Share Receipt
+              <FiFileText /> View &amp; Save Receipt Image
             </button>
           </section>
         </div>
@@ -2458,6 +2621,33 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
         order={receiptOrder}
         products={liveProducts}
         onClose={() => setReceiptOrder(null)}
+      />
+
+      <ChangeBottleModal
+        open={Boolean(changeBottleState?.order)}
+        order={changeBottleState?.order}
+        currentBottleId={changeBottleState?.currentBottleId || ''}
+        actorName={staffSession?.label || currentStaffId}
+        actorRole="staff"
+        isDemo={!isApiMode}
+        onChanged={(res) => {
+          setBottleSyncTick((n) => n + 1);
+          if (changeBottleState?.order?.id) {
+            setOrders((prev) =>
+              prev.map((o) =>
+                o.id === changeBottleState.order.id
+                  ? {
+                      ...o,
+                      assignedBottleIds: res.bottleIds,
+                      bottleChanges: [res.changeEntry, ...(o.bottleChanges || [])]
+                    }
+                  : o
+              )
+            );
+          }
+          setNotice(`Bottle changed: ${res.changeEntry.oldBottleId} → ${res.changeEntry.newBottleId} (${res.changeEntry.reason}).`);
+        }}
+        onClose={() => setChangeBottleState(null)}
       />
 
       <OrderLocationMapModal order={mapOrder} onClose={() => setMapOrder(null)} />

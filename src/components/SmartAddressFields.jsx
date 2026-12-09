@@ -3,9 +3,15 @@ import { FiBriefcase, FiHome, FiMapPin, FiTag } from 'react-icons/fi';
 import CustomerLocationPinPicker from './CustomerLocationPinPicker.jsx';
 import { addressLookupEnabled, addressLookupText, applyAddressMatch, canAutoFillReverseAddress, lookupDeliveryAddress } from '../services/addressLookupService.js';
 import {
+  AQUABEST_STATION,
   LOCATION_TYPE_OPTIONS,
   formatStructuredAddress
 } from '../utils/stationMapConfig.js';
+
+const PRESET_LOCATION_COORDS = Object.freeze({
+  milan: { latitude: AQUABEST_STATION.latitude, longitude: AQUABEST_STATION.longitude },
+  ayala: { latitude: 14.7343, longitude: 121.0575 }
+});
 
 const TYPE_ICONS = {
   milan: FiHome,
@@ -18,6 +24,7 @@ export default function SmartAddressFields({
   onChange,
   idPrefix = 'addr',
   showGallonLabel = true,
+  requirePin = false,
   compactHint = 'Optional: Use GPS or pin your building on the map to auto-fill address fields.'
 }) {
   const locationType = ['milan', 'ayala', 'other'].includes(value.locationType) ? value.locationType : 'other';
@@ -48,10 +55,10 @@ export default function SmartAddressFields({
     latestChange.current?.(next);
   };
 
-  const changeAddress = (patch) => {
+  const changeAddress = (patch, { clearPin = false } = {}) => {
     requestRef.current?.abort();
     setLookup(null);
-    emit({ ...patch, latitude: null, longitude: null });
+    emit(clearPin ? { ...patch, latitude: null, longitude: null } : patch);
   };
 
   const search = async (input, reverse = false) => {
@@ -82,12 +89,13 @@ export default function SmartAddressFields({
   };
 
   const handleSelectType = (nextType) => {
+    const presetCoords = PRESET_LOCATION_COORDS[nextType] || { latitude: null, longitude: null };
     const nextDefaults =
       nextType === 'milan'
-        ? { locationType: 'milan', barangay: 'Fairview', city: 'Quezon City' }
+        ? { locationType: 'milan', barangay: 'Fairview', city: 'Quezon City', ...presetCoords }
         : nextType === 'ayala'
-          ? { locationType: 'ayala', barangay: 'Fairview', city: 'Quezon City' }
-          : { locationType: 'other' };
+          ? { locationType: 'ayala', barangay: 'Fairview', city: 'Quezon City', ...presetCoords }
+          : { locationType: 'other', ...presetCoords };
     if (nextType === locationType) return;
     autofilled.current = {};
     changeAddress({ ...nextDefaults, street: '', landmark: '' });
@@ -324,6 +332,7 @@ export default function SmartAddressFields({
       <CustomerLocationPinPicker
         latitude={value.latitude}
         longitude={value.longitude}
+        requirePin={requirePin}
         compactHint={compactHint}
         onChange={handlePinChange}
       />

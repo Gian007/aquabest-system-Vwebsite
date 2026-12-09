@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { isDemoCustomerMode } from '../services/customerAuth.js';
 import { supabase } from '../services/supabaseClient.js';
+import { BOTTLE_UPDATED_EVENT, loadLocalBottleEvents, loadLocalBottleUnits } from '../services/bottleCustodyService.js';
 
 const DEMO_COLLECTION_KEY = 'aquabest-demo-customer-collection-v1';
 
@@ -20,7 +21,32 @@ function readDemoRecords(customerId) {
     customerId,
     balance: { order_loan_balance: 2 },
     units: [
-      { id: 'AB-BTL-0041', label: '5-Gal Round (Purified)', state: 'With Customer' }
+      {
+        id: 'AB-BTL-0041',
+        label: '5-Gal Round (Purified)',
+        state: 'With Customer',
+        cycle_count: 3,
+        issued_at: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+        updated_at: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
+      }
+    ],
+    events: [
+      {
+        id: 'BEVT-DEMO-1',
+        unit_id: 'AB-BTL-0041',
+        prior_state: 'Available',
+        state: 'With Customer',
+        note: 'Issued to customer (Cycle #3)',
+        happened_at: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
+      },
+      {
+        id: 'BEVT-DEMO-0',
+        unit_id: 'AB-BTL-0018',
+        prior_state: 'With Customer',
+        state: 'Returned',
+        note: 'Returned — customer label covered, Bottle ID preserved for monitoring',
+        happened_at: new Date(Date.now() - 9 * 24 * 60 * 60 * 1000).toISOString()
+      }
     ],
     reminders: [
       {
@@ -44,20 +70,46 @@ export function useCustomerBottleCustody(customerId) {
   useEffect(() => {
     if (!customerId) return;
     if (demoMode) {
-      setRecords(readDemoRecords(customerId));
-      setError('');
-      return;
+      const refreshDemo = () => {
+        const base = readDemoRecords(customerId);
+        const localEvents = loadLocalBottleEvents();
+        const localUnits = loadLocalBottleUnits().filter((u) => u.holderId === customerId);
+        setRecords({
+          ...base,
+          units: localUnits.length
+            ? localUnits.map((u) => ({
+                id: u.id,
+                container_type: u.containerType || '5gal_round',
+                label: u.label,
+                stock_origin: u.stockOrigin || 'second_hand',
+                condition: u.condition || 'Good',
+                acquired_year: u.acquiredYear ?? null,
+                lifespan_years: u.lifespanYears || 3,
+                state: u.status,
+                cycle_count: u.cycleCount || 1,
+                issued_at: u.issuedAt || u.updatedAt,
+                updated_at: u.updatedAt
+              }))
+            : base.units,
+          events: [...localEvents, ...(base.events || [])].slice(0, 20)
+        });
+        setError('');
+      };
+      refreshDemo();
+      window.addEventListener(BOTTLE_UPDATED_EVENT, refreshDemo);
+      return () => window.removeEventListener(BOTTLE_UPDATED_EVENT, refreshDemo);
     }
     if (!supabase) return;
     let active = true;
     const load = async () => {
-      const [reminders, units, balance] = await Promise.all([
+      const [reminders, units, eventsRes, balance] = await Promise.all([
         supabase
           .from('bottle_collection_tasks')
           .select('id,status,expected_qty,remaining_qty,reminder_subject,reminder_message')
           .eq('customer_id', customerId)
           .in('status', ['Reminder Sent', 'Customer Confirmed', 'Queued', 'In Progress', 'Partial Return']),
-        supabase.from('bottle_units').select('id,label,state').eq('holder_id', customerId),
+        supabase.from('bottle_units').select('*').eq('holder_id', customerId).order('updated_at', { ascending: false }),
+        supabase.from('bottle_unit_events').select('*').eq('holder_id', customerId).order('happened_at', { ascending: false }).limit(25),
         supabase.rpc('get_customer_bottle_balance', { p_customer_id: customerId })
       ]);
       if (!active) return;
@@ -70,21 +122,25 @@ export function useCustomerBottleCustody(customerId) {
           customerId,
           reminders: reminders.data || [],
           units: units.data || [],
+          events: !eventsRes.error && Array.isArray(eventsRes.data) ? eventsRes.data : [],
           balance: balance.data || { order_loan_balance: 0 }
         });
       }
     };
     load();
+    window.addEventListener(BOTTLE_UPDATED_EVENT, load);
     const timer = setInterval(load, 15000);
     return () => {
       active = false;
       clearInterval(timer);
+      window.removeEventListener(BOTTLE_UPDATED_EVENT, load);
     };
   }, [customerId, demoMode]);
 
   const current = records?.customerId === customerId ? records : null;
   const loanBalance = Number(current?.balance?.order_loan_balance) || 0;
   const units = current?.units || [];
+  const events = current?.events || [];
   const reminders = current?.reminders || [];
   const pendingReminders = reminders.filter((r) => r.status === 'Reminder Sent');
   const hasActionNeeded = pendingReminders.length > 0;
@@ -150,6 +206,7 @@ export function useCustomerBottleCustody(customerId) {
     current,
     loanBalance,
     units,
+    events,
     reminders,
     pendingReminders,
     hasActionNeeded,

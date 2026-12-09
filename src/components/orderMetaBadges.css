@@ -18,6 +18,7 @@
 
 .ab-ref-pill,
 .ab-pay-pill,
+.ab-own-pill,
 .ab-step-pill {
   display: inline-flex;
   align-items: center;
@@ -76,6 +77,24 @@
   background: #fef2f2;
   color: #b42318;
   border: 1px solid #f9c5c1;
+}
+
+.ab-own-pill.is-borrowed {
+  background: #fff7ed;
+  color: #b45309;
+  border: 1px solid #fdba74;
+}
+
+.ab-own-pill.is-own {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.ab-own-pill.is-bought {
+  background: #f5f3ff;
+  color: #6d28d9;
+  border: 1px solid #ddd6fe;
 }
 
 .ab-cancel-meta-line {
@@ -199,6 +218,24 @@ html[data-theme='dark'] .ab-cancel-meta-line {
   background: rgba(248, 81, 73, 0.14);
   color: #fca5a5;
   border-color: rgba(248, 81, 73, 0.38);
+}
+
+html[data-theme='dark'] .ab-own-pill.is-borrowed {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.38);
+}
+
+html[data-theme='dark'] .ab-own-pill.is-own {
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+  border-color: rgba(59, 130, 246, 0.38);
+}
+
+html[data-theme='dark'] .ab-own-pill.is-bought {
+  background: rgba(139, 92, 246, 0.16);
+  color: #c4b5fd;
+  border-color: rgba(139, 92, 246, 0.38);
 }
 
 html[data-theme='dark'] .ab-history-chip {

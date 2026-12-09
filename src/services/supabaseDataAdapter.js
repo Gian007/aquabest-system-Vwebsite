@@ -12,6 +12,7 @@ import {
   normalizePaymentMethodKey
 } from './paymentConfigService.js';
 import { makeClientEventId } from './offlineOutbox.js';
+import { generateShortOrderId, hashToSixDigits } from '../utils/shortIds.js';
 
 export const isDispenserAsset = ({ id, assetType }) =>
   /^disp-/i.test(id || '') || /dispenser/i.test(assetType || '');
@@ -82,6 +83,14 @@ function mapOrderRowToUi(row, itemsByOrderId = new Map()) {
     preferredDeliveryDate: row.preferred_delivery_date || '',
     rescheduleRequestedDate: row.reschedule_requested_date || '',
     redeliveryOfOrderId: row.redelivery_of_order_id || '',
+    assignedBottleIds: Array.isArray(row.assigned_bottle_ids) ? row.assigned_bottle_ids : [],
+    bottleChanges: Array.isArray(row.bottle_changes) ? row.bottle_changes : [],
+    requiresManagerVerification: Boolean(row.requires_manager_verification),
+    managerVerificationStatus: row.manager_verification_status || '',
+    managerVerificationReasons: Array.isArray(row.manager_verification_reasons) ? row.manager_verification_reasons : [],
+    managerVerifiedBy: row.manager_verified_by || '',
+    managerVerifiedAt: row.manager_verified_at || null,
+    managerVerificationNote: row.manager_verification_note || '',
     items: items.map((it) => ({
       sizeId: it.product_id,
       quantity: Number(it.quantity) || 0,
@@ -400,7 +409,8 @@ export const supabaseDataAdapter = {
     // Never query the protected employee roster as `anon`.
     const { data: authState, error: authStateError } = await supabase.auth.getSession();
     if (authStateError) throw new Error(formatSupabaseError(authStateError, 'auth-session'));
-    const hasAuthenticatedUser = Boolean(authState.session?.user);
+    const authUser = authState.session?.user || null;
+    const hasAuthenticatedUser = Boolean(authUser);
     const employeesRequest = hasAuthenticatedUser
       ? supabase.from('employees').select('id, employee_code, auth_user_id, full_name, first_name, last_name, suffix, email, phone, role, primary_role, status, active')
       : Promise.resolve({ data: [], error: null });
@@ -438,15 +448,29 @@ export const supabaseDataAdapter = {
     }
 
     const teamAvatarUrls = new Map();
-    if (hasAuthenticatedUser && (employeesRes.data || []).length) {
+    if (hasAuthenticatedUser) {
+      const signPaths = async (rows) => {
+        if (!Array.isArray(rows) || !rows.length) return;
+        await Promise.all(rows.map(async ({ auth_user_id: authUserId, avatar_path: avatarPath }) => {
+          if (!authUserId || !avatarPath || teamAvatarUrls.has(authUserId)) return;
+          const { data, error } = await supabase.storage.from('profile-avatars').createSignedUrl(avatarPath, 3600);
+          if (!error && data?.signedUrl) teamAvatarUrls.set(authUserId, data.signedUrl);
+        }));
+      };
       try {
-        const { data: avatarRows, error: avatarRowsError } = await supabase.rpc('list_team_profile_avatars');
-        if (!avatarRowsError && Array.isArray(avatarRows)) {
-          await Promise.all(avatarRows.map(async ({ auth_user_id: authUserId, avatar_path: avatarPath }) => {
-            if (!authUserId || !avatarPath) return;
-            const { data, error } = await supabase.storage.from('profile-avatars').createSignedUrl(avatarPath, 3600);
-            if (!error && data?.signedUrl) teamAvatarUrls.set(authUserId, data.signedUrl);
-          }));
+        const [teamRes, customerAvatarRes, myProfileRes] = await Promise.all([
+          Promise.resolve(supabase.rpc('list_team_profile_avatars')).catch(() => ({ data: null, error: true })),
+          Promise.resolve(supabase.rpc('list_customer_profile_avatars')).catch(() => ({ data: null, error: true })),
+          Promise.resolve(supabase.rpc('get_my_account_profile')).catch(() => ({ data: null, error: true }))
+        ]);
+        if (!teamRes?.error && Array.isArray(teamRes?.data)) {
+          await signPaths(teamRes.data);
+        }
+        if (!customerAvatarRes?.error && Array.isArray(customerAvatarRes?.data)) {
+          await signPaths(customerAvatarRes.data);
+        }
+        if (!myProfileRes?.error && myProfileRes?.data?.avatar_path && authUser?.id && !teamAvatarUrls.has(authUser.id)) {
+          await signPaths([{ auth_user_id: authUser.id, avatar_path: myProfileRes.data.avatar_path }]);
         }
       } catch {
         // Older deployments can continue rendering initials until the avatar access migration is applied.
@@ -491,7 +515,9 @@ export const supabaseDataAdapter = {
       return {
         ...mapped,
         assignedUserId: assignedEmployee?.auth_user_id || null,
-        customerUserId: customer?.auth_user_id || null
+        assignedAvatarUrl: assignedEmployee?.auth_user_id ? (teamAvatarUrls.get(assignedEmployee.auth_user_id) || '') : '',
+        customerUserId: customer?.auth_user_id || null,
+        customerAvatarUrl: customer?.auth_user_id ? (teamAvatarUrls.get(customer.auth_user_id) || '') : ''
       };
     });
     const expenses = (expensesRes.data || []).map(mapExpenseRowToUi);
@@ -505,6 +531,12 @@ export const supabaseDataAdapter = {
     const stockLog = (movementsRes.data || []).map((m) => ({
       id: m.id,
       productId: m.product_id,
+      containerType: m.container_type || '',
+      stockOrigin: m.stock_origin || '',
+      bottleCondition: m.bottle_condition || '',
+      acquiredYear: m.acquired_year ?? null,
+      cycleCount: m.cycle_count ?? null,
+      lifespanYears: m.lifespan_years ?? null,
       type: m.movement_type,
       quantity: Number(m.quantity) || 0,
       reason: m.reason || '',
@@ -523,7 +555,7 @@ export const supabaseDataAdapter = {
     const trips = (tripsRes.data || []).map((t) => ({
       id: t.id,
       orderId: t.id,
-      customer: `Trip ${String(t.id).slice(0, 8)}`,
+      customer: `Trip ${hashToSixDigits(t.id)}`,
       address: '',
       items: `${t.bottles_loaded || 0} bottle(s)`,
       status: t.trip_status === 'Active' || t.trip_status === 'Out for Delivery'
@@ -602,6 +634,7 @@ export const supabaseDataAdapter = {
         gallonLabel: customer.gallon_label || '',
         customerType: customer.customer_type || 'residential',
         active: customer.active !== false,
+        avatarUrl: customer.auth_user_id ? (teamAvatarUrls.get(customer.auth_user_id) || '') : '',
         createdAt: customer.created_at || '',
         updatedAt: customer.updated_at || ''
       };
@@ -641,7 +674,7 @@ export const supabaseDataAdapter = {
     return {
       id: data.id,
       orderId: data.id,
-      customer: `Trip ${String(data.id).slice(0, 8)}`,
+      customer: `Trip ${hashToSixDigits(data.id)}`,
       address: '',
       items: `${Number(data.bottles_loaded) || 0} bottle(s)`,
       status: data.trip_status === 'Active' ? 'active' : data.trip_status,
@@ -669,7 +702,7 @@ export const supabaseDataAdapter = {
     return {
       id: data.id,
       orderId: data.id,
-      customer: `Trip ${String(data.id).slice(0, 8)}`,
+      customer: `Trip ${hashToSixDigits(data.id)}`,
       address: '',
       items: `${Number(data.bottles_loaded) || 0} bottle(s)`,
       status: data.trip_status === 'Completed' ? 'Delivered' : data.trip_status,
@@ -724,7 +757,7 @@ export const supabaseDataAdapter = {
     if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
 
     const nowIso = new Date().toISOString();
-    const id = payload.id || `AB-${crypto.randomUUID()}`;
+    const id = payload.id || generateShortOrderId();
     const source = payload.source || 'Walk-in';
     const requestedService = String(payload.service || '').trim();
     const isInstantWalkIn = source === 'Walk-in' && (!requestedService || requestedService === 'Walk-in');
@@ -800,9 +833,12 @@ export const supabaseDataAdapter = {
       total_cents: totalCents,
       assigned_staff: payload.assigned || (isInstantWalkIn ? 'Station Counter' : 'Unassigned'),
       notes: payload.notes || '',
+      requires_manager_verification: Boolean(payload.requiresManagerVerification),
+      manager_verification_status: payload.managerVerificationStatus || (payload.requiresManagerVerification ? 'pending' : 'none'),
+      manager_verification_reasons: Array.isArray(payload.managerVerificationReasons) ? payload.managerVerificationReasons : [],
       preferred_delivery_date: payload.preferredDeliveryDate || null,
       redelivery_of_order_id: payload.redeliveryOfOrderId || null,
-      client_event_id: payload.client_event_id || id,
+      client_event_id: payload.client_event_id || crypto.randomUUID(),
       business_date: businessDate,
       created_at: nowIso,
       updated_at: nowIso,
@@ -901,29 +937,14 @@ export const supabaseDataAdapter = {
       return { order: mapOrderRowToUi(data) };
     }
     const nowIso = new Date().toISOString();
+    const isFinalDelivery = ['Completed', 'Delivered', 'Picked Up'].includes(patch.status);
+    const shouldVerifyPayment = patch.paymentStatus === 'Paid' || isFinalDelivery;
     const dbPatch = { updated_at: nowIso };
     if (patch.status !== undefined) {
       dbPatch.status = patch.status;
-      if (['Completed', 'Delivered', 'Picked Up'].includes(patch.status)) {
+      if (isFinalDelivery) {
         dbPatch.completed_at = nowIso;
       }
-    }
-    if (patch.paymentStatus === 'Paid') {
-      const { data, error } = await supabase.rpc('verify_order_payment', {
-        p_order_id: id,
-        p_change: Object.fromEntries(Object.entries({
-          status: patch.status, notes: patch.notes, proof_photo_path: patch.proofPhotoPath,
-          expected_reference: patch.expectedReference,
-          actual_cash_collected_cents: patch.actualCashCollected == null ? undefined : Math.round(Number(patch.actualCashCollected) * 100),
-          actual_delivered_qty: patch.actualDeliveredQty, actual_empties_collected: patch.actualEmptiesCollected
-        }).filter(([, value]) => value !== undefined))
-      });
-      if (error) throw new Error(formatSupabaseError(error, 'verify_order_payment'));
-      if (!data?.id) throw new Error('The server did not acknowledge payment verification.');
-      return { order: mapOrderRowToUi(data) };
-    }
-    if (patch.paymentMethod !== undefined || patch.reference !== undefined || patch.paymentStatus === 'Refunded') {
-      throw new Error('Changing the recorded payment requires an authorized correction workflow.');
     }
     if (patch.assigned !== undefined) dbPatch.assigned_staff = patch.assigned;
     if (patch.notes !== undefined) dbPatch.notes = patch.notes;
@@ -938,6 +959,51 @@ export const supabaseDataAdapter = {
     if (patch.preferredDeliveryDate !== undefined) dbPatch.preferred_delivery_date = patch.preferredDeliveryDate || null;
     if (patch.rescheduleRequestedDate !== undefined) dbPatch.reschedule_requested_date = patch.rescheduleRequestedDate || null;
     if (patch.redeliveryOfOrderId !== undefined) dbPatch.redelivery_of_order_id = String(patch.redeliveryOfOrderId || '').trim();
+
+    if (shouldVerifyPayment) {
+      // Save operational fields first (e.g. status='Delivered', assigned_staff, empties) so verify_order_payment
+      // can atomically mark both public.payments and public.orders Paid even on direct supervisor transitions.
+      const hasOperationalChanges = Object.keys(dbPatch).length > 1;
+      let opRow = null;
+      if (hasOperationalChanges) {
+        const opRes = await supabase
+          .from('orders')
+          .update(dbPatch)
+          .eq('id', id)
+          .select()
+          .maybeSingle();
+        if (opRes.error) throw new Error(formatSupabaseError(opRes.error, 'orders'));
+        opRow = opRes.data;
+      }
+
+      if (opRow && opRow.payment_status === 'Paid' && patch.paymentStatus !== 'Paid') {
+        return { order: mapOrderRowToUi(opRow) };
+      }
+
+      const cashCents = patch.actualCashCollected != null
+        ? Math.round(Number(patch.actualCashCollected) * 100)
+        : (opRow && opRow.payment_method === 'cash' ? Number(opRow.total_cents) : undefined);
+
+      const verifyPayload = Object.fromEntries(Object.entries({
+        notes: hasOperationalChanges ? undefined : patch.notes,
+        proof_photo_path: hasOperationalChanges ? undefined : patch.proofPhotoPath,
+        expected_reference: patch.expectedReference ?? (opRow && opRow.payment_method !== 'cash' ? opRow.payment_reference : undefined),
+        actual_cash_collected_cents: opRow && opRow.payment_method !== 'cash' ? undefined : cashCents,
+        actual_delivered_qty: hasOperationalChanges ? undefined : patch.actualDeliveredQty,
+        actual_empties_collected: hasOperationalChanges ? undefined : patch.actualEmptiesCollected
+      }).filter(([, value]) => value !== undefined));
+
+      const { data, error } = await supabase.rpc('verify_order_payment', {
+        p_order_id: id,
+        p_change: verifyPayload
+      });
+      if (error) throw new Error(formatSupabaseError(error, 'verify_order_payment'));
+      if (!data?.id) throw new Error('The server did not acknowledge payment verification.');
+      return { order: mapOrderRowToUi(data) };
+    }
+    if (patch.paymentMethod !== undefined || patch.reference !== undefined || patch.paymentStatus === 'Refunded') {
+      throw new Error('Changing the recorded payment requires an authorized correction workflow.');
+    }
 
     let { data, error } = await supabase
       .from('orders')
@@ -985,6 +1051,18 @@ export const supabaseDataAdapter = {
     return { order: mapOrderRowToUi(data) };
   },
 
+  async autoCancelOverdueOrdersPast8pm() {
+    if (!supabaseConfigured || !supabase) return { cancelledIds: [] };
+    try {
+      const { data, error } = await supabase.rpc('auto_cancel_overdue_orders_past_8pm');
+      if (error) return { cancelledIds: [] };
+      const ids = Array.isArray(data) ? data.map((row) => (typeof row === 'string' ? row : row?.id)).filter(Boolean) : [];
+      return { cancelledIds: ids };
+    } catch {
+      return { cancelledIds: [] };
+    }
+  },
+
   async syncOfflineTaskCompletion(event) {
     if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
 
@@ -1011,6 +1089,16 @@ export const supabaseDataAdapter = {
       return { uploadedProofPath: path };
     }
 
+    if (event.type === 'delivery_cancel') {
+      const { data, error } = await supabase.rpc('cancel_delivery_order_as_staff', {
+        p_order_id: event.orderId,
+        p_reason: event.patch?.cancelReason || 'Customer unavailable / No receiver',
+        p_note: event.patch?.cancelNote || event.patch?.notes || ''
+      });
+      if (error || !data?.id) throw new Error(formatSupabaseError(error, 'cancel_delivery_order_as_staff'));
+      return { order: mapOrderRowToUi(data) };
+    }
+
     const { data, error } = await supabase.rpc('record_staff_task_progress', {
       p_key: event.client_event_id,
       p_order_id: event.orderId,
@@ -1021,18 +1109,73 @@ export const supabaseDataAdapter = {
     return { order: mapOrderRowToUi(data) };
   },
 
-  async recordInventoryMovement({ productId, type, quantity, reason, requestKey = crypto.randomUUID() }) {
+  async recordInventoryMovement({
+    productId,
+    containerType = '',
+    type,
+    quantity,
+    reason,
+    stockOrigin = '',
+    condition = '',
+    acquiredYear = null,
+    cycleCount = null,
+    lifespanYears = null,
+    rackLabel = '',
+    requestKey = crypto.randomUUID()
+  }) {
     if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    const cleanQty = Number(quantity);
+    const cleanReason = String(reason || '').trim();
+    const isSecondHandIn = type === 'IN' && String(stockOrigin).toLowerCase() === 'second_hand';
+    const isNewIn = type === 'IN' && String(stockOrigin).toLowerCase() === 'new';
+
+    const v3Result = await supabase.rpc('record_stock_movement_v3', {
+      p_key: requestKey,
+      p_product: productId,
+      p_type: type,
+      p_quantity: cleanQty,
+      p_reason: cleanReason,
+      p_container_type: containerType || null,
+      p_stock_origin: stockOrigin || null,
+      p_bottle_condition: isSecondHandIn ? (condition || 'Good') : null,
+      p_acquired_year: isSecondHandIn && acquiredYear ? Number(acquiredYear) : null,
+      p_cycle_count: isSecondHandIn && cycleCount !== null && cycleCount !== '' ? Number(cycleCount) : null,
+      p_lifespan_years: isSecondHandIn && lifespanYears ? Number(lifespanYears) : null,
+      p_rack_label: isSecondHandIn ? (rackLabel || 'Station Rack') : null
+    });
+
+    if (!v3Result.error && Number.isInteger(v3Result.data?.quantity)) {
+      return {
+        movement: v3Result.data.movement,
+        quantity: v3Result.data.quantity,
+        createdBottleIds: v3Result.data.created_bottle_ids || []
+      };
+    }
+
+    const missingV3 = v3Result.error && (
+      v3Result.error.code === 'PGRST202' ||
+      /record_stock_movement_v3/i.test(String(v3Result.error.message || ''))
+    );
+    if (v3Result.error && !missingV3) {
+      throw new Error(formatSupabaseError(v3Result.error, 'record_stock_movement_v3'));
+    }
+
+    // Backward-compatible fallback to v2 RPC when v3 migration is not yet applied
+    const metaTag = isSecondHandIn
+      ? `[Second-Hand · ${condition || 'Good'}${acquiredYear ? ` · Yr ${acquiredYear}` : ''}${cycleCount !== null && cycleCount !== '' ? ` · ${cycleCount} cycles` : ''}] `
+      : isNewIn
+        ? '[New Stock · Untouched] '
+        : '';
     const { data, error } = await supabase.rpc('record_stock_movement_v2', {
       p_key: requestKey,
       p_product: productId,
       p_type: type,
-      p_quantity: Number(quantity),
-      p_reason: reason || ''
+      p_quantity: cleanQty,
+      p_reason: `${metaTag}${cleanReason}`.trim()
     });
     if (error) throw new Error(formatSupabaseError(error, 'record_stock_movement_v2'));
     if (!Number.isInteger(data?.quantity)) throw new Error('The server did not acknowledge the inventory balance.');
-    return { movement: data.movement, quantity: data.quantity };
+    return { movement: data.movement, quantity: data.quantity, createdBottleIds: [] };
   },
 
   async createExpense(payload) {
