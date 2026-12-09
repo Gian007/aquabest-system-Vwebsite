@@ -4,6 +4,7 @@
 
 import { supabase, supabaseConfigured } from './supabaseClient.js';
 import { getOrderRef, isOrderFinishedOrCancelled } from '../utils/orderStatusWorkflow.js';
+import { isWalkInOrder } from '../utils/orderOrigin.js';
 
 export const ORDER_CHAT_STORAGE_KEY = 'aquabest-order-chat-v1';
 export const ORDER_CHAT_UPDATED_EVENT = 'aquabest:orderChatUpdated';
@@ -150,7 +151,7 @@ export function getManagerChatAttentionMap(orders = [], { storage } = {}) {
   const result = new Map();
 
   for (const order of Array.isArray(orders) ? orders : []) {
-    if (!order) continue;
+    if (!order || isWalkInOrder(order)) continue;
     const ref = getOrderRef(order);
     if (!ref) continue;
     const msgs = Array.isArray(store[ref]) ? store[ref].map(normalizeMessage) : [];

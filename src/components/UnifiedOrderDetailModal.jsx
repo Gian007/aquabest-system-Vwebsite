@@ -3,8 +3,8 @@ import {
   FiCheckCircle,
   FiClock,
   FiCreditCard,
-  FiDownload,
   FiFileText,
+  FiImage,
   FiMapPin,
   FiPrinter,
   FiSave,
@@ -16,8 +16,8 @@ import { formatMoney, formatOrderTitle, orderSummary } from '../data/managerDemo
 import { formatPaymentMethodLabel } from './PaymentMethodIcons.jsx';
 import OrderMetaStrip from './OrderMetaStrip.jsx';
 import {
+  buildDigitalReceiptImage,
   buildDigitalReceiptModel,
-  downloadDigitalReceipt,
   formatDigitalReceiptHtml
 } from '../utils/digitalReceipt.js';
 import {
@@ -33,7 +33,7 @@ import {
 } from '../utils/orderStatusWorkflow.js';
 import './unifiedOrderDetailModal.css';
 
-const DEFAULT_PERSONNEL = ['Unassigned', 'Station Counter', 'Manager', 'Super Admin'];
+const DEFAULT_PERSONNEL = ['Unassigned'];
 
 export default function UnifiedOrderDetailModal({
   order,
@@ -63,6 +63,8 @@ export default function UnifiedOrderDetailModal({
   const [cancelNote, setCancelNote] = useState('');
   const [cancelling, setCancelling] = useState(false);
   const [receiptFeedback, setReceiptFeedback] = useState('');
+  const [savingReceiptImage, setSavingReceiptImage] = useState(false);
+  const [receiptError, setReceiptError] = useState(false);
 
   const currentStatus = draft.key === orderKey ? draft.status : initialStatus;
   const currentAssigned = draft.key === orderKey ? draft.assigned : initialAssigned;
@@ -96,10 +98,10 @@ export default function UnifiedOrderDetailModal({
   const personnelList = [
     ...new Set([
       ...DEFAULT_PERSONNEL,
-      ...personnelOptions,
-      ...(currentAssigned ? [currentAssigned] : [])
+      ...personnelOptions.filter((name) => name && name !== 'Station Counter' && name !== 'Manager' && name !== 'Super Admin')
     ])
   ].filter(Boolean);
+  const selectedAssigned = personnelList.includes(currentAssigned) ? currentAssigned : 'Unassigned';
 
   const itemsText =
     Array.isArray(order.items) && order.items.length
@@ -135,6 +137,30 @@ export default function UnifiedOrderDetailModal({
       setCancelNote('');
     } finally {
       setCancelling(false);
+    }
+  };
+
+  const handleSaveReceiptImage = async () => {
+    if (savingReceiptImage) return;
+    setSavingReceiptImage(true);
+    setReceiptFeedback('');
+    setReceiptError(false);
+    try {
+      const file = await buildDigitalReceiptImage(receipt);
+      const url = URL.createObjectURL(file);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = file.name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+      setReceiptFeedback('Receipt image download started.');
+    } catch (error) {
+      setReceiptError(true);
+      setReceiptFeedback(error?.message || 'Could not prepare the receipt image.');
+    } finally {
+      setSavingReceiptImage(false);
     }
   };
 
@@ -237,10 +263,10 @@ export default function UnifiedOrderDetailModal({
                   </div>
 
                   <div className="mgmt-field" style={{ margin: 0 }}>
-                    <label htmlFor="unified-order-assigned">Assigned Personnel</label>
+                    <label htmlFor="unified-order-assigned">Assigned Staff</label>
                     <select
                       id="unified-order-assigned"
-                      value={currentAssigned}
+                      value={selectedAssigned}
                       onChange={(e) => setNextAssigned(e.target.value)}
                     >
                       {personnelList.map((a) => (
@@ -272,7 +298,7 @@ export default function UnifiedOrderDetailModal({
                       onSave({
                         order,
                         unifiedStatus: currentStatus,
-                        assigned: currentAssigned,
+                        assigned: selectedAssigned,
                         workflowType
                       })
                     }
@@ -401,7 +427,7 @@ export default function UnifiedOrderDetailModal({
                 </div>
 
                 {receiptFeedback && (
-                  <p className="mgmt-sub" role="status" style={{ margin: 0, color: '#0e7a52', fontWeight: 650 }}>
+                  <p className="mgmt-sub" role={receiptError ? 'alert' : 'status'} style={{ margin: 0, color: receiptError ? '#b42318' : '#0e7a52', fontWeight: 650 }}>
                     {receiptFeedback}
                   </p>
                 )}
@@ -411,23 +437,10 @@ export default function UnifiedOrderDetailModal({
                     type="button"
                     className="ab-table-btn primary"
                     style={{ justifyContent: 'center' }}
-                    onClick={() => {
-                      downloadDigitalReceipt(order, { format: 'html' });
-                      setReceiptFeedback('Offline HTML receipt downloaded.');
-                    }}
+                    disabled={savingReceiptImage}
+                    onClick={handleSaveReceiptImage}
                   >
-                    <FiDownload size={13} aria-hidden="true" /> HTML Receipt
-                  </button>
-                  <button
-                    type="button"
-                    className="ab-table-btn"
-                    style={{ justifyContent: 'center' }}
-                    onClick={() => {
-                      downloadDigitalReceipt(order, { format: 'txt' });
-                      setReceiptFeedback('Offline TXT receipt downloaded.');
-                    }}
-                  >
-                    <FiFileText size={13} aria-hidden="true" /> TXT Receipt
+                    <FiImage size={13} aria-hidden="true" /> {savingReceiptImage ? 'Preparing Image…' : 'Save Image'}
                   </button>
                   <button
                     type="button"
@@ -442,7 +455,8 @@ export default function UnifiedOrderDetailModal({
                         popup.focus();
                         popup.print();
                       } else {
-                        downloadDigitalReceipt(order, { format: 'html' });
+                        setReceiptError(true);
+                        setReceiptFeedback('Allow pop-ups to print this receipt.');
                       }
                     }}
                   >

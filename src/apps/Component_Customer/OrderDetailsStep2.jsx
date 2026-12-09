@@ -15,6 +15,15 @@ import { supabase, supabaseConfigured } from '../../services/supabaseClient.js';
 import SmartAddressFields from '../../components/SmartAddressFields.jsx';
 import { validateStructuredAddress } from '../../utils/stationMapConfig.js';
 
+function describeDeliveryQuoteError(error) {
+  const message = String(error?.message || '');
+  const code = String(error?.code || '');
+  if (code === 'PGRST202' || /schema cache|could not find the function.*quote_order_delivery/i.test(message)) {
+    return 'Delivery quote is not installed in Supabase yet. Apply the pending database migrations, then retry.';
+  }
+  return message || 'Could not retrieve the delivery quote.';
+}
+
 export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onBack, onNext, verifiedPhone, products = null }) {
   const [minDate] = useState(() => new Date().toLocaleDateString('en-CA'));
   const [quoteState, setQuoteState] = useState(null);
@@ -64,7 +73,12 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
     let active = true;
     supabase.rpc('quote_order_delivery', { p_service: fulfillment, p_lat: quoteLatitude, p_lon: quoteLongitude }).then(({ data, error }) => {
       if (!active) return;
-      setQuoteState({ key: quoteKey, amount: data?.fee_cents, distance: data?.distance_km, error: error?.message });
+      setQuoteState({
+        key: quoteKey,
+        amount: data?.fee_cents,
+        distance: data?.distance_km,
+        error: error ? describeDeliveryQuoteError(error) : ''
+      });
     }, () => {
       if (active) setQuoteState({ key: quoteKey, error: 'Could not retrieve the delivery quote.' });
     });

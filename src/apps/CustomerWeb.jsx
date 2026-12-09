@@ -15,7 +15,8 @@ import { isDelivery } from './Component_Customer/orderData.js';
 import {
   buildCancellationNote,
   canCustomerSelfCancel,
-  getCustomerCancelLockReason
+  getCustomerCancelLockReason,
+  isActiveOperationalOrder
 } from '../utils/orderStatusWorkflow.js';
 import {
   fetchLiveProducts,
@@ -435,6 +436,7 @@ export default function CustomerWeb() {
                 customer: o.customer || customer.fullName,
                 phone: o.phone || customer.phone || '',
                 address: o.address || '',
+                stage: o.stage || '',
                 gallonLabel: o.gallonLabel || customer.gallonLabel || '',
                 status: o.status,
                 paymentStatus: o.paymentStatus,
@@ -483,6 +485,14 @@ export default function CustomerWeb() {
       if (pollId) clearInterval(pollId);
     };
   }, [customer]);
+
+  useEffect(() => {
+    if (!notice.startsWith('You currently have ')) return;
+    const ongoingCount = orders.filter(isActiveOperationalOrder).length;
+    setNotice(ongoingCount
+      ? `You currently have ${ongoingCount} ongoing order(s) in My Orders.`
+      : '');
+  }, [orders, notice]);
 
   const scrollTop = () => window.scrollTo(0, 0);
 
@@ -558,7 +568,7 @@ export default function CustomerWeb() {
   const startOrder = (ownership = 'own', quantities) => {
     const resolvedOwnership = ownership === 'store' ? 'sold' : ownership;
     const arrangement = resolvedOwnership === 'sold' ? 'purchase' : resolvedOwnership === 'lent' ? 'returnable' : 'refill';
-    const ongoing = orders.filter((o) => !['Completed', 'Cancelled'].includes(o.status));
+    const ongoing = orders.filter(isActiveOperationalOrder);
     setNotice(ongoing.length ? `You currently have ${ongoing.length} ongoing order(s) in My Orders.` : '');
     setDraft({
       ...makeDraft(customer, quantities),
@@ -801,7 +811,7 @@ export default function CustomerWeb() {
   }
 
   const isVerified = canCustomerPlaceOrder(customer);
-  const ongoingOrdersCount = orders.filter((o) => !['Completed', 'Delivered', 'Picked Up', 'Cancelled'].includes(o.status)).length;
+  const ongoingOrdersCount = orders.filter(isActiveOperationalOrder).length;
 
   const openAddressModal = () => {
     setAddressDraft({

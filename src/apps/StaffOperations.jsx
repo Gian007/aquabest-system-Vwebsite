@@ -7,6 +7,7 @@ import {
 } from 'react-icons/fi';
 import logo from '../assets/AquaBest logo.png';
 import { usePersonalProfile } from '../hooks/usePersonalProfile.js';
+import { isWalkInOrder } from '../utils/orderOrigin.js';
 import ManagementHeaderActions from './ManagementHeaderActions.jsx';
 import StaffPOS, { initialStaffSale } from './StaffPOS.jsx';
 import { deliveryQuoteKey } from '../services/deliveryFeeService.js';
@@ -43,6 +44,7 @@ import {
 import { formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import OfflineStatusBanner from '../components/OfflineStatusBanner.jsx';
 import { makeClientEventId } from '../services/offlineOutbox.js';
+import { normalizePhonePH } from '../services/customerAuth.js';
 import {
   CANCEL_DELIVERY_REASONS,
   DEFAULT_CANCEL_REASON,
@@ -579,15 +581,20 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     const isCounterDropoffDelivery = isWalkInSource && sale.service === 'Drop-off for Delivery';
     const isCounterDropoffPickup = isWalkInSource && sale.service === 'Drop-off for Later Pickup';
     const collectionRequired = !isWalkInSource && sale.service === 'Collect & Return (Same Bottles)';
+    const normalizedPhone = normalizePhonePH(sale.phone);
+    if (sale.phone?.trim() && !normalizedPhone) {
+      setNotice('Enter a valid Philippine mobile number using the +639 format.');
+      return;
+    }
     if (isApiMode && !isInstantWalkIn && !isCounterDropoffPickup && sale.deliveryQuoteKey !== deliveryQuoteKey(sale)) {
-      setNotice('Confirm the address and get a station delivery fee before saving.');
+      setNotice('Wait for the automatic station delivery fee to finish calculating before saving.');
       return;
     }
     if (collectionRequired && sale.ownership !== 'own') {
       setNotice('Collect & Return requires customer-owned gallons.');
       return;
     }
-    if (collectionRequired && (!sale.customer.trim() || !sale.phone?.trim() || !sale.address?.trim())) {
+    if (collectionRequired && (!sale.customer.trim() || !normalizedPhone || !sale.address?.trim())) {
       setNotice('Customer name, phone, and collection address are required for Collect & Return.');
       return;
     }
@@ -624,7 +631,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
         latitude: sale.latitude,
         longitude: sale.longitude,
         customer: sale.customer.trim() || (isInstantWalkIn ? 'Walk-in Customer' : 'Station Customer'),
-        phone: (sale.phone || '').trim(),
+        phone: normalizedPhone || '',
         address: isInstantWalkIn ? '' : (sale.address || '').trim(),
         gallonLabel: (sale.gallonLabel || '').trim() || (isInstantWalkIn ? 'Walk-in Counter' : ''),
         source: sale.source,
@@ -695,7 +702,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
           id: orderId,
           customer: sale.customer.trim() || 'Station Customer',
           gallonLabel: (sale.gallonLabel || '').trim(),
-          phone: (sale.phone || '').trim(),
+          phone: normalizedPhone || '',
           source: sale.source,
           items: itemList,
           quantity: totalQty,
@@ -2346,14 +2353,16 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
             {detailOrder.stage === 'delivered' && detailOrder.proofStorage === 'indexeddb' && (
               <button type="button" className="staffapp-secondary" onClick={() => viewLocalProof(detailOrder.id)}>View saved proof photo</button>
             )}
-            <button
-              type="button"
-              className="staffapp-secondary"
-              style={{ width: '100%', marginTop: 8 }}
-              onClick={() => setChatOrder(detailOrder)}
-            >
-              <FiMessageSquare /> Order Chat
-            </button>
+            {!isWalkInOrder(detailOrder) && (
+              <button
+                type="button"
+                className="staffapp-secondary"
+                style={{ width: '100%', marginTop: 8 }}
+                onClick={() => setChatOrder(detailOrder)}
+              >
+                <FiMessageSquare /> Order Chat
+              </button>
+            )}
             <button
               type="button"
               className="staffapp-secondary"

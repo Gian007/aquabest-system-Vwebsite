@@ -437,6 +437,22 @@ export const supabaseDataAdapter = {
       throw new Error(formatSupabaseError(ordersRes.error, 'orders'));
     }
 
+    const teamAvatarUrls = new Map();
+    if (hasAuthenticatedUser && (employeesRes.data || []).length) {
+      try {
+        const { data: avatarRows, error: avatarRowsError } = await supabase.rpc('list_team_profile_avatars');
+        if (!avatarRowsError && Array.isArray(avatarRows)) {
+          await Promise.all(avatarRows.map(async ({ auth_user_id: authUserId, avatar_path: avatarPath }) => {
+            if (!authUserId || !avatarPath) return;
+            const { data, error } = await supabase.storage.from('profile-avatars').createSignedUrl(avatarPath, 3600);
+            if (!error && data?.signedUrl) teamAvatarUrls.set(authUserId, data.signedUrl);
+          }));
+        }
+      } catch {
+        // Older deployments can continue rendering initials until the avatar access migration is applied.
+      }
+    }
+
     const tableErrors = [];
     const secondaryChecks = [
       ['order_items', itemsRes.error],
@@ -546,12 +562,15 @@ export const supabaseDataAdapter = {
       firstName: e.first_name || '',
       lastName: e.last_name || '',
       suffix: e.suffix || '',
-      role: e.role || e.primary_role || 'staff',
+      // primary_role is the current employee profile field; role is retained for legacy rows.
+      role: e.primary_role || e.role || 'staff',
+      primaryRole: e.primary_role || e.role || 'staff',
       active: e.status === 'active' || e.active === true,
       status: e.status === 'active' || e.active === true ? 'Active' : 'Inactive',
       phone: e.phone || '',
       email: e.email || '',
-      contact: e.phone || e.email || ''
+      contact: e.phone || e.email || '',
+      avatarUrl: teamAvatarUrls.get(e.auth_user_id) || ''
     }));
     const products = (productsRes.data || []).map((p) => ({
       id: p.id,

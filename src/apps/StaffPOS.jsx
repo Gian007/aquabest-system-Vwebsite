@@ -4,6 +4,7 @@ import { BOTTLE_OWNERSHIP_CHOICES, bottleOptions } from './Component_Customer/or
 import { formatMoney } from '../data/managerDemo.js';
 import { deduplicateCatalogProducts, getDynamicUnitPrice } from '../services/productCatalogService.js';
 import PaymentMethodSelector from '../components/PaymentMethodSelector.jsx';
+import PhonePHInput from '../components/PhonePHInput.jsx';
 import ProductVisualBadge from '../components/ProductVisualBadge.jsx';
 import { WATER_TYPE_OPTIONS, computeDefaultBottlePrice, inferWaterType } from '../data/officialProductCatalog.js';
 import EmployeeDeliveryQuote from '../components/EmployeeDeliveryQuote.jsx';
@@ -323,7 +324,7 @@ export default function StaffPOS({
         {!isInstantWalkIn && (
           <div className="mgmt-formgrid" style={{ marginTop: 10 }}>
             <Field label={sale.service === 'Collect & Return (Same Bottles)' ? 'Customer Phone (required)' : 'Customer Phone'}>
-              <input value={sale.phone || ''} onChange={(e) => change('phone', e.target.value)} placeholder="09XXXXXXXXX" />
+              <PhonePHInput id="staff-pos-customer-phone" value={sale.phone || ''} onChange={(value) => change('phone', value)} required={sale.service === 'Collect & Return (Same Bottles)'} showStatus />
             </Field>
             {needsDeliveryFields && (
               <Field label={isCounterDropoffDelivery || sale.service === 'Collect & Return (Same Bottles)' ? 'Delivery Address (required)' : 'Delivery Address'}>

@@ -21,6 +21,7 @@ import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
 import DigitalReceiptModal from '../components/DigitalReceiptModal.jsx';
 import UnifiedOrderDetailModal from '../components/UnifiedOrderDetailModal.jsx';
 import { shareReceipt } from '../services/nativeBridge.js';
+import { isInstantWalkInOrder, isWalkInOrder } from '../utils/orderOrigin.js';
 import {
   acknowledgeRolloverAlert,
   fetchRolloverAlerts,
@@ -138,7 +139,7 @@ const fromManager = (o) => {
               : o.status === 'Delivered'
                 ? 'delivered'
                 : o.status === 'Completed'
-                  ? (o.source === 'Walk-in' ? 'walkin_completed' : 'picked')
+                  ? (isInstantWalkInOrder(o) ? 'walkin_completed' : 'picked')
                   : 'pending';
   return {
     ...o,
@@ -398,7 +399,7 @@ export default function ManagerSimplified({
     if (isApiMode) {
       const localById = new Map(staffOrders.map((o) => [o.id, o]));
       return orders
-        .filter((o) => o.source !== 'Walk-in' && o.service !== 'Walk-in')
+        .filter((o) => !isInstantWalkInOrder(o))
         .slice(0, 120)
         .map((o) => {
           const base = fromManager(o);
@@ -1037,25 +1038,34 @@ export default function ManagerSimplified({
   }, [allOpsOrders, history, savedCompletionEvents]);
 
   const people = useMemo(() => {
-    const names = new Set(
-      employees
-        .filter((employee) => ['staff', 'delivery'].includes(employee.role) && (employee.active ?? String(employee.status || '').toLowerCase() === 'active'))
-        .map((employee) => employee.fullName || employee.name || [employee.firstName, employee.lastName].filter(Boolean).join(' '))
-        .filter((name) => name && !['Staff A', 'Staff B'].includes(name))
-    );
-    allOpsOrders.forEach((o) => {
-      [o.claimedBy, o.collectedBy, o.refilledBy, o.deliveredBy, o.releasedBy, o.assigned].forEach((n) => {
-        if (n && !['Manager', 'Super Admin', 'Unassigned', 'Station Counter', 'Staff A', 'Staff B'].includes(n)) names.add(n);
-      });
-    });
-    return [...names];
-  }, [employees, allOpsOrders]);
+    return [...new Set(employees
+      .filter((employee) => ['staff', 'delivery'].includes(String(employee.primaryRole || employee.role || '').toLowerCase())
+        && (employee.active === true || String(employee.status || '').toLowerCase() === 'active'))
+      .map((employee) => employee.fullName || employee.name || [employee.firstName, employee.lastName].filter(Boolean).join(' '))
+      .filter((name) => name && !['Staff A', 'Staff B'].includes(name)))];
+  }, [employees]);
   const employeeRolesByName = useMemo(() => new Map(
     employees.map((employee) => [
       String(employee.fullName || employee.name || '').trim().toLowerCase(),
-      employee.role || employee.primaryRole
+      employee.primaryRole || employee.role
     ])
   ), [employees]);
+  const employeeProfilesByName = useMemo(() => new Map(
+    employees.map((employee) => [
+      String(employee.fullName || employee.name || '').trim().toLowerCase(),
+      employee
+    ])
+  ), [employees]);
+  const renderEmployeeAvatar = (name) => {
+    const avatarUrl = employeeProfilesByName.get(String(name || '').trim().toLowerCase())?.avatarUrl;
+    return (
+      <span className="ab-avatar-badge" aria-hidden="true">
+        {avatarUrl
+          ? <img src={avatarUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} />
+          : getStaffInitials(name)}
+      </span>
+    );
+  };
 
   const staffTasks = (name) => queue.filter((o) => assigned(o) === name && !isFinished(o) && o.stage !== 'failed');
   const personEvents = (name) => events.filter((x) => String(x.employee || '').trim().toLowerCase() === String(name || '').trim().toLowerCase());
@@ -1164,9 +1174,11 @@ export default function ManagerSimplified({
                 </>
               ) : (
                 <>
-                  <button type="button" className="staffapp-secondary" onClick={() => setChatOrder(o)}>
-                    <FiMessageSquare /> Chat {chatAttentionMap.has(o.id) && <span className="ab-red-dot" aria-hidden="true" />}
-                  </button>
+                  {!isWalkInOrder(o) && (
+                    <button type="button" className="staffapp-secondary" onClick={() => setChatOrder(o)}>
+                      <FiMessageSquare /> Chat {chatAttentionMap.has(o.id) && <span className="ab-red-dot" aria-hidden="true" />}
+                    </button>
+                  )}
                   <button type="button" className="staffapp-secondary" onClick={() => setReceiptOrder(o)}>
                     <FiFileText /> Receipt
                   </button>
@@ -1793,7 +1805,7 @@ export default function ManagerSimplified({
                           <tr>
                             <td>
                               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-                                <span className="ab-avatar-badge" aria-hidden="true">{getStaffInitials(name)}</span>
+                                {renderEmployeeAvatar(name)}
                                 <strong>{name}</strong>
                               </div>
                             </td>
@@ -1852,7 +1864,10 @@ export default function ManagerSimplified({
             {people.length ? people.map((name) => (
               <article className="manager-control-panel manager-simple-person" key={name}>
                 <div className="manager-control-order-head">
-                  <strong>{name}</strong>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                    {renderEmployeeAvatar(name)}
+                    <strong>{name}</strong>
+                  </span>
                   <span className="manager-control-tag">{roleLabelFor(employeeRolesByName.get(name.trim().toLowerCase()))}</span>
                 </div>
                 <div className="manager-simple-person-stats">
@@ -1892,7 +1907,7 @@ export default function ManagerSimplified({
 
       <UnifiedOrderDetailModal
         order={selectedTask}
-        personnelOptions={['Unassigned', 'Station Counter', ...people, 'Manager', 'Super Admin']}
+        personnelOptions={people}
         readOnly={!canEditOperations}
         onClose={() => setStaffTask('')}
         onSave={saveTaskDetails}

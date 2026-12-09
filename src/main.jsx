@@ -41,9 +41,9 @@ export default function App() {
   useEffect(() => {
     let active = true;
     if (!businessViews.includes(view)) {
-      if (getCustomerSession()) return () => { active = false; };
-      // If an authenticated Staff/Manager/Owner visits `/` directly (with no customer session),
-      // route them cleanly to their business dashboard without ever signing out customer accounts.
+      // Check the Supabase user even when a customer profile is cached locally. A browser can
+      // retain that customer profile after the same user signs in as an employee; the employee
+      // workspace should take precedence when the active Supabase identity is an employee.
       peekBusinessSession()
         .then((empSession) => {
           if (active && empSession) setSession(empSession);
@@ -52,6 +52,27 @@ export default function App() {
         .finally(() => {
           if (active) setSessionReady(true);
         });
+      // Also detect employee sign-ins that happen after the public customer app has mounted
+      // (for example, when the browser returned to the site root after authentication).
+      if (supabaseConfigured && supabase) {
+        const { data: listener } = supabase.auth.onAuthStateChange((event) => {
+          if (event === 'SIGNED_OUT') {
+            setSession(null);
+            return;
+          }
+          if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+            window.setTimeout(() => {
+              peekBusinessSession()
+                .then((empSession) => { if (active && empSession) setSession(empSession); })
+                .catch(() => {});
+            }, 0);
+          }
+        });
+        return () => {
+          active = false;
+          listener.subscription.unsubscribe();
+        };
+      }
       return () => { active = false; };
     }
     getBusinessSession()

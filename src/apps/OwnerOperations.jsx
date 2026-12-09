@@ -942,9 +942,9 @@ export default function OwnerOperations({
   </div>
   <AdminDeliveryFeeCard
     actorName="Owner / Super Admin"
-    onSaved={(msg) => onNotice(msg)}
+    onSaved={(msg) => onMessage(msg)}
   />
-  <AdminStationPinEditor actorName="Owner / Super Admin" onSaved={(saved)=>onNotice(`Station map pin updated to ${saved.name} (${saved.latitude.toFixed(5)}, ${saved.longitude.toFixed(5)}).`)} />
+  <AdminStationPinEditor actorName="Owner / Super Admin" onSaved={(saved)=>onMessage(`Station map pin updated to ${saved.name} (${saved.latitude.toFixed(5)}, ${saved.longitude.toFixed(5)}).`)} />
   {demo}
  </>}
  {page==='audit'&&(()=>{

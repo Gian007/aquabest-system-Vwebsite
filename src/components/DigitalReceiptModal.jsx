@@ -1,12 +1,11 @@
 import { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FiCheck, FiDownload, FiFileText, FiImage, FiPrinter, FiShare2, FiX } from 'react-icons/fi';
+import { FiCheck, FiFileText, FiImage, FiPrinter, FiShare2, FiX } from 'react-icons/fi';
 import { formatMoney } from '../data/managerDemo.js';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js';
 import {
   buildDigitalReceiptImage,
   buildDigitalReceiptModel,
-  downloadDigitalReceipt,
   downloadDigitalReceiptPdf,
   printDigitalReceipt
 } from '../utils/digitalReceipt.js';
@@ -30,16 +29,6 @@ export default function DigitalReceiptModal({
   );
 
   if (!order || !receipt) return null;
-
-  const handleDownload = (format) => {
-    try {
-      const { filename } = downloadDigitalReceipt(order, { format, products, customerFallback });
-      setExportError('');
-      setDownloadedLabel('Download started for ' + filename + '.');
-    } catch (error) {
-      setExportError(error?.message || 'Could not download the receipt.');
-    }
-  };
 
   const handlePdf = async () => {
     if (preparing) return;
@@ -257,9 +246,6 @@ export default function DigitalReceiptModal({
           </button>
           <button type="button" className="ab-receipt-btn secondary" disabled={preparing} onClick={handlePdf}>
             <FiFileText size={15} aria-hidden="true" /> PDF
-          </button>
-          <button type="button" className="ab-receipt-btn secondary ab-receipt-btn-wide" onClick={() => handleDownload('html')}>
-            <FiDownload size={15} aria-hidden="true" /> Save Offline HTML Copy
           </button>
         </div>
       </section>

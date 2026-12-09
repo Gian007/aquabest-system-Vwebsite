@@ -33,6 +33,7 @@ import {
   subscribeRolloverAlerts
 } from '../services/rolloverAlertService.js';
 import { usePersonalProfile } from '../hooks/usePersonalProfile.js';
+import { isWalkInOrder } from '../utils/orderOrigin.js';
 import ManagementHeaderActions from './ManagementHeaderActions.jsx';
 import ManagementNotifications from './ManagementNotifications.jsx';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
@@ -54,6 +55,7 @@ import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
 import DigitalReceiptModal from '../components/DigitalReceiptModal.jsx';
 import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
 import UnifiedOrderDetailModal from '../components/UnifiedOrderDetailModal.jsx';
+import PhonePHInput from '../components/PhonePHInput.jsx';
 import OrderChatDrawer from '../components/OrderChatDrawer.jsx';
 import {
   HISTORY_PROCESS_FILTERS,
@@ -73,6 +75,7 @@ import { PaymentMethodIcon, formatPaymentMethodLabel } from '../components/Payme
 import ProductVisualBadge from '../components/ProductVisualBadge.jsx';
 import { WATER_TYPE_OPTIONS, computeDefaultBottlePrice, inferWaterType } from '../data/officialProductCatalog.js';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
+import { normalizePhonePH } from '../services/customerAuth.js';
 import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import { formatRoleLabel } from '../utils/portalLabels.js';
 import './managementWeb.css';
@@ -557,8 +560,18 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
 
   const saveSale = async () => {
     if (!selectedQty || savingSale) return;
+    const normalizedPhone = normalizePhonePH(sale.phone);
+    const phoneRequired = sale.service === 'Collect & Return (Same Bottles)';
+    if (sale.phone?.trim() && !normalizedPhone) {
+      setNotification('Enter a valid Philippine mobile number using the +639 format.');
+      return;
+    }
+    if (phoneRequired && !normalizedPhone) {
+      setNotification('Enter a valid Philippine mobile number for Collect & Return.');
+      return;
+    }
     if (!isDemo && needsSaleDeliveryFields && sale.deliveryQuoteKey !== deliveryQuoteKey(sale)) {
-      setNotification('Confirm the address and get a station delivery fee before saving.');
+      setNotification('Wait for the automatic station delivery fee to finish calculating before saving.');
       return;
     }
     if (isCounterDropoffDelivery && !String(sale.address || '').trim()) {
@@ -589,7 +602,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
         latitude: sale.latitude,
         longitude: sale.longitude,
         customer: sale.customer.trim() || (isWalkInSale ? 'Walk-in Customer' : 'Station Customer'),
-        phone: String(sale.phone || '').trim(),
+        phone: normalizedPhone || '',
         address: isWalkInSale ? '' : String(sale.address || '').trim(),
         gallonLabel: (sale.gallonLabel || '').trim() || (isWalkInSale ? 'Walk-in Counter' : ''),
         source: sale.source,
@@ -1228,8 +1241,8 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                     </Field>
                   )}
                   {!isWalkInSale && (
-                    <Field label="Customer Phone">
-                      <input value={sale.phone || ''} onChange={(e) => setSaleProp('phone', e.target.value)} placeholder="09XXXXXXXXX" />
+                    <Field label={sale.service === 'Collect & Return (Same Bottles)' ? 'Customer Phone (required)' : 'Customer Phone'}>
+                      <PhonePHInput id="pos-customer-phone" value={sale.phone || ''} onChange={(value) => setSaleProp('phone', value)} required={sale.service === 'Collect & Return (Same Bottles)'} showStatus />
                     </Field>
                   )}
                   {needsSaleDeliveryFields && (
@@ -1532,9 +1545,11 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                               </td>
                               <td>
                                 <div className="ab-table-actions" style={{ flexWrap: 'nowrap' }}>
-                                  <button type="button" className="ab-table-btn" onClick={() => setChatOrder(o)} title="Order chat" aria-label={`Chat for ${getOrderRef(o)}`}>
-                                    <FiMessageSquare size={13} aria-hidden="true" />
-                                  </button>
+                                  {!isWalkInOrder(o) && (
+                                    <button type="button" className="ab-table-btn" onClick={() => setChatOrder(o)} title="Order chat" aria-label={`Chat for ${getOrderRef(o)}`}>
+                                      <FiMessageSquare size={13} aria-hidden="true" />
+                                    </button>
+                                  )}
                                   {canReorder && (
                                     <button type="button" className="ab-table-btn" onClick={() => reorderFromOrder(o)} title={cancelled ? 'Request Redelivery' : 'Re-order'}>
                                       <FiRefreshCcw size={13} aria-hidden="true" />
@@ -1591,7 +1606,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                               <FiMapPin /> Map
                             </button>
                           )}
-                          {!isHistoryOrder && (
+                          {!isHistoryOrder && !isWalkInOrder(o) && (
                             <button type="button" className="mgmt-btn secondary" onClick={() => setChatOrder(o)}>
                               <FiMessageSquare /> Chat
                             </button>
@@ -1850,7 +1865,11 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
 
       <UnifiedOrderDetailModal
         order={current}
-        personnelOptions={['Unassigned', 'Station Counter', 'Manager', 'Super Admin', ...employees.map((e) => e.name || e.fullName).filter(Boolean)]}
+        personnelOptions={employees
+          .filter((employee) => ['staff', 'delivery'].includes(String(employee.role || employee.primaryRole || '').toLowerCase())
+            && (employee.active === true || String(employee.status || '').toLowerCase() === 'active'))
+          .map((employee) => employee.fullName || employee.name)
+          .filter(Boolean)}
         onClose={() => setSelected(null)}
         onSave={handleSaveOrderDetails}
         onMarkPaid={current && !isDigitalPaymentMethod(current.paymentMethod) ? async (order) => {
