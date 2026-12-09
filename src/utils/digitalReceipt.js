@@ -142,9 +142,23 @@ export function buildDigitalReceiptModel(order, { products = null, customerFallb
             : 'In Progress'
   );
 
+  const isPaid = String(order.paymentStatus || '').toLowerCase() === 'paid';
+  const isCancelled = status === 'Cancelled';
+  const isPendingVerification = String(order.paymentStatus || '').toLowerCase() === 'pending verification';
+  const documentTitle = isCancelled
+    ? 'CANCELLED ORDER RECORD'
+    : isPaid
+      ? 'OFFICIAL DIGITAL RECEIPT'
+      : isPendingVerification
+        ? 'ORDER SUMMARY · PENDING VERIFICATION'
+        : 'ORDER SUMMARY · UNPAID';
+
   return {
     receiptId,
     orderId,
+    isPaid,
+    isCancelled,
+    documentTitle,
     stationName: STATION_RECEIPT_HEADER.name,
     stationBranch: STATION_RECEIPT_HEADER.branch,
     dateTime: formatReceiptDateTime(order.completed_at || order.deliveredAt || order.created_at || order.createdAt || order.date),
@@ -307,7 +321,7 @@ export function formatDigitalReceiptHtml(receipt) {
       ${receipt.cancelReason ? `<div class="row"><span>Cancelled</span><strong>${escapeHtml(receipt.cancelledBy ? `${receipt.cancelledBy} — ${receipt.cancelReason}` : receipt.cancelReason)}</strong></div>` : ''}
     </section>
     <footer class="foot">
-      Official Digital Receipt · Generated locally for offline viewing and recordkeeping.
+      ${escapeHtml(receipt.documentTitle || 'Digital Receipt')} · Generated locally for offline viewing and recordkeeping.
     </footer>
   </article>
 </body>
@@ -336,4 +350,155 @@ export function downloadDigitalReceipt(order, { format = 'html', products = null
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 
   return { filename, receipt };
+}
+
+
+export function buildDigitalReceiptImage(receipt) {
+  const canvas = document.createElement('canvas');
+  let context = canvas.getContext('2d');
+  const width = 660;
+  const padding = 30;
+  const lineHeight = 29;
+  const font = '18px system-ui, sans-serif';
+  context.font = font;
+  const lines = formatDigitalReceiptText(receipt).split(/\r?\n/).flatMap((line) => {
+    const wrapped = [];
+    let segment = '';
+    for (const character of line) {
+      if (segment && context.measureText(segment + character).width > width - padding * 2) {
+        wrapped.push(segment);
+        segment = '';
+      }
+      segment += character;
+    }
+    wrapped.push(segment);
+    return wrapped;
+  });
+  canvas.width = width;
+  canvas.height = padding * 2 + lines.length * lineHeight;
+  context = canvas.getContext('2d');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = '#102447';
+  context.font = font;
+  context.textBaseline = 'top';
+  lines.forEach((line, index) => { context.fillText(line,padding,padding + index * lineHeight); });
+  return new Promise((resolve,reject) => {
+    canvas.toBlob((blob) => {
+      if (!blob) { reject(new Error('Could not prepare a receipt image.')); return; }
+      const safeId = receipt.orderId.replace(/[^a-zA-Z0-9._-]/g, '_');
+      resolve(new File([blob], 'AquaBest_Receipt_' + safeId + '.png', { type: 'image/png' }));
+    }, 'image/png');
+  });
+}
+
+export async function downloadDigitalReceiptPdf(receipt) {
+  if (!receipt) throw new Error('No order details available for receipt.');
+  const { jsPDF } = await import('jspdf');
+  const doc = new jsPDF({ unit: 'pt', format: 'a5' });
+  const margin = 32;
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const maxWidth = pageWidth - margin * 2;
+  let y = 38;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.setTextColor(27, 47, 99);
+  doc.text(receipt.stationName, margin, y);
+  y += 15;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(91, 110, 140);
+  doc.text(receipt.stationBranch, margin, y);
+  y += 16;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  if (receipt.isPaid && !receipt.isCancelled) doc.setTextColor(14, 122, 82);
+  else if (receipt.isCancelled) doc.setTextColor(180, 35, 24);
+  else doc.setTextColor(161, 98, 7);
+  doc.text(receipt.documentTitle || 'DIGITAL RECEIPT', margin, y);
+  y += 14;
+
+  doc.setDrawColor(200, 216, 238);
+  doc.line(margin, y, pageWidth - margin, y);
+  y += 14;
+
+  const addRow = (label, value, bold = false) => {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(91, 110, 140);
+    doc.text(String(label), margin, y);
+    doc.setFont('helvetica', bold ? 'bold' : 'normal');
+    doc.setTextColor(17, 36, 71);
+    const wrapped = doc.splitTextToSize(String(value || '—'), maxWidth * 0.62);
+    doc.text(wrapped, pageWidth - margin, y, { align: 'right' });
+    y += Math.max(14, wrapped.length * 12 + 2);
+  };
+
+  addRow('Receipt No.', receipt.receiptId, true);
+  addRow('Order Ref', receipt.orderId, true);
+  addRow('Date & Time', receipt.dateTime);
+  addRow('Order Status', receipt.status, true);
+  addRow('Customer', receipt.customerName, true);
+  if (receipt.gallonLabel) addRow('Gallon Label', receipt.gallonLabel);
+  if (receipt.phone) addRow('Contact', receipt.phone);
+  addRow('Service', receipt.service);
+  if (receipt.address) addRow('Address', receipt.address);
+
+  y += 4;
+  doc.line(margin, y, pageWidth - margin, y);
+  y += 14;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(91, 110, 140);
+  doc.text('ITEMS', margin, y);
+  doc.text('AMOUNT', pageWidth - margin, y, { align: 'right' });
+  y += 14;
+
+  const items = receipt.items?.length
+    ? receipt.items
+    : [{ name: 'Water Refill Order', quantity: 1, unitPrice: receipt.totalAmount, lineTotal: receipt.totalAmount }];
+
+  items.forEach((item) => {
+    addRow(`${item.name} (${item.quantity} x ${formatMoney(item.unitPrice)})`, formatMoney(item.lineTotal), true);
+  });
+
+  y += 4;
+  doc.line(margin, y, pageWidth - margin, y);
+  y += 14;
+
+  if (receipt.deliveryFee > 0 || receipt.deliveryDistanceKm != null) {
+    addRow('Subtotal', formatMoney(receipt.subtotal));
+    if (receipt.deliveryDistanceKm != null) addRow('Pin Distance', `${receipt.deliveryDistanceKm.toFixed(2)} km`);
+    addRow('Delivery Fee', receipt.deliveryFee > 0 ? formatMoney(receipt.deliveryFee) : 'Free (PHP 0.00)');
+  }
+  addRow('TOTAL AMOUNT', formatMoney(receipt.totalAmount), true);
+  addRow('Payment Method', receipt.paymentMethod);
+  addRow('Payment Status', receipt.paymentStatus, true);
+  if (receipt.paymentReference) addRow('Reference', receipt.paymentReference);
+  if (receipt.cancelReason) addRow('Cancelled', receipt.cancelledBy ? `${receipt.cancelledBy} — ${receipt.cancelReason}` : receipt.cancelReason);
+
+  const safeId = receipt.orderId.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const filename = `AquaBest_Receipt_${safeId}.pdf`;
+  doc.save(filename);
+  return { filename };
+}
+
+export function printDigitalReceipt(receipt) {
+  const frame = document.createElement('iframe');
+  frame.title = 'AquaBest receipt print layout';
+  Object.assign(frame.style, { position:'fixed', width:'1px', height:'1px', opacity:'0', pointerEvents:'none' });
+  frame.srcdoc = formatDigitalReceiptHtml(receipt);
+  const remove = () => frame.remove();
+  frame.addEventListener('load', () => {
+    const printWindow = frame.contentWindow;
+    printWindow.addEventListener('afterprint', remove, { once:true });
+    printWindow.focus();
+    printWindow.print();
+  }, {once:true});
+  document.body.appendChild(frame);
+  setTimeout(remove, 120000);
 }

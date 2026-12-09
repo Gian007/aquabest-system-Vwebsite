@@ -1,3 +1,5 @@
+@import './desktopEnterprise.css';
+
 .staffapp{--staff-blue:#1466cc;--staff-dark:#12315e;--staff-line:#dbe6f2;min-height:100vh;background:#f5f9fe;color:var(--staff-dark);font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
 .staffapp *{box-sizing:border-box}
 .staffapp button{cursor:pointer}

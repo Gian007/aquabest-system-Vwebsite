@@ -1,17 +1,18 @@
-import { StrictMode, useEffect, useState } from 'react';
+import { lazy, StrictMode, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import 'bootstrap/dist/css/bootstrap.min.css';
-import CustomerWeb from './apps/CustomerWeb.jsx';
-import ManagementWeb from './apps/ManagementWeb.jsx';
-import StaffOperations from './apps/StaffOperations.jsx';
-import BusinessLogin from './apps/BusinessLogin.jsx';
-import EmployeePasswordReset from './apps/EmployeePasswordReset.jsx';
-import SupabaseTest from './apps/SupabaseTest.jsx';
 import './index.css';
-import { changeEmployeePassword, completeBusinessPasswordRecovery, getBusinessSession, loginBusinessAccount, logoutBusinessAccount, peekBusinessSession } from './services/businessAuth.js';
+import { changeEmployeePassword, completeBusinessPasswordRecovery, getBusinessSession, loginBusinessAccount, loginDemoBusinessRole, logoutBusinessAccount, peekBusinessSession } from './services/businessAuth.js';
 import { getCustomerSession } from './services/customerAuth.js';
 import { supabase, supabaseConfigured } from './services/supabaseClient.js';
 import { applyThemeToDocument } from './hooks/useTheme.js';
+
+const CustomerWeb = lazy(() => import('./apps/CustomerWeb.jsx'));
+const ManagementWeb = lazy(() => import('./apps/ManagementWeb.jsx'));
+const StaffOperations = lazy(() => import('./apps/StaffOperations.jsx'));
+const BusinessLogin = lazy(() => import('./apps/BusinessLogin.jsx'));
+const EmployeePasswordReset = lazy(() => import('./apps/EmployeePasswordReset.jsx'));
+const SupabaseTest = lazy(() => import('./apps/SupabaseTest.jsx'));
 
 // Web routing:
 // - `?view=business` (or login/manager/staff/owner) => Business Workspace
@@ -31,33 +32,34 @@ try {
   applyThemeToDocument('light');
 }
 
-function App() {
+export default function App() {
   const [session, setSession] = useState(null);
-  const [sessionReady, setSessionReady] = useState(false);
+  const [sessionReady, setSessionReady] = useState(() => !businessViews.includes(view) && Boolean(getCustomerSession()));
   const [recoveryMode, setRecoveryMode] = useState(isRecoveryQuery);
   const [loginNotice, setLoginNotice] = useState('');
 
   useEffect(() => {
     let active = true;
     if (!businessViews.includes(view)) {
+      if (getCustomerSession()) return () => { active = false; };
       // If an authenticated Staff/Manager/Owner visits `/` directly (with no customer session),
       // route them cleanly to their business dashboard without ever signing out customer accounts.
-      if (!getCustomerSession()) {
-        peekBusinessSession()
-          .then((empSession) => {
-            if (active && empSession) setSession(empSession);
-          })
-          .catch(() => {})
-          .finally(() => {
-            if (active) setSessionReady(true);
-          });
-      } else {
-        setSessionReady(true);
-      }
+      peekBusinessSession()
+        .then((empSession) => {
+          if (active && empSession) setSession(empSession);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setSessionReady(true);
+        });
       return () => { active = false; };
     }
     getBusinessSession()
-      .then((businessSession) => { if (active) setSession(businessSession); })
+       .then((businessSession) => {
+        if (!active) return;
+        setSession(businessSession);
+        if (!businessSession && isRecoveryQuery) setLoginNotice('This reset link is invalid or expired. Open Forgot Password to request a fresh link.');
+      })
       .catch(() => { if (active) setSession(null); })
       .finally(() => { if (active) setSessionReady(true); });
     if (!supabaseConfigured || !supabase) return () => { active = false; };
@@ -83,6 +85,18 @@ function App() {
     return true;
   };
 
+  const demoSignIn = (role) => {
+    const next = loginDemoBusinessRole(role);
+    setLoginNotice('');
+    setSession(next);
+    window.history.replaceState({}, '', businessUrl());
+    return true;
+  };
+
+  const updateSession = (patch) => {
+    setSession((prev) => (prev ? { ...prev, ...patch } : prev));
+  };
+
   const signOut = async () => {
     await logoutBusinessAccount().catch(() => {});
     setSession(null);
@@ -97,6 +111,7 @@ function App() {
       setSession(null);
       setRecoveryMode(false);
       setLoginNotice('Your password was changed. Sign in with your new password to continue.');
+      window.history.replaceState({}, '', businessUrl());
       return;
     }
     const updated = await getBusinessSession();
@@ -106,7 +121,7 @@ function App() {
     window.history.replaceState({}, '', businessUrl());
   };
 
-  if (view === 'dbtest') {
+  if (view === 'dbtest' && (import.meta.env.DEV || import.meta.env.MODE === 'staging' || import.meta.env.MODE === 'demo')) {
     return <SupabaseTest />;
   }
 
@@ -120,9 +135,9 @@ function App() {
         onLogout={signOut}
       />
     ) : session.role === 'staff' ? (
-      <StaffOperations key={session.userId} staffSession={session} onLogout={signOut} />
+      <StaffOperations key={session.userId} staffSession={session} onSessionUpdate={updateSession} onLogout={signOut} />
     ) : (
-      <ManagementWeb key={session.role + ':' + session.userId} session={session} role={session.role} onLogout={signOut} />
+      <ManagementWeb key={session.role + ':' + session.userId} session={session} role={session.role} onSessionUpdate={updateSession} onLogout={signOut} />
     );
   }
 
@@ -141,13 +156,19 @@ function App() {
     />
   ) : session ? (
     session.role === 'staff' ? (
-      <StaffOperations key={session.userId} staffSession={session} onLogout={signOut} />
+      <StaffOperations key={session.userId} staffSession={session} onSessionUpdate={updateSession} onLogout={signOut} />
     ) : (
-      <ManagementWeb key={session.role + ':' + session.userId} session={session} role={session.role} onLogout={signOut} />
+      <ManagementWeb key={session.role + ':' + session.userId} session={session} role={session.role} onSessionUpdate={updateSession} onLogout={signOut} />
     )
   ) : (
-    <BusinessLogin onLogin={signIn} notice={loginNotice} />
+    <BusinessLogin onLogin={signIn} onDemoLogin={demoSignIn} notice={loginNotice} />
   );
 }
 
-createRoot(document.getElementById('root')).render(<StrictMode><App /></StrictMode>);
+createRoot(document.getElementById('root')).render(
+  <StrictMode>
+    <Suspense fallback={<div className="business-auth-loading" role="status">Loading AquaBest…</div>}>
+      <App />
+    </Suspense>
+  </StrictMode>
+);

@@ -5,8 +5,8 @@
 import { supabase, supabaseConfigured } from './supabaseClient.js';
 import {
   AQUABEST_STATION,
-  clearLocalStationLocation,
   getActiveStationLocation,
+  normalizeStationLocation,
   saveLocalStationLocation
 } from '../utils/stationMapConfig.js';
 import { recordAuditEvent } from './auditLogService.js';
@@ -32,23 +32,12 @@ export async function loadStationLocation() {
 }
 
 export async function saveStationLocation(location, actorName = 'Owner / Super Admin') {
-  const normalized = saveLocalStationLocation(location);
-
+  const normalized = normalizeStationLocation(location);
   if (supabaseConfigured && supabase) {
-    try {
-      await supabase.from('business_settings').upsert(
-        {
-          setting_key: STATION_SETTINGS_KEY,
-          setting_value: normalized,
-          updated_by_name: actorName,
-          updated_at: new Date().toISOString()
-        },
-        { onConflict: 'setting_key' }
-      );
-    } catch {
-      // Keep local update safely if offline or table not yet migrated
-    }
+    const { data, error } = await supabase.rpc('save_owner_station_settings', { p_key: STATION_SETTINGS_KEY, p_value: normalized });
+    if (error || !data?.setting_key) throw new Error(error?.message || 'The server did not acknowledge the station pin.');
   }
+  saveLocalStationLocation(normalized);
 
   await recordAuditEvent({
     category: 'Settings',
@@ -65,6 +54,5 @@ export async function saveStationLocation(location, actorName = 'Owner / Super A
 }
 
 export async function resetStationLocation(actorName = 'Owner / Super Admin') {
-  clearLocalStationLocation();
   return saveStationLocation({ ...AQUABEST_STATION }, actorName);
 }

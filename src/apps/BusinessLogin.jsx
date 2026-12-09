@@ -1,16 +1,19 @@
+import { useResendCooldown } from '../hooks/useResendCooldown.js';
 import { useState } from 'react';
 import { FiCheckCircle, FiEye, FiEyeOff, FiMail } from 'react-icons/fi';
 import logo from '../assets/AquaBest logo.png';
 import ThemeToggle from '../components/ThemeToggle.jsx';
-import { requestBusinessPasswordReset } from '../services/businessAuth.js';
+import { DEMO_BUSINESS_ACCOUNTS, isDemoBusinessMode, requestBusinessPasswordReset } from '../services/businessAuth.js';
 import './businessLogin.css';
 
-export default function BusinessLogin({ onLogin, notice = '' }) {
+export default function BusinessLogin({ onLogin, onDemoLogin, notice = '' }) {
+  const demoMode = isDemoBusinessMode();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [recoveryEmail, setRecoveryEmail] = useState('');
+  const [cooldown, startCooldown] = useResendCooldown();
   const [recoverySent, setRecoverySent] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -33,8 +36,8 @@ export default function BusinessLogin({ onLogin, notice = '' }) {
       const accepted = await onLogin(identity, password);
       if (!accepted) setError('Invalid email or password');
     } catch (err) {
-      const msg = String(err?.message || '');
-      setError(/not linked to an active|unavailable|internet/i.test(msg) ? msg : 'Invalid email or password');
+      setError(err?.message || 'Could not sign in. Check your details and try again.');
+      setPassword('');
     } finally {
       setSubmitting(false);
     }
@@ -42,7 +45,7 @@ export default function BusinessLogin({ onLogin, notice = '' }) {
 
   const submitRecovery = async (event) => {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || cooldown) return;
     setError('');
     setRecoverySent('');
     const targetEmail = (recoveryEmail || email).trim();
@@ -53,7 +56,8 @@ export default function BusinessLogin({ onLogin, notice = '' }) {
     setSubmitting(true);
     try {
       await requestBusinessPasswordReset(targetEmail);
-      setRecoverySent(`If an active employee account exists for ${targetEmail}, a password reset link has been sent. Check your inbox and spam folder.`);
+      startCooldown();
+      setRecoverySent('If an account exists for this email, password reset instructions will be sent. Check your inbox and spam folder.');
     } catch (err) {
       setError(err?.message || 'Could not send reset email right now.');
     } finally {
@@ -82,9 +86,11 @@ export default function BusinessLogin({ onLogin, notice = '' }) {
           <p className="business-auth-intro-footer">AquaBest Management System <span aria-hidden="true">·</span> Internal workspace</p>
         </section>
         <main className="business-auth-right">
-          <div className="business-auth-mobile-brand">
-            <img src={logo} alt="AquaBest" />
-            <span>BUSINESS OPERATIONS</span>
+          <div className="business-auth-top-bar">
+            <div className="business-auth-mobile-brand">
+              <img src={logo} alt="AquaBest" />
+              <span>BUSINESS OPERATIONS</span>
+            </div>
             <ThemeToggle className="business-auth-theme" />
           </div>
           <div className="business-auth-card">
@@ -116,14 +122,15 @@ export default function BusinessLogin({ onLogin, notice = '' }) {
                     />
                   </div>
                   {error && <p className="business-auth-error" role="alert">{error}</p>}
-                  <button type="submit" className="business-auth-button" disabled={submitting}>
+                  <button type="submit" className="business-auth-button" disabled={submitting || cooldown > 0}>
                     <FiMail size={15} style={{ marginRight: 6, verticalAlign: -2 }} aria-hidden="true" />
-                    {submitting ? 'Sending reset link…' : 'Send Password Reset Link'}
+                    {submitting ? 'Sending reset link…' : cooldown ? 'Resend in ' + cooldown + 's' : recoverySent ? 'Resend link' : 'Send Password Reset Link'}
                   </button>
                 </form>
                 <div className="business-auth-help" style={{ marginTop: 14 }}>
                   <strong>Need immediate help?</strong>
-                  <p>You can also ask your Owner / Admin to send a temporary password from Employee Management.</p>
+                  <p>For employee access, contact your Owner or Admin.</p>
+                  <a href={import.meta.env.BASE_URL + 'register'}>Create a customer account</a>
                 </div>
                 <button
                   type="button"
@@ -177,6 +184,29 @@ export default function BusinessLogin({ onLogin, notice = '' }) {
                   {error && <p className="business-auth-error" role="alert">{error}</p>}
                   <button className="business-auth-button" type="submit" disabled={submitting}>{submitting ? 'Checking…' : 'Sign in'}</button>
                 </form>
+                {demoMode && onDemoLogin && (
+                  <section className="business-auth-demo" aria-label="Local demo quick sign-in">
+                    <div className="business-auth-demo-head">
+                      <span>LOCAL DEMO MODE</span>
+                      <small>Quick Role Sign-In · Password: Demo1234!</small>
+                    </div>
+                    <div className="business-auth-demo-accounts">
+                      {DEMO_BUSINESS_ACCOUNTS.map((acct) => (
+                        <button
+                          key={acct.role}
+                          type="button"
+                          onClick={() => onDemoLogin(acct.role)}
+                        >
+                          <span>
+                            <strong>{acct.roleLabel}</strong>
+                            <small>{acct.label}</small>
+                          </span>
+                          <code>{acct.email}</code>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
               </>
             )}
           </div>

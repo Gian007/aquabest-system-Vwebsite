@@ -1,4 +1,4 @@
-import { DEMO_PRODUCTS, getCatalogUnitCost, resolveProduct } from '../data/managerDemo.js';
+import { DEMO_PRODUCTS, resolveProduct } from '../data/managerDemo.js';
 import {
   parseLocalDate,
   formatLocalDate,
@@ -354,14 +354,13 @@ export function buildOwnerDashboardData({
   let recordedOperatingResult = 0;
   let itemCosts = 0;
   let netProfit = 0;
+  let missingCostOrderCount = 0;
   let paymentBreakdown = {
     Cash: { recorded: 0, verified: 0, count: 0 },
     GCash: { recorded: 0, verified: 0, count: 0 },
     BPI: { recorded: 0, verified: 0, count: 0 },
     BDO: { recorded: 0, verified: 0, count: 0 }
   };
-
-  const computeCost = list => list.reduce((sum, o) => sum + (Array.isArray(o.items) ? o.items.reduce((s, i) => s + (Number(i.quantity) || 0) * getCatalogUnitCost(i.sizeId, i.ownership || o.ownership || 'own', i.arrangement || o.arrangement || 'refill'), 0) : 0), 0);
 
   if (period === 'Custom' || (period !== 'All Time' && range.endDate < getPeriodRange(period, safeAnchor, orders).endDate)) {
     periodOrders = filterByDateRange(orders, range.startDate, range.endDate);
@@ -375,10 +374,11 @@ export function buildOwnerDashboardData({
     unpaidCompletedSales = completedOrders.filter(o => o.paymentStatus === 'Unpaid').reduce((s, o) => s + (Number(o.amount) || 0), 0);
     outstandingBalance = activeOrders.filter(o => o.paymentStatus === 'Unpaid').reduce((s, o) => s + (Number(o.amount) || 0), 0);
     recordedExpenses = periodExpenses.filter(e => e.active !== false).reduce((s, e) => s + (Number(e.amount) || 0), 0);
-    itemCosts = computeCost(completedOrders);
-    recordedOperatingResult = completedSales - recordedExpenses;
-    netProfit = completedSales - itemCosts - recordedExpenses;
-    const sharedBreak = buildSalesReportData({ orders: completedOrders, expenses: periodExpenses, period: 'All Time', anchorDate: safeAnchor });
+    const sharedBreak = buildSalesReportData({ orders: periodOrders, expenses: periodExpenses, period: 'All Time', anchorDate: safeAnchor });
+    itemCosts = sharedBreak.itemCosts;
+    missingCostOrderCount = sharedBreak.missingCostOrderCount;
+    recordedOperatingResult = sharedBreak.recordedOperatingResult;
+    netProfit = sharedBreak.netProfit;
     paymentBreakdown = sharedBreak.paymentBreakdown;
   } else {
     const shared = buildSalesReportData({ orders, expenses, period, anchorDate: safeAnchor });
@@ -392,6 +392,7 @@ export function buildOwnerDashboardData({
     outstandingBalance = shared.outstandingBalance;
     recordedExpenses = shared.recordedExpenses;
     itemCosts = shared.itemCosts;
+    missingCostOrderCount = shared.missingCostOrderCount;
     recordedOperatingResult = shared.recordedOperatingResult;
     netProfit = shared.netProfit;
     paymentBreakdown = shared.paymentBreakdown;
@@ -459,6 +460,7 @@ export function buildOwnerDashboardData({
       outstandingBalance,
       recordedExpenses,
       itemCosts,
+      missingCostOrderCount,
       recordedOperatingResult,
       netProfit,
       paymentBreakdown

@@ -6,6 +6,8 @@ import { deduplicateCatalogProducts, getDynamicUnitPrice } from '../services/pro
 import PaymentMethodSelector from '../components/PaymentMethodSelector.jsx';
 import ProductVisualBadge from '../components/ProductVisualBadge.jsx';
 import { WATER_TYPE_OPTIONS, computeDefaultBottlePrice, inferWaterType } from '../data/officialProductCatalog.js';
+import EmployeeDeliveryQuote from '../components/EmployeeDeliveryQuote.jsx';
+import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
 
 const Field = ({ label, children }) => (
@@ -52,6 +54,7 @@ function QuantityEditor({ value, onSet, label }) {
 }
 
 export const initialStaffSale = () => ({
+  orderId: 'AB-' + crypto.randomUUID(),
   source: 'Walk-in',
   customer: '',
   gallonLabel: '',
@@ -336,7 +339,8 @@ export default function StaffPOS({
                 </select>
               </Field>
             )}
-            {needsDeliveryFields && (
+            {needsDeliveryFields && !managementDataAdapter.isDemo && <EmployeeDeliveryQuote sale={sale} setSale={onChange} />}
+            {needsDeliveryFields && managementDataAdapter.isDemo && (
               <Field label="Optional Delivery Fee (₱ · Distant Subdivision)">
                 <input
                   type="number"

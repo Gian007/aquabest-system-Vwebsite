@@ -114,6 +114,12 @@ export default function AdminDeliveryFeeCard({ actorName = 'Owner / Super Admin'
 
       <div className="mgmt-formgrid" style={{ marginTop: 12 }}>
         <div className="mgmt-field">
+          <label htmlFor="delivery-max-radius">Approved service radius (km)</label>
+          <input id="delivery-max-radius" type="number" min="0" max="100" step="0.01"
+            value={draft.max_service_radius_km ?? ''}
+            onChange={event => setDraft(current => ({ ...current, max_service_radius_km: event.target.value }))} />
+        </div>
+        <div className="mgmt-field">
           <label htmlFor="admin-free-radius-km">Free Delivery Radius (km)</label>
           <input
             id="admin-free-radius-km"

@@ -27,6 +27,7 @@ export default function OrderChatDrawer({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const listRef = useRef(null);
+  const messageAttempt = useRef(null);
 
   useEffect(() => {
     if (!orderRef) return undefined;
@@ -68,6 +69,10 @@ export default function OrderChatDrawer({
   const handleSend = async (textOverride = '', presetKey = '', requestedDate = '') => {
     const body = String(textOverride || draft).trim();
     if (!body || sending) return;
+    const draftKey = JSON.stringify([orderRef, body, presetKey, requestedDate]);
+    if (messageAttempt.current?.draftKey !== draftKey) {
+      messageAttempt.current = { draftKey, requestId: crypto.randomUUID() };
+    }
     setSending(true);
     setError('');
     try {
@@ -77,8 +82,10 @@ export default function OrderChatDrawer({
         senderName,
         message: body,
         presetKey,
-        requestedDate
+        requestedDate,
+        requestId: messageAttempt.current.requestId
       });
+      messageAttempt.current = null;
       setMessages((prev) => [...prev.filter((m) => m.id !== saved.id), saved]);
       if (!textOverride) setDraft('');
       if (presetKey === 'reschedule_tomorrow' && onRescheduleRequest) {

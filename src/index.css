@@ -2707,18 +2707,29 @@ html[data-theme="dark"] .ab-pay-config-footer {
     padding: 20px 22px;
   }
 
-  /* Staff Operations Desktop-First Spacious Workspace (Matches Admin/Manager Shell) */
-  .staffapp .mgmt-header-inner,
-  .staffapp .mgmt-body {
-    max-width: 1440px;
-    padding-left: 28px;
-    padding-right: 28px;
+  /* Staff Operations Desktop-First Spacious Workspace (Matches Owner/Admin Docked Shell) */
+  .staffapp .mgmt-header-inner {
+    max-width: none;
+    padding-left: 4px;
+    padding-right: 4px;
   }
 
-  .staffapp .staffapp-main {
+  .staffapp .mgmt-body,
+  .staffapp .mgmt-body.staffapp-body {
     max-width: none;
-    padding: 0 0 48px;
     margin: 0;
+    padding: 0;
+    gap: 0;
+    align-items: stretch;
+  }
+
+  .staffapp .staffapp-main,
+  .staffapp .mgmt-main.staffapp-main {
+    flex: 1;
+    min-width: 0;
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 24px 32px 48px;
   }
 
   .staffapp .staffapp-stats {
@@ -4154,21 +4165,23 @@ html[data-theme="dark"] .manager-task-edit-form {
 }
 
 @media (min-width: 850px) {
-  .staffapp .staffapp-body {
-    max-width: 1440px;
-    margin: 0 auto;
-    display: flex;
-    gap: 24px;
-    padding: 24px 20px 44px;
-    align-items: flex-start;
-  }
-
-  .staffapp .staffapp-main {
-    flex: 1;
-    min-width: 0;
+  .staffapp .staffapp-body,
+  .staffapp .mgmt-body.staffapp-body {
     max-width: none;
     margin: 0;
-    padding: 0 0 44px !important;
+    display: flex;
+    gap: 0;
+    padding: 0;
+    align-items: stretch;
+  }
+
+  .staffapp .staffapp-main,
+  .staffapp .mgmt-main.staffapp-main {
+    flex: 1;
+    min-width: 0;
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 24px 28px 48px;
   }
 
   /* Hide mobile floating bottom tab bar whenever the unified desktop sidebar is active */
@@ -4178,9 +4191,18 @@ html[data-theme="dark"] .manager-task-edit-form {
 }
 
 @media (min-width: 1024px) {
-  .staffapp .staffapp-body {
-    gap: 28px;
-    padding: 28px 28px 48px;
+  .staffapp .staffapp-body,
+  .staffapp .mgmt-body.staffapp-body {
+    max-width: none;
+    margin: 0;
+    gap: 0;
+    padding: 0;
+    align-items: stretch;
+  }
+
+  .staffapp .staffapp-main,
+  .staffapp .mgmt-main.staffapp-main {
+    padding: 24px 32px 48px;
   }
 
   /* Keep modals cleanly centered & above sticky headers without distortion */

@@ -6,6 +6,10 @@ import { supabase, supabaseConfigured } from './supabaseClient.js';
 import { recordAuditEvent } from './auditLogService.js';
 import { getActiveStationLocation, haversineDistanceKm, normalizeCoordinate } from '../utils/stationMapConfig.js';
 
+export function deliveryQuoteKey(sale) {
+  return JSON.stringify([sale.service, sale.address, sale.latitude ?? null, sale.longitude ?? null]);
+}
+
 export const DELIVERY_FEE_SETTINGS_KEY = 'delivery_fee_config';
 export const DELIVERY_FEE_STORAGE_KEY = 'aquabest-delivery-fee-config-v1';
 export const DELIVERY_FEE_EVENT = 'aquabest:deliveryFeeConfigUpdated';
@@ -41,17 +45,19 @@ export function normalizeDeliveryFeeConfig(raw = {}) {
   const mode = rawMode === 'flat' ? 'flat' : 'per_km';
 
   const rawRate = Number(src.delivery_rate_per_km ?? src.ratePerKm ?? DEFAULT_DELIVERY_FEE_CONFIG.delivery_rate_per_km);
-  const ratePerKm = Number.isFinite(rawRate) && rawRate >= 0 ? Math.min(500, Math.round(rawRate)) : DEFAULT_DELIVERY_FEE_CONFIG.delivery_rate_per_km;
+  const ratePerKm = Number.isFinite(rawRate) && rawRate >= 0 ? Math.min(500, Number(rawRate.toFixed(2))) : DEFAULT_DELIVERY_FEE_CONFIG.delivery_rate_per_km;
 
   const rawFlat = Number(src.delivery_flat_fee ?? src.flatFee ?? DEFAULT_DELIVERY_FEE_CONFIG.delivery_flat_fee);
-  const flatFee = Number.isFinite(rawFlat) && rawFlat >= 0 ? Math.min(1000, Math.round(rawFlat)) : DEFAULT_DELIVERY_FEE_CONFIG.delivery_flat_fee;
+  const flatFee = Number.isFinite(rawFlat) && rawFlat >= 0 ? Math.min(1000, Number(rawFlat.toFixed(2))) : DEFAULT_DELIVERY_FEE_CONFIG.delivery_flat_fee;
 
   return {
     delivery_fee_enabled: enabled,
     free_delivery_radius_km: freeRadiusKm,
     delivery_fee_mode: mode,
     delivery_rate_per_km: ratePerKm,
-    delivery_flat_fee: flatFee
+    delivery_flat_fee: flatFee,
+    ...(src.max_service_radius_km != null && String(src.max_service_radius_km).trim() !== ''
+      ? { max_service_radius_km: Number(src.max_service_radius_km) } : {})
   };
 }
 
@@ -105,25 +111,19 @@ export async function loadDeliveryFeeConfig({ storage } = {}) {
 }
 
 export async function saveDeliveryFeeConfig(config, { actorName = 'Owner / Super Admin', storage } = {}) {
-  const normalized = saveLocalDeliveryFeeConfig(config, { storage });
+  const normalized = normalizeDeliveryFeeConfig(config);
   let persistedToSupabase = false;
-
   if (supabaseConfigured && supabase) {
-    try {
-      const { error } = await supabase.from('business_settings').upsert(
-        {
-          setting_key: DELIVERY_FEE_SETTINGS_KEY,
-          setting_value: normalized,
-          updated_by_name: actorName,
-          updated_at: new Date().toISOString()
-        },
-        { onConflict: 'setting_key' }
-      );
-      if (!error) persistedToSupabase = true;
-    } catch {
-      // Retain local config safely if offline or RLS blocks
+    if (!Number.isFinite(normalized.max_service_radius_km) || normalized.max_service_radius_km < normalized.free_delivery_radius_km || normalized.max_service_radius_km > 100) {
+      throw new Error('Enter the approved maximum delivery radius and confirm the station pin.');
     }
+    const { data, error } = await supabase.rpc('save_owner_station_settings', {
+      p_key: DELIVERY_FEE_SETTINGS_KEY, p_value: normalized
+    });
+    if (error || !data?.setting_key) throw new Error(error?.message || 'The server did not acknowledge the delivery tariff.');
+    persistedToSupabase = true;
   }
+  saveLocalDeliveryFeeConfig(normalized, { storage });
 
   try {
     await recordAuditEvent({

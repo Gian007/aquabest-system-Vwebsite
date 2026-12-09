@@ -8,6 +8,8 @@ import {
 } from 'react-icons/fi';
 import { formatMoney, formatOrderTitle, orderSummary } from '../data/managerDemo.js';
 import { PaymentMethodIcon, formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
+import { managementDataAdapter } from '../services/managementDataAdapter.js';
+import { loadRecordedCredits } from '../services/financialReviewService.js';
 import DigitalReceiptModal from '../components/DigitalReceiptModal.jsx';
 import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
 import { getEffectiveOrderStatus, isOrderCancelled } from '../utils/orderStatusWorkflow.js';
@@ -27,10 +29,6 @@ import DateRangeSelector from './DateRangeSelector.jsx';
 import { getTodayLocalDate, filterByDateRange } from '../utils/reportDateUtils.js';
 import { getPeriodFilename, formatDateLabel } from '../utils/dateUtils.js';
 import { formatDateRangeDisplay, resolveDateRangePreset } from '../utils/dateRangePresets.js';
-import {
-  generateFinancialSummaryPDF,
-  generateCompleteFinancialReportPDF
-} from '../utils/generateSalesReportPDF.js';
 import './salesReports.css';
 
 const SOURCE_CHART_COLORS = {
@@ -147,6 +145,22 @@ export default function SalesReports({
     return getPeriodFilename(period, anchorDate);
   }, [period, anchorDate, customStart, customEnd]);
 
+  const [credits, setCredits] = useState(null);
+  const creditStart = period === 'All Time' ? null : customStart;
+  const creditEnd = period === 'All Time' ? null : customEnd;
+  const creditDateKey = (creditStart || '') + '/' + (creditEnd || '');
+  useEffect(() => {
+    if (managementDataAdapter.isDemo || areaFilter !== 'All') return;
+    let active = true;
+    loadRecordedCredits(creditStart, creditEnd).then((amount) => {
+      if (active) setCredits({ key: creditDateKey, amount });
+    }).catch(() => {
+      if (active) setCredits({ key: creditDateKey, amount: null });
+    });
+    return () => { active = false; };
+  }, [areaFilter, creditStart, creditEnd, creditDateKey, orders]);
+  const recordedCredits = areaFilter === 'All' && credits?.key === creditDateKey ? credits.amount : null;
+
   const areaScopedOrders = useMemo(
     () => (areaFilter === 'All' ? orders : orders.filter((o) => classifyOperationalArea(o) === areaFilter)),
     [orders, areaFilter]
@@ -197,6 +211,7 @@ export default function SalesReports({
     collectionsAfterPaidExpenses,
     recordedOperatingResult,
     itemCosts,
+    missingCostOrderCount,
     netProfit,
     totalOrders,
     cancelledOrdersCount,
@@ -307,12 +322,15 @@ export default function SalesReports({
     periodLabel,
     periodFilename,
     dateGenerated: reportData.dateGenerated,
-    role: isOwner ? 'Super Admin' : 'Station Manager',
+    role: isOwner ? 'Admin' : 'Station Manager',
+    sourceMode: managementDataAdapter.isDemo ? 'demo' : 'supabase',
     grossSales,
     completedSales,
     discounts: null,
     netSales: grossSales,
+    recordedCredits,
     itemCosts,
+    missingCostOrderCount,
     netProfit,
     recordedOperatingResult,
     verifiedCollected,
@@ -344,7 +362,7 @@ export default function SalesReports({
       verified: value.verified
     })),
     containers: productBreakdown.list.map(product => ({
-      label: product.label + ' · ' + product.shape,
+      label: [product.label, product.shape].filter(Boolean).join(' · '),
       quantity: product.quantity,
       share: product.share
     })),
@@ -359,6 +377,7 @@ export default function SalesReports({
       setIsGeneratingPDF('summary');
       setExportMenuOpen(false);
       const dataPayload = buildReportPDFData();
+      const { generateFinancialSummaryPDF } = await import('../utils/generateSalesReportPDF.js');
       const filename = await generateFinancialSummaryPDF(dataPayload);
       onNotice(`Financial Summary PDF downloaded: ${filename}`);
     } catch (err) {
@@ -375,6 +394,7 @@ export default function SalesReports({
       setIsGeneratingPDF('complete');
       setExportMenuOpen(false);
       const dataPayload = buildReportPDFData();
+      const { generateCompleteFinancialReportPDF } = await import('../utils/generateSalesReportPDF.js');
       const filename = await generateCompleteFinancialReportPDF(dataPayload);
       onNotice(`Complete Financial Report PDF downloaded: ${filename}`);
     } catch (err) {
@@ -487,6 +507,9 @@ export default function SalesReports({
           <div className="sales-kpi-content">
             <span className="sales-kpi-label">Verified Collected</span>
             <strong className="sales-kpi-amount">{formatMoney(verifiedCollectedCompleted)}</strong>
+            {!managementDataAdapter.isDemo && areaFilter === 'All' && (
+              <small className="mgmt-sub">Recorded refunds and credits {recordedCredits == null ? '—' : formatMoney(recordedCredits)}</small>
+            )}
           </div>
         </div>
 
@@ -518,13 +541,13 @@ export default function SalesReports({
             <FiTrendingUp /> NET PROFIT &amp; OPERATING RESULT
           </div>
           <strong className="sales-margin-amount tnum">
-            {netProfit > 0 ? '+' : netProfit < 0 ? '-' : ''}{formatMoney(Math.abs(netProfit))}
+            {netProfit == null ? 'Cost data incomplete' : formatMoney(netProfit)}
           </strong>
         </div>
 
         <div className="sales-margin-center">
           <span>
-            Net Profit = Completed Sales ({formatMoney(completedSales)}) − Item Costs ({formatMoney(itemCosts)}) − Active Expenses ({formatMoney(recordedExpenses)}).
+            {missingCostOrderCount ? 'Cost data missing for ' + missingCostOrderCount + ' completed order(s).' : 'Net profit uses recorded sale-time costs and active expenses.'}
           </span>
           <em>
             Recorded Operating Result (Sales − Expenses): {recordedOperatingResult >= 0 ? '+' : '-'}{formatMoney(Math.abs(recordedOperatingResult))} · Collections after paid expenses: {formatMoney(collectionsAfterPaidExpenses)}.
@@ -536,7 +559,7 @@ export default function SalesReports({
             }`}
         >
           <span className="sales-status-dot" />
-          <span>{netProfit > 0 ? 'Profitable' : netProfit < 0 ? 'Loss Period' : 'Break-even'}</span>
+          <span>{netProfit == null ? 'Incomplete' : netProfit > 0 ? 'Profitable' : netProfit < 0 ? 'Loss Period' : 'Break-even'}</span>
         </div>
       </div>
 

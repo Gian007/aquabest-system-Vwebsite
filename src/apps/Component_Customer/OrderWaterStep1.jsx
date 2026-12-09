@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { FiArrowRight, FiCheckCircle, FiMinus, FiPlus, FiTruck, FiHome } from 'react-icons/fi';
+import { FiArrowRight, FiBookmark, FiCheckCircle, FiMinus, FiPlus, FiTruck, FiHome } from 'react-icons/fi';
 import ProductVisualBadge from '../../components/ProductVisualBadge.jsx';
 import {
   BOTTLE_OWNERSHIP_CHOICES,
@@ -17,7 +17,7 @@ import {
 } from '../../data/officialProductCatalog.js';
 import { deduplicateCatalogProducts, getDynamicUnitPrice } from '../../services/productCatalogService.js';
 
-export default function OrderWaterStep1({ draft, updateDraft, onNext, products = null }) {
+export default function OrderWaterStep1({ draft, updateDraft, onSaveDraft, onNext, products = null }) {
   const [waterFilter, setWaterFilter] = useState('All');
   const catalog = useMemo(
     () => deduplicateCatalogProducts(Array.isArray(products) ? products : bottleOptions),
@@ -246,9 +246,21 @@ export default function OrderWaterStep1({ draft, updateDraft, onNext, products =
         )}
       </div>
 
-      <button type="button" disabled={total === 0 || pickedItems.length === 0} className="btn order-primary" onClick={onNext}>
-        Continue to Order Details <FiArrowRight />
-      </button>
+      <div className="order-actions" style={{ gridTemplateColumns: onSaveDraft ? 'auto minmax(0, 1fr)' : '1fr' }}>
+        {onSaveDraft && (
+          <button
+            type="button"
+            className="ab-save-draft-btn"
+            disabled={total === 0 || pickedItems.length === 0}
+            onClick={onSaveDraft}
+          >
+            <FiBookmark size={15} aria-hidden="true" /> Save Draft
+          </button>
+        )}
+        <button type="button" disabled={total === 0 || pickedItems.length === 0} className="btn order-primary" onClick={onNext}>
+          Continue to Order Details <FiArrowRight />
+        </button>
+      </div>
     </section>
   );
 }

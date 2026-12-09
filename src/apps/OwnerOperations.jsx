@@ -34,9 +34,10 @@ import EmployeeDirectory from './EmployeeDirectory.jsx';
 import ProductCatalog from './ProductCatalog.jsx';
 import AdminStationPinEditor from '../components/AdminStationPinEditor.jsx';
 import AdminDeliveryFeeCard from '../components/AdminDeliveryFeeCard.jsx';
-import DailySummaryReminderCard from '../components/DailySummaryReminderCard.jsx';
+import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
 import SalesReports from './SalesReports.jsx';
-import { buildPaymentPendingByDate, isOrderCancelled } from '../utils/orderStatusWorkflow.js';
+import { isOrderCancelled } from '../utils/orderStatusWorkflow.js';
+import { buildWelcomeGreeting } from '../utils/portalLabels.js';
 
 const buildSmoothOwnerArea = (pts, baselineY, minY) => {
  if (!pts.length) return { lineD: '', areaD: '' };
@@ -80,6 +81,7 @@ export default function OwnerOperations({
  containerMovements=[],
  trips,
  employees=[],
+ displayName='',
  onMessage,
  onOpenOrder,
  expenses,
@@ -92,9 +94,6 @@ export default function OwnerOperations({
  const [savingSchedule,setSavingSchedule]=useState(false);
  const [auditLogs,setAuditLogs]=useState([]);
  const [auditSearch,setAuditSearch]=useState('');
- const [verification,setVerification]=useState([]);
- const [approvals,setApprovals]=useState([]);
- const [payVerifyDate,setPayVerifyDate]=useState('all');
  const [auditFilter,setAuditFilter]=useState('All');
  const [staffOrders,setStaffOrders]=useState(()=>readList(STAFF_ORDERS_KEY));
  const [staffTrips,setStaffTrips]=useState(()=>isDemoMode?readList(STAFF_TRIPS_KEY):[]);
@@ -226,7 +225,7 @@ export default function OwnerOperations({
   setShowInventoryDetail(saved.showContainerStock);
   setActiveChartIdx(null);
   setConfirmResetDash(false);
-  record('Updated Super Admin dashboard customization',{category:'Settings',action:'dashboard_customized',entityType:'dashboard_settings',entityId:'owner'});
+  record('Updated Admin dashboard customization',{category:'Settings',action:'dashboard_customized',entityType:'dashboard_settings',entityId:'owner'});
   go('dashboard');
  };
 
@@ -272,69 +271,7 @@ export default function OwnerOperations({
  const unpaidOrders=orders.filter(o=>o.paymentStatus==='Unpaid'&&!isOrderCancelled(o));
  const outstanding=unpaidOrders.reduce((n,o)=>n+(Number(o.amount)||0),0);
  const remittance=trips.reduce((n,t)=>n+(t.remittance==='Awaiting Remittance'?t.collectedCash||0:0),0);
- const pendingElectronic=useMemo(()=>{
-  const fromTrips=trips
-   .filter(t=>t.paymentStatus==='Pending Verification'&&!verification.includes(t.id))
-   .map(t=>({
-    id:t.id,
-    orderId:t.orderId||t.id,
-    customer:t.customer,
-    paymentMethod:t.paymentMethod||'GCash',
-    amount:Number(t.amount)||0,
-    reference:t.reference||'',
-    date:String(t.date||todayStr).slice(0,10)
-   }));
-  const seenOrderIds=new Set(fromTrips.map(x=>x.orderId));
-  const fromOrders=orders
-   .filter(o=>!isOrderCancelled(o)&&o.paymentStatus==='Pending Verification'&&!seenOrderIds.has(o.id)&&!verification.includes('ORD-'+o.id))
-   .map(o=>({
-    id:'ORD-'+o.id,
-    orderId:o.id,
-    customer:o.customer,
-    paymentMethod:o.paymentMethod||'GCash',
-    amount:Number(o.amount)||0,
-    reference:o.reference||'',
-    date:String(o.date||o.business_date||String(o.created_at||o.createdAt||'').slice(0,10)||todayStr).slice(0,10)
-   }));
-  return [...fromOrders,...fromTrips];
- },[orders,trips,verification,todayStr]);
- const pendingCashRemittance=useMemo(()=>{
-  const fromTrips=trips
-   .filter(t=>t.remittance==='Awaiting Remittance')
-   .map(t=>({
-    id:t.id,
-    orderId:t.orderId||t.id,
-    driver:t.driver||'Rider',
-    customer:t.customer||'',
-    collectedCash:Number(t.collectedCash)||0,
-    date:String(t.date||todayStr).slice(0,10)
-   }));
-  const seenOrderIds=new Set(fromTrips.map(x=>x.orderId));
-  const fromOrders=orders
-   .filter(o=>!isOrderCancelled(o)&&String(o.paymentMethod||'Cash').toLowerCase()==='cash'&&o.status==='Delivered'&&o.paymentStatus!=='Paid'&&!seenOrderIds.has(o.id))
-   .map(o=>({
-    id:'COD-'+o.id,
-    orderId:o.id,
-    driver:o.deliveredBy||o.assigned||'Rider',
-    customer:o.customer||'',
-    collectedCash:Number(o.amount)||0,
-    date:String(o.date||o.business_date||String(o.created_at||o.createdAt||'').slice(0,10)||todayStr).slice(0,10)
-   }));
-  return [...fromTrips,...fromOrders];
- },[orders,trips,todayStr]);
- const paymentPendingByDate=useMemo(()=>buildPaymentPendingByDate(orders,trips),[orders,trips]);
- const verifyDatePills=useMemo(()=>{
-  const set=new Set();
-  for(let i=0;i<7;i+=1){
-   const d=new Date(`${todayStr}T12:00:00`);
-   d.setDate(d.getDate()-i);
-   set.add(d.toLocaleDateString('en-CA'));
-  }
-  paymentPendingByDate.forEach((_val,dateKey)=>set.add(dateKey));
-  return [...set].sort((a,b)=>b.localeCompare(a)).slice(0,12);
- },[todayStr,paymentPendingByDate]);
- const visiblePendingElectronic=payVerifyDate==='all'?pendingElectronic:pendingElectronic.filter(x=>x.date===payVerifyDate);
- const visiblePendingCash=payVerifyDate==='all'?pendingCashRemittance:pendingCashRemittance.filter(x=>x.date===payVerifyDate);
+ const pendingElectronic=orders.filter(o=>o.paymentStatus==='Pending Verification'&&!isOrderCancelled(o)&&isDigitalPaymentMethod(o.paymentMethod));
  const activity=orders.length+trips.length;
  const operationalQueue=(isDemoMode&&staffOrders.length)?staffOrders:orders.filter(o=>o.source!=='Walk-in'&&o.service!=='Walk-in'&&!isOrderCancelled(o)).map(o=>{
   const isCollect=o.service==='Collect & Return (Same Bottles)';
@@ -353,7 +290,7 @@ export default function OwnerOperations({
   failedTripsCount>0&&{id:'issues',severity:'critical',title:`${failedTripsCount} failed or delayed delivery issue${failedTripsCount===1?'':'s'} requiring review`,meta:'Inspect delivery exceptions in Trips & Pickups',target:'collections',Icon:FiAlertTriangle},
   lowStockCount>0&&{id:'low-stock',severity:'critical',title:`${lowStockCount} low stock container size${lowStockCount===1?'':'s'}`,meta:'Review bottle inventory & minimum stock thresholds',target:'inventory',Icon:FiPackage},
   pendingElectronic.length>0&&{id:'verify',severity:'warning',title:`${pendingElectronic.length} pending payment verification${pendingElectronic.length===1?'':'s'}`,meta:'Review submitted GCash or bank references',target:'approvals',Icon:FiCreditCard},
-  remittance>0&&{id:'remittance',severity:'warning',title:`${formatMoney(remittance)} driver cash awaiting remittance`,meta:'Confirm physical cash handover in Payment Verification',target:'approvals',Icon:PesoIcon},
+  remittance>0&&{id:'remittance',severity:'warning',title:`${formatMoney(remittance)} driver cash awaiting remittance`,meta:'Confirm physical cash handover',target:'remittance',Icon:PesoIcon},
   unpaidOrders.length>0&&{id:'unpaid',severity:'warning',title:`${unpaidOrders.length} unpaid order${unpaidOrders.length===1?'':'s'} (${formatMoney(outstanding)})`,meta:'Track outstanding customer balances in Payments',target:'payments',Icon:FiClock},
   activeDelivery>0&&{id:'active-delivery',severity:'info',title:`${activeDelivery} active delivery order${activeDelivery===1?'':'s'} in progress`,meta:`Across ${activeOperationalTrips} active trip${activeOperationalTrips===1?'':'s'} — monitor in Trips & Pickups`,target:'collections',Icon:FiTruck}
  ].filter(Boolean);
@@ -426,8 +363,7 @@ export default function OwnerOperations({
       <small>
        Estimated Net Profit (after {formatMoney(dashboardData.financials.itemCosts || 0)} direct item costs):{' '}
        <strong className="tnum">
-        {(dashboardData.financials.netProfit || 0) > 0 ? '+' : (dashboardData.financials.netProfit || 0) < 0 ? '-' : ''}
-        {formatMoney(Math.abs(dashboardData.financials.netProfit || 0))}
+        {dashboardData.financials.netProfit == null ? 'Cost data incomplete' : formatMoney(dashboardData.financials.netProfit)}
        </strong>
       </small>
      </div>
@@ -451,7 +387,7 @@ export default function OwnerOperations({
       <div><span>Active Recorded Expenses (Period)</span><strong className="tnum">{formatMoney(dashboardData.financials.recordedExpenses)}</strong></div>
       <div><span>Direct Water &amp; Container Costs</span><strong className="tnum">{formatMoney(dashboardData.financials.itemCosts || 0)}</strong></div>
       <div><span>Cash Pending Remittance (Trips)</span><strong className="tnum">{formatMoney(remittance)}</strong></div>
-      <div><span>Lent Assets With Customers</span><strong className="tnum">{lentAssets.filter(a=>a.status==='With Customer').reduce((n,a)=>n+(Number(a.quantity)||0),0)}</strong></div>
+      <div><span>Bottles On Loan</span><strong className="tnum">{lentAssets.filter(a=>a.status==='With Customer').reduce((n,a)=>n+(Number(a.quantity)||0),0)}</strong></div>
       <div><span>All Non-Cancelled Orders (Incl. Open)</span><strong className="tnum">{formatMoney(dashboardData.financials.grossSales)}</strong></div>
      </div>
     )}
@@ -737,8 +673,8 @@ export default function OwnerOperations({
   <header className="owner-dash-header">
    <div className="owner-dash-title-row">
     <div>
-     <h1>Super Admin Dashboard</h1>
-     <p>Business Overview</p>
+     <h1>Dashboard</h1>
+     <p>{buildWelcomeGreeting(displayName, 'owner')} · Business Overview</p>
     </div>
    </div>
 
@@ -771,7 +707,7 @@ export default function OwnerOperations({
  </div>}
 
  {(page==='customize-dashboard'||page==='dashboard-settings')&&<div className="owner-dash-settings">
-  <Title eyebrow="Settings › Customize Dashboard" title="Customize Dashboard" description="Choose which sections and metrics appear on your Super Admin Dashboard, and organize the layout to match your workflow."/>
+  <Title eyebrow="Settings › Customize Dashboard" title="Customize Dashboard" description="Choose which sections and metrics appear on your Dashboard, and organize the layout to match your workflow."/>
   <div className="mgmt-notice">Personalization only — hiding a dashboard section or metric does not restrict module access or modify real role permissions.</div>
 
   <div className="owner-cust-tabs" role="tablist" aria-label="Customize Dashboard sections">
@@ -917,67 +853,9 @@ export default function OwnerOperations({
 
  {page==='reports'&&<SalesReports orders={orders} expenses={expenses} setExpenses={setExpenses} onNotice={record} isOwner/>}
  {page==='employees'&&<EmployeeDirectory initialEmployees={employees} orders={orders} onEvent={record}/>}
- {page==='approvals'&&<>
-  <Title eyebrow="Payment review" title="Payment Verification" description="Check submitted GCash, BPI, and BDO references and cash received from drivers. Red dots mark dates with pending verification or unremitted COD."/>
-  <DailySummaryReminderCard orders={orders} trips={trips} roleLabel="Owner / Admin & Manager"/>
-
-  <div className="mgmt-card" style={{marginBottom:14}}>
-   <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,flexWrap:'wrap',marginBottom:10}}>
-    <strong style={{fontSize:13,color:'var(--a-navy)',display:'inline-flex',alignItems:'center',gap:6}}>
-     <FiCalendar size={14} aria-hidden="true"/> Verification Date Filter
-    </strong>
-    <span className="mgmt-sub" style={{display:'inline-flex',alignItems:'center',gap:6}}>
-     <span className="ab-red-dot" aria-hidden="true"/> Red dot = pending digital proof or unremitted COD
-    </span>
-   </div>
-   <div className="ab-pay-date-strip" role="group" aria-label="Filter verification by date">
-    <button
-     type="button"
-     className={'ab-pay-date-pill'+(payVerifyDate==='all'?' is-active':'')}
-     onClick={()=>setPayVerifyDate('all')}
-    >
-     All Pending
-     {(pendingElectronic.length+pendingCashRemittance.filter(x=>!approvals.includes(x.id)).length)>0&&(
-      <span className="ab-red-dot" aria-label="Has pending payments"/>
-     )}
-    </button>
-    {verifyDatePills.map(dateKey=>{
-     const info=paymentPendingByDate.get(dateKey);
-     const hasPending=Boolean(info&&info.totalPending>0);
-     const label=dateKey===todayStr?'Today':new Date(`${dateKey}T12:00:00`).toLocaleDateString('en-PH',{month:'short',day:'numeric'});
-     return (
-      <button
-       type="button"
-       key={dateKey}
-       className={'ab-pay-date-pill'+(payVerifyDate===dateKey?' is-active':'')}
-       onClick={()=>setPayVerifyDate(dateKey)}
-       title={hasPending?`${info.pendingDigital} digital + ${info.pendingCod} COD pending on ${dateKey}`:`No pending payments on ${dateKey}`}
-      >
-       <span>{label}</span>
-       {hasPending&&<span className="ab-red-dot" aria-label={`${info.totalPending} pending on ${dateKey}`}/>}
-       {hasPending&&<span className="tnum" style={{fontSize:10,opacity:.85}}>({info.totalPending})</span>}
-      </button>
-     );
-    })}
-    <input
-     type="date"
-     aria-label="Choose custom verification date"
-     value={payVerifyDate==='all'?'':payVerifyDate}
-     onChange={e=>setPayVerifyDate(e.target.value||'all')}
-     style={{minHeight:38,border:'1px solid #cddbee',borderRadius:10,padding:'5px 10px',fontSize:12,fontWeight:700}}
-    />
-   </div>
-  </div>
-
-  <div className="mgmt-notice">A reference number alone does not prove payment. Check the actual AquaBest account or physically count cash before acknowledging any transaction.</div>
-  <div className="mgmt-section-title"><h2>Digital Payments (GCash, BPI &amp; BDO)</h2></div>
-  <div className="mgmt-card">{visiblePendingElectronic.length?visiblePendingElectronic.map(t=><div className="mgmt-row" key={t.id}><div><strong className="mgmt-row-title ab-order-title">{formatOrderTitle(t.customer,t.orderId)}</strong><p className="mgmt-sub">{formatPaymentMethodLabel(t.paymentMethod)} · <span className="tnum">{formatMoney(t.amount)}</span> · Ref: {t.reference||'Missing'} · <span className="tnum">{t.date}</span></p><p className="mgmt-sub">Status: Pending verification</p></div><button type="button" className="mgmt-btn secondary" onClick={()=>{setVerification(old=>[...old,t.id]);record('Reviewed electronic payment proof for '+formatOrderTitle(t.customer,t.orderId))}}>Mark Reviewed</button></div>):<div className="owner-empty"><FiCreditCard size={22}/><strong>No pending digital payment proofs{payVerifyDate!=='all'?` for ${payVerifyDate}`:''}</strong><p>Submitted GCash, BPI, or BDO references appear here for verification.</p></div>}</div>
-  <div className="mgmt-section-title"><h2>Cash Collected by Drivers</h2></div>
-  <div className="mgmt-card">{visiblePendingCash.length?visiblePendingCash.map(t=><div className="mgmt-row" key={t.id}><div><strong className="mgmt-row-title ab-order-title">{formatOrderTitle(t.driver,t.orderId)}</strong><p className="mgmt-sub"><span className="tnum">{formatMoney(t.collectedCash||0)}</span> collected · {t.customer?`${t.customer} · `:''}Pending handover · <span className="tnum">{t.date}</span></p></div><button type="button" className="mgmt-btn secondary" disabled={approvals.includes(t.id)} onClick={()=>{setApprovals(old=>[...old,t.id]);record('Reviewed pending cash remittance for '+formatOrderTitle(t.driver,t.orderId))}}>{approvals.includes(t.id)?'Reviewed':'Mark Reviewed'}</button></div>):<div className="owner-empty"><PesoIcon size={22}/><strong>No cash awaiting remittance{payVerifyDate!=='all'?` for ${payVerifyDate}`:''}</strong><p>Driver COD collections will be listed here when pending handover.</p></div>}</div>{demo}
- </>}
  {page==='products'&&<ProductCatalog onEvent={record}/>}
  {page==='settings'&&<>
-  <Title eyebrow="Configuration" title="Business Settings" description="Operating information, delivery fees, and Super Admin Dashboard customization."/>
+  <Title eyebrow="Configuration" title="Business Settings" description="Operating information, delivery fees, and Dashboard customization."/>
   <div className="mgmt-card owner-settings-entry">
    <div className="owner-settings-entry-copy">
     <strong><FiSliders size={16} aria-hidden="true"/> Dashboard Customization</strong>
@@ -1134,8 +1012,8 @@ export default function OwnerOperations({
   </>;
  })()}
  {page==='more'&&<>
-  <Title eyebrow="Owner access" title="All Modules" description="Operational views and business administration."/>
-  <div className="mgmt-more">{[[FiClipboard,'Operations Queue','queue','Operational task execution'],[FiUsers,'Customers','customers','Customer profiles, history & borrowed bottles'],[FiUsers,'Staff Monitoring','staff','Staff workload and activity'],[FiTruck,'Trips & Pickups','collections','Delivery trips and customer pickups'],[PesoIcon,'Cash Remittance','remittance','Verify COD cash handovers from staff'],[FiPackage,'Products & Services','products','Verified station pricing & catalog'],[FiClipboard,'Orders','orders','Order records and gallon label tracking'],[FiPackage,'Inventory & Bottles','inventory','Unique Bottle IDs, stock & dispensers'],[FiCreditCard,'Payments','payments','Cash, GCash, BPI & BDO balances'],[FiSliders,'Payment Settings','payment-settings','Admin QR images & station bank accounts'],[FiUsers,'Employees & Access','employees','Three-role team directory'],[FiSettings,'Settings','settings','Business rules and dashboard customization'],[FiShield,'Audit Logs','audit','Administrative activity history'],[FiAlertTriangle,'Verification','approvals','Digital payment proofs and cash checks']].map(([Icon,title,target,desc])=><button type="button" key={target} onClick={()=>go(target)}><Icon/><strong>{title}</strong><small>{desc}</small></button>)}</div>{demo}
+  <Title eyebrow="Admin access" title="All Modules" description="Operational views and business administration."/>
+  <div className="mgmt-more">{[[FiClipboard,'Operations Queue','queue','Operational task execution'],[FiUsers,'Customers','customers','Customer profiles, history & borrowed bottles'],[FiUsers,'Staff Monitoring','staff','Staff workload and activity'],[FiTruck,'Trips & Pickups','collections','Delivery trips and customer pickups'],[PesoIcon,'Cash Remittance','remittance','Verify COD cash handovers from staff'],[FiPackage,'Products & Services','products','Verified station pricing & catalog'],[FiClipboard,'Orders','orders','Order records and gallon label tracking'],[FiPackage,'Inventory & Bottles','inventory','Unique Bottle IDs, stock & bottle loans'],[FiCreditCard,'Payments','payments','Cash, GCash, BPI & BDO balances'],[FiSliders,'Payment Settings','payment-settings','Admin QR images & station bank accounts'],[FiUsers,'Employees & Access','employees','Three-role team directory'],[FiSettings,'Settings','settings','Business rules and dashboard customization'],[FiShield,'Audit Logs','audit','Administrative activity history'],[FiAlertTriangle,'Payment Verification','approvals','Review GCash and bank references']].map(([Icon,title,target,desc])=><button type="button" key={target} onClick={()=>go(target)}><Icon/><strong>{title}</strong><small>{desc}</small></button>)}</div>{demo}
  </>}
  </>;
 }

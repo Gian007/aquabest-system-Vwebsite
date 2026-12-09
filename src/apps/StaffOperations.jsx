@@ -6,8 +6,10 @@ import {
   FiTarget, FiFilter, FiTrash2, FiList, FiCheckSquare, FiUsers, FiShare2, FiXCircle, FiFileText, FiMessageSquare
 } from 'react-icons/fi';
 import logo from '../assets/AquaBest logo.png';
+import { usePersonalProfile } from '../hooks/usePersonalProfile.js';
 import ManagementHeaderActions from './ManagementHeaderActions.jsx';
 import StaffPOS, { initialStaffSale } from './StaffPOS.jsx';
+import { deliveryQuoteKey } from '../services/deliveryFeeService.js';
 import StaffTripWorkspace from './StaffTripWorkspace.jsx';
 import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
 import DigitalReceiptModal from '../components/DigitalReceiptModal.jsx';
@@ -24,6 +26,7 @@ import {
   subscribeProductCatalog
 } from '../services/productCatalogService.js';
 import { STAFF_DEMO_KEYS, loadStaffDemo, saveStaffDemo } from '../services/staffDemoAdapter.js';
+import { isDispenserAsset } from '../services/supabaseDataAdapter.js';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { useSmartScrollNav } from '../hooks/useSmartScrollNav.js';
 import { useSidebarLayout } from '../hooks/useSidebarLayout.js';
@@ -52,6 +55,7 @@ import {
   matchesHistoryProcessFilter,
   matchesOrderSearch
 } from '../utils/orderStatusWorkflow.js';
+import { buildWelcomeGreeting } from '../utils/portalLabels.js';
 import './managementWeb.css';
 import './staffOperations.css';
 
@@ -207,9 +211,11 @@ const labels = {
 const now = () => new Date().toLocaleString('en-PH');
 const localToday = () => new Date().toLocaleDateString('en-CA');
 
-export default function StaffOperations({ onLogout, staffSession }) {
+export default function StaffOperations({ onLogout, onSessionUpdate, staffSession }) {
   const currentStaffId = staffSession?.username || 'staff';
   const currentUserId = staffSession?.userId || '';
+  const account = usePersonalProfile(currentUserId);
+  const staffDisplayName = account.profile?.name || staffSession?.label || 'Staff';
   const isApiMode = !managementDataAdapter.isDemo;
   const [orders, setOrders] = useState(() => (isApiMode ? [] : read()));
   const [trips, setTrips] = useState(() => (isApiMode ? [] : readTrips()));
@@ -287,7 +293,8 @@ export default function StaffOperations({ onLogout, staffSession }) {
   const batchWarnedRef = useRef(new Set());
   const overdueWarnedRef = useRef(new Set());
   const tripMutationRef = useRef(false);
-  const [lentAssets, setLentAssets] = useState(INITIAL_LENT_ASSETS);
+  const [customers, setCustomers] = useState([]);
+  const [lentAssets, setLentAssets] = useState(() => managementDataAdapter.isDemo ? INITIAL_LENT_ASSETS.filter((asset) => !isDispenserAsset(asset)) : []);
 
   useEffect(() => {
     if (!isApiMode && !saveStaffDemo(STORE_KEY, orders)) setNotice('Browser storage is unavailable; changes may not persist.');
@@ -299,10 +306,18 @@ export default function StaffOperations({ onLogout, staffSession }) {
     const syncFromApi = async () => {
       try {
         const ws = await managementDataAdapter.loadWorkspace();
+        let remittanceByOrder = new Map();
+        try {
+          const shared = await managementDataAdapter.loadCashRemittances();
+          remittanceByOrder = new Map(shared.map(row => [row.order_id, row]));
+        } catch (error) {
+          setNotice(prev => prev || error.message);
+        }
         if (ws?.backendError) {
           setNotice((prev) => prev || `Supabase sync notice: ${ws.backendError}`);
         }
-        if (Array.isArray(ws?.lentAssets)) setLentAssets(ws.lentAssets);
+        if (Array.isArray(ws?.customers)) setCustomers(ws.customers);
+        if (Array.isArray(ws?.lentAssets)) setLentAssets(ws.lentAssets.filter((asset) => !isDispenserAsset(asset)));
         if (Array.isArray(ws?.trips)) {
           const myTrips = staffSession?.employeeId
             ? ws.trips.filter((trip) => trip.assignedEmployeeId === staffSession.employeeId)
@@ -323,30 +338,20 @@ export default function StaffOperations({ onLogout, staffSession }) {
             if (cancelled) stage = 'failed';
             else if (isWalkIn && o.status === 'Completed') stage = 'walkin_completed';
             else if (o.status === 'Delivered') stage = 'delivered';
+            else if (o.status === 'Picked Up') stage = 'picked';
             else if (o.status === 'Completed') stage = isPickup ? 'picked' : 'delivered';
             else if (o.status === 'Out for Delivery') stage = 'out';
-            else if (o.status === 'Ready') stage = isPickup ? 'pickup' : 'ready';
+            else if (o.status === 'Ready') stage = isPickup ? 'pickup' : o.staffTaskKind === 'delivery' ? 'delivery' : 'ready';
             else if (o.status === 'Preparing') stage = 'refilling';
+            else if (o.staffTaskKind === 'collection') stage = Number(o.actualEmptiesCollected) > 0 ? 'collectionTransit' : 'collectionClaimed';
             else if (collectionRequired && ['Pending Confirmation', 'Confirmed'].includes(o.status) && !(Number(o.actualEmptiesCollected) > 0)) stage = 'collection';
             else stage = 'pending';
 
-            // Preserve in-progress local sub-stages while server status still matches
-            let resolvedStage = stage;
-            if (existing) {
-              if (stage === 'collection' && ['collectionClaimed', 'collectionTransit'].includes(existing.stage)) {
-                resolvedStage = existing.stage;
-              } else if (stage === 'ready' && existing.stage === 'delivery') {
-                resolvedStage = existing.stage;
-              }
-            }
-
+            const resolvedStage = stage;
             const assignedStaff = o.assigned && !['Unassigned', 'Station Counter'].includes(o.assigned) ? o.assigned : null;
-            const resolvedClaimedBy =
-              resolvedStage === 'refilling' || resolvedStage === 'out'
-                ? (existing?.claimedBy || (assignedStaff === currentStaffId ? currentStaffId : assignedStaff))
-                : ['collectionClaimed', 'collectionTransit', 'delivery'].includes(resolvedStage)
-                  ? (existing?.claimedBy || currentStaffId)
-                  : null;
+            const resolvedClaimedBy = ['refilling', 'out', 'collectionClaimed', 'collectionTransit', 'delivery'].includes(stage)
+              ? (o.assignedEmployeeId === staffSession?.employeeId ? currentStaffId : assignedStaff)
+              : null;
 
             const isAssignedToMe =
               assignedStaff &&
@@ -371,6 +376,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
               source: o.source,
               service: isWalkIn ? 'Walk-in' : isPickup ? 'Pickup' : 'Delivery',
               collectionRequired,
+              collectedQty: o.actualEmptiesCollected ?? existing?.collectedQty,
               items: o.items || [],
               quantity: (o.items || []).reduce((n, it) => n + (Number(it.quantity) || 0), 0),
               amount: o.amount,
@@ -393,6 +399,10 @@ export default function StaffOperations({ onLogout, staffSession }) {
               createdAtISO: o.created_at || `${o.date}T09:00:00+08:00`,
               createdAt: formatShortTimestamp(o.created_at || o.date),
               stage: resolvedStage,
+              cashCollected: o.actualCashCollected ?? existing?.cashCollected,
+              remittanceId: remittanceByOrder.get(o.id)?.id || null,
+              remittanceReviewNote: remittanceByOrder.get(o.id)?.followup_note || remittanceByOrder.get(o.id)?.review_note || '',
+              remittance: remittanceByOrder.get(o.id)?.status || existing?.remittance,
               claimedBy: resolvedClaimedBy
             };
           });
@@ -410,7 +420,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
       window.removeEventListener('focus', syncFromApi);
       clearInterval(pollId);
     };
-  }, [isApiMode, currentStaffId, currentUserId]);
+  }, [isApiMode, currentStaffId, currentUserId, staffSession?.employeeId]);
   useEffect(() => {
     if (!isApiMode && !saveStaffDemo(TRIPS_KEY, trips)) setNotice('Trip history could not be saved in this browser.');
   }, [trips, isApiMode]);
@@ -569,6 +579,10 @@ export default function StaffOperations({ onLogout, staffSession }) {
     const isCounterDropoffDelivery = isWalkInSource && sale.service === 'Drop-off for Delivery';
     const isCounterDropoffPickup = isWalkInSource && sale.service === 'Drop-off for Later Pickup';
     const collectionRequired = !isWalkInSource && sale.service === 'Collect & Return (Same Bottles)';
+    if (isApiMode && !isInstantWalkIn && !isCounterDropoffPickup && sale.deliveryQuoteKey !== deliveryQuoteKey(sale)) {
+      setNotice('Confirm the address and get a station delivery fee before saving.');
+      return;
+    }
     if (collectionRequired && sale.ownership !== 'own') {
       setNotice('Collect & Return requires customer-owned gallons.');
       return;
@@ -606,6 +620,9 @@ export default function StaffOperations({ onLogout, staffSession }) {
           ? 'Drop-off for Delivery'
           : (sale.service === 'Drop-off for Later Pickup' ? 'Drop-off for Later Pickup' : sale.service);
       const res = await managementDataAdapter.createOrder({
+        id: sale.orderId,
+        latitude: sale.latitude,
+        longitude: sale.longitude,
         customer: sale.customer.trim() || (isInstantWalkIn ? 'Walk-in Customer' : 'Station Customer'),
         phone: (sale.phone || '').trim(),
         address: isInstantWalkIn ? '' : (sale.address || '').trim(),
@@ -823,21 +840,25 @@ export default function StaffOperations({ onLogout, staffSession }) {
     }
   };
 
-  const claimCollections = () => {
+  const acknowledgeClaim = async (ids, kind) => {
+    if (!isApiMode) return true;
+    try {
+      await managementDataAdapter.claimOrderTasks(ids, kind);
+      return true;
+    } catch (err) {
+      setNotice(err?.message || 'Could not claim the selected tasks.');
+      return false;
+    }
+  };
+
+  const claimCollections = async () => {
     if (!online) {
       setNotice('Offline Mode — Shared queues are read-only to prevent double-claims. Complete your claimed My Tasks instead.');
       return;
     }
     const valid = collection.filter((o) => selectedCollection.includes(o.id)).map((o) => o.id);
-    if (!valid.length) return;
+    if (!valid.length || !(await acknowledgeClaim(valid, 'collection'))) return;
     update(valid, { stage: 'collectionClaimed', claimedBy: currentStaffId, collectedBy: currentStaffId, collectionClaimedAt: now() }, `${valid.length} collection task(s) added to My Tasks.`);
-    if (isApiMode) {
-      valid.forEach((oid) =>
-        managementDataAdapter.updateOrder(oid, { status: 'Confirmed', assigned: currentStaffId }).catch((err) => {
-          setNotice(`Could not sync collection claim ${oid}: ${err?.message || 'Supabase error'}`);
-        })
-      );
-    }
     setSelectedCollection([]);
   };
 
@@ -896,12 +917,13 @@ export default function StaffOperations({ onLogout, staffSession }) {
     setCollectionError('');
   };
 
-  const claimRefill = (id) => {
+  const claimRefill = async (id) => {
     if (!online) {
       setNotice('Offline Mode — Shared queues are read-only to prevent double-claims.');
       return;
     }
     const targetOrder = orders.find((o) => o.id === id);
+    if (!targetOrder || !(await acknowledgeClaim([id], 'refill'))) return;
     update([id], { stage: 'refilling', claimedBy: currentStaffId, refillClaimedAt: now(), refillClaimedAtMS: Date.now() }, 'Refill task added to My Tasks (15m reminder active).');
     triggerHaptic('medium');
     if (targetOrder) {
@@ -909,11 +931,6 @@ export default function StaffOperations({ onLogout, staffSession }) {
         setNotice(warnMsg);
         notify(warnMsg);
         triggerHaptic('warning');
-      });
-    }
-    if (isApiMode) {
-      managementDataAdapter.updateOrder(id, { status: 'Preparing', assigned: currentStaffId }).catch((err) => {
-        setNotice(`Could not sync refill claim ${id}: ${err?.message || 'Supabase error'}`);
       });
     }
   };
@@ -939,34 +956,32 @@ export default function StaffOperations({ onLogout, staffSession }) {
         : `Refill completed. Order moved to ${o.service === 'Pickup' ? 'Pickup' : 'Delivery'} queue.`
     );
   };
-  const claimDelivery = () => {
+  const claimDelivery = async () => {
     if (!online) {
       setNotice('Offline Mode — Shared queues are read-only to prevent double-claims.');
       return;
     }
     const valid = ready.filter((o) => selected.includes(o.id)).map((o) => o.id);
-    if (!valid.length) return;
+    if (!valid.length || !(await acknowledgeClaim(valid, 'delivery'))) return;
     update(valid, { stage: 'delivery', claimedBy: currentStaffId, deliveryClaimedAt: now() }, `${valid.length} delivery order(s) added to My Tasks.`);
-    if (isApiMode) {
-      valid.forEach((oid) =>
-        managementDataAdapter.updateOrder(oid, { status: 'Ready', assigned: currentStaffId }).catch((err) => {
-          setNotice(`Could not sync delivery claim ${oid}: ${err?.message || 'Supabase error'}`);
-        })
-      );
-    }
     show('tasks');
   };
-  const completePickup = (id) => {
+  const completePickup = async (id) => {
     if (!online) {
-      setNotice('Offline Mode — Shared pickup queue is read-only until internet reconnects.');
+      setNotice('Reconnect before confirming a shared pickup.');
       return;
     }
-    update([id], { stage: 'picked', releasedBy: currentStaffId, releasedAt: now() }, `Drop-off pickup ${id} confirmed.`);
-    if (!managementDataAdapter.isDemo) {
-      managementDataAdapter.updateOrder(id, { status: 'Completed', assigned: currentStaffId }).catch((err) => {
-        setNotice(`Could not sync pickup ${id}: ${err?.message || 'Supabase error'}`);
-      });
+    if (isApiMode) {
+      try {
+        await managementDataAdapter.completeMyTaskWithOfflineSupport({
+          client_event_id: makeClientEventId('pickup', id), type: 'pickup_complete', orderId: id, requireOnline: true
+        });
+      } catch (error) {
+        setNotice(error.message);
+        return;
+      }
     }
+    update([id], { stage: 'picked', releasedBy: currentStaffId, releasedAt: now() }, 'Pickup ' + id + ' confirmed.');
   };
   const dispatchDeliveries = async (ids) => {
     const valid = orders.filter((o) => ids.includes(o.id) && o.stage === 'delivery' && o.claimedBy === currentStaffId).map((o) => o.id);
@@ -1033,6 +1048,10 @@ export default function StaffOperations({ onLogout, staffSession }) {
     }
   };
   const openCancelOrder = (id) => {
+    if (isApiMode) {
+      setNotice('Report a failed visit to return the stop for station review. Cancellation after dispatch needs supervisor review.');
+      return;
+    }
     setCancelTargetId(id);
     setCancelReason(DEFAULT_CANCEL_REASON);
     setCancelNote('');
@@ -1202,7 +1221,19 @@ export default function StaffOperations({ onLogout, staffSession }) {
     }
   };
 
-  const submitRemittance = (id) => {
+  const submitRemittance = async (id) => {
+    if (isApiMode) {
+      try {
+        const row = await managementDataAdapter.submitCashRemittance(id);
+        setOrders(previous => previous.map(order => order.id === id
+          ? { ...order, remittanceId: row.id, remittance: row.status } : order));
+        setNotice('Cash remittance saved for supervisor review.');
+        return;
+      } catch (error) {
+        setNotice(error.message);
+        return;
+      }
+    }
     update([id], { remittance: 'Submitted to Manager', remittanceSubmittedAt: now() }, `COD cash remittance submitted to Manager for ${id}.`);
   };
 
@@ -1275,7 +1306,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
 
   const title =
     ({
-      home: 'Operations Dashboard',
+      home: 'Dashboard',
       queue: 'Operations Queue',
       tasks: 'My Tasks',
       history: 'Completed History',
@@ -1372,14 +1403,16 @@ export default function StaffOperations({ onLogout, staffSession }) {
             <img src={logo} alt="AquaBest" />
             <span className="mgmt-brand-label">
               <small>Milan Residenze Station</small>
-              <strong>Staff Operations</strong>
+              <strong>Staff</strong>
             </span>
           </button>
           <div className="mgmt-header-end">
             <div className="staffapp-header-alerts">
               <ManagementHeaderActions
-                name={staffSession?.label || 'Staff / Operations'}
-                roleLabel="Staff Operations"
+                account={account}
+                name={staffDisplayName}
+                roleLabel="Staff"
+                onProfileUpdated={onSessionUpdate}
                 unreadCount={notificationUnread}
                 onNotifications={() => setNotificationOpen((v) => !v)}
               />
@@ -1605,7 +1638,11 @@ export default function StaffOperations({ onLogout, staffSession }) {
           <div className="staffapp-title">
             <div>
               <h1>{title}</h1>
-              <p>Walk-in counter sales, refills, deliveries &amp; drop-off pickups</p>
+              <p>
+                {page === 'home'
+                  ? `${buildWelcomeGreeting(staffDisplayName, 'staff')} · Walk-in counter sales, refills, deliveries & drop-off pickups`
+                  : 'Walk-in counter sales, refills, deliveries & drop-off pickups'}
+              </p>
             </div>
           </div>
           {notice && (
@@ -1849,6 +1886,11 @@ export default function StaffOperations({ onLogout, staffSession }) {
                   onIssue={reportDeliveryIssue}
                   onCancelOrder={openCancelOrder}
                   onSubmitRemittance={submitRemittance}
+                  onRemittanceFollowup={isApiMode ? async (order, action, reason) => {
+                    const row = await managementDataAdapter.recordRemittanceFollowup(order.remittanceId, order.remittance, action, reason);
+                    setOrders(previous => previous.map(item => item.id === order.id
+                      ? { ...item, remittance: row.status, remittanceReviewNote: row.followup_note } : item));
+                  } : undefined}
                   onOpenMap={setMapOrder}
                   onViewReceipt={setReceiptOrder}
                   requestedTab={requestedTasksTab}
@@ -1983,7 +2025,7 @@ export default function StaffOperations({ onLogout, staffSession }) {
             />
           )}
 
-          {page === 'customers' && <CustomerDirectory orders={orders} lentAssets={lentAssets} />}
+          {page === 'customers' && <CustomerDirectory customers={customers} orders={orders} lentAssets={lentAssets} readOnly />}
 
           {page === 'more' && (
             <div className="staffapp-more">

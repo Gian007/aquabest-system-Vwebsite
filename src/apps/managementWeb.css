@@ -370,3 +370,10 @@
 @media(max-width:849px){
  .mgmt-body{padding-bottom:max(164px,calc(128px + env(safe-area-inset-bottom,0px)))}
 }
+
+.payment-verification-row, .payment-verification-toolbar { flex-wrap: wrap; gap: 12px; }
+.payment-verification-toolbar { display: flex; align-items: center; justify-content: space-between; margin-block-end: 12px; }
+.payment-verification-toolbar label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.payment-verification-toolbar input { min-height: 38px; padding-inline: 8px; color: var(--a-navy); background: var(--a-card, Canvas); border: 1px solid var(--a-line); border-radius: 8px; color-scheme: light dark; }
+.payment-verification-row > div { min-width: 0; }
+.payment-verification-reference { overflow-wrap: anywhere; font-size: 13px; }

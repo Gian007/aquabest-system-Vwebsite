@@ -93,7 +93,7 @@ function drawHeaderAndFooter(doc, reportPeriod) {
 // 1. FINANCIAL SUMMARY PDF (Strictly 1 A4 Portrait Page)
 // -------------------------------------------------------------
 export function createFinancialSummaryDoc(data, logoBase64 = null) {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   const margin = 12;
   const contentWidth = 210 - margin * 2; // 186mm
   let y = 13;
@@ -157,6 +157,7 @@ export function createFinancialSummaryDoc(data, logoBase64 = null) {
   const summaryRows = [
     ['Gross Sales', 'Non-cancelled recorded orders in period', formatCurrency(data.grossSales)],
     ['Verified Collected', 'Orders explicitly marked Paid', formatCurrency(data.verifiedCollected)],
+    ...(Number.isFinite(data.recordedCredits) ? [['Recorded Refunds and Credits', 'Manual decisions recorded during this report period', formatCurrency(data.recordedCredits)]] : []),
     ['Outstanding Receivables', 'Orders explicitly marked Unpaid', formatCurrency(data.outstandingBalance)],
     ['Recorded Expenses', 'All active station expenses in period', formatCurrency(data.recordedExpenses)],
     ['Paid Expenses', 'Active expenses explicitly marked Paid', formatCurrency(data.paidExpenses)],
@@ -268,14 +269,15 @@ export function createFinancialSummaryDoc(data, logoBase64 = null) {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.5);
   doc.setTextColor(...PDF_COLORS.navy);
-  doc.text('IMPORTANT FINANCIAL & DEMO DATA NOTES', margin + 3, disclaimerY + 4.5);
+  doc.text('FINANCIAL DATA NOTES', margin + 3, disclaimerY + 4.5);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7);
   doc.setTextColor(...PDF_COLORS.muted);
   doc.text(
-    '• Collections After Paid Expenses is a cash-flow indicator (Verified Collected minus Paid Expenses), not verified net profit.\n' +
-    '• DEMO REPORT: Figures are based on local session records and manually recorded payment statuses; they are not server-verified.',
+    '• Collections After Paid Expenses is a cash-flow indicator based on verified collections and paid expenses.\n' +
+    (data.sourceMode === 'supabase' ? '• SOURCE: AquaBest records loaded from Supabase for the report period.'
+      : '• DEMO REPORT: Figures are from synthetic local session records.'),
     margin + 3,
     disclaimerY + 9,
     { maxWidth: contentWidth - 6, lineHeightFactor: 1.35 }
@@ -310,7 +312,7 @@ export async function generateFinancialSummaryPDF(data) {
 // 2. COMPLETE FINANCIAL REPORT PDF (Multi-Page Content-Driven)
 // -------------------------------------------------------------
 export function createCompleteFinancialReportDoc(data, logoBase64 = null) {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   const margin = 12;
   const contentWidth = 210 - margin * 2; // 186mm
   const tableMargin = { top: 15, bottom: 16, left: margin, right: margin };
@@ -364,7 +366,7 @@ export function createCompleteFinancialReportDoc(data, logoBase64 = null) {
   doc.text('REPORT SOURCE:', margin + 102, y + 5);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(...PDF_COLORS.navy);
-  doc.text('Demo / Local Session Records', margin + 132, y + 5);
+  doc.text(data.sourceMode === 'supabase' ? 'AquaBest Supabase Records' : 'Demo / Local Session Records', margin + 132, y + 5);
 
   y += 18;
 
@@ -378,6 +380,7 @@ export function createCompleteFinancialReportDoc(data, logoBase64 = null) {
   const execRows = [
     ['Gross Sales (Non-Cancelled Orders)', formatCurrency(data.grossSales)],
     ['Verified Collected (Explicitly Paid Orders)', formatCurrency(data.verifiedCollected)],
+    ...(Number.isFinite(data.recordedCredits) ? [['Recorded Refunds and Credits', formatCurrency(data.recordedCredits)]] : []),
     ['Outstanding Receivables (Explicitly Unpaid Orders)', formatCurrency(data.outstandingBalance)],
     ['Unrecorded Order Payment Status', formatCurrency(data.unknownPaymentBalance || 0)],
     ['Recorded Station Expenses (Active Total)', formatCurrency(data.recordedExpenses)],
@@ -731,9 +734,8 @@ export function createCompleteFinancialReportDoc(data, logoBase64 = null) {
   doc.setFontSize(7.5);
   doc.setTextColor(...PDF_COLORS.muted);
   doc.text(
-    'DEMO REPORT — figures are based on local session records and manually recorded payment statuses. ' +
-    'They are not independently verified by a production server. Cancelled orders are excluded from financial totals, ' +
-    'voided expenses are excluded from active expense totals, and Collections After Paid Expenses is a cash-flow indicator rather than verified net profit.',
+    (data.sourceMode === 'supabase' ? 'SOURCE: AquaBest records loaded from Supabase. ' : 'DEMO REPORT: Figures are from synthetic local session records. ') +
+    'Order totals exclude cancelled orders. Active expense totals exclude voided expenses. Collections After Paid Expenses is a cash-flow indicator.',
     margin,
     y,
     { maxWidth: contentWidth, lineHeightFactor: 1.35 }

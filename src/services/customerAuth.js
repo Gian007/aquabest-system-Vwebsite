@@ -1,4 +1,5 @@
-import { formatSupabaseError, supabase, supabaseConfigured } from './supabaseClient.js';
+import { authFeedback, isAccountExistenceResponse } from './authFeedback.js';
+import { supabase, supabaseConfigured } from './supabaseClient.js';
 
 export const CUSTOMER_ACCOUNTS_STORAGE_KEY = 'aquabest-customer-accounts-v1';
 export const CUSTOMER_SESSION_STORAGE_KEY = 'aquabest-customer-session-v1';
@@ -6,10 +7,44 @@ export const CUSTOMER_SESSION_STORAGE_KEY = 'aquabest-customer-session-v1';
 export const normalizeEmail = (value) => String(value ?? '').trim().toLowerCase();
 export const isValidEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalizeEmail(value));
 
+export function isDemoCustomerMode() {
+  const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
+  return !supabaseConfigured && env.MODE === 'demo' && env.VITE_DATA_MODE === 'demo';
+}
+
+export const DEMO_CUSTOMER_PROFILE = Object.freeze({
+  id: 'demo-customer-001',
+  customerRecordId: 'CUST-DEMO-MARIA',
+  firstName: 'Maria Clara',
+  lastName: 'Santos',
+  suffix: '',
+  fullName: 'Maria Clara Santos',
+  email: 'demo.customer@aquabest.local',
+  phone: '09171234567',
+  gallonLabel: 'T9-508',
+  address: {
+    locationType: 'milan',
+    tower: 'Tower 9',
+    floorNo: '5F',
+    unitNo: '508',
+    businessName: '',
+    buildingArea: '',
+    deliveryInstructions: 'Leave with lobby concierge if unavailable',
+    street: 'Milan Residenze Tower 9, Floor 5F, Unit 508',
+    barangay: 'Fairview',
+    city: 'Quezon City',
+    landmark: 'Near Main Gate',
+    latitude: 14.733611,
+    longitude: 121.059806
+  },
+  emailVerified: true,
+  verifiedAt: '2026-12-01T08:00:00.000Z'
+});
+
 function requireSupabaseEmailAuth(forceLocal) {
-  if (forceLocal) return;
+  if (forceLocal || isDemoCustomerMode()) return;
   if (!supabaseConfigured || !supabase) {
-    throw new Error('Email verification is unavailable because Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, then rebuild the app.');
+    throw new Error('AquaBest accounts require a connected Supabase environment. Open the staging preview or contact your administrator.');
   }
 }
 
@@ -178,34 +213,6 @@ function readLocalSession(customStorage) {
   }
 }
 
-function friendlyError(error, context = 'auth') {
-  const msg = String(error?.message || '').toLowerCase();
-  // Never hide API key, CORS, network, or server configuration errors behind generic auth copy
-  if (msg.includes('api key') || msg.includes('apikey') || msg.includes('failed to fetch') || msg.includes('network')) {
-    return formatSupabaseError(error, `supabase:${context}`);
-  }
-  if (error?.status === 429 || msg.includes('rate limit') || msg.includes('over_email_send_rate_limit')) {
-    return `Too many requests (${error?.message || 'rate limited'}). Please wait a minute and try again.`;
-  }
-  if (
-    msg.includes('invalid login') ||
-    msg.includes('invalid credentials') ||
-    (context === 'signin' && Number(error?.status || error?.statusCode || 0) === 400)
-  ) {
-    return 'Invalid email or password';
-  }
-  if (msg.includes('email not confirmed')) {
-    return 'Your email address is not verified yet. Check your inbox or resend your verification email.';
-  }
-  if (msg.includes('already registered') || msg.includes('already exists')) {
-    return 'An account with this email already exists. Please sign in instead.';
-  }
-  if (context === 'verify' && (msg.includes('expired') || msg.includes('otp') || msg.includes('token'))) {
-    return `That verification code is invalid or expired (${error?.message || 'invalid token'}). Request a new one.`;
-  }
-  return formatSupabaseError(error, `supabase:${context}`);
-}
-
 async function syncSupabaseCustomerProfile(user, fallbackProfile) {
   if (!supabase || !user?.id) return fallbackProfile;
   try {
@@ -234,27 +241,10 @@ async function syncSupabaseCustomerProfile(user, fallbackProfile) {
         .maybeSingle();
       if (created?.id) {
         customerRecordId = created.id;
-        if (fallbackProfile.address?.street) {
-          const addrPayload = {
-            customer_id: customerRecordId,
-            label: 'Home',
-            street: fallbackProfile.address.street,
-            barangay: fallbackProfile.address.barangay || 'Fairview',
-            city: fallbackProfile.address.city || 'Quezon City',
-            landmark: fallbackProfile.address.landmark || '',
-            ...(fallbackProfile.address.latitude != null && fallbackProfile.address.longitude != null
-              ? {
-                  latitude: fallbackProfile.address.latitude,
-                  longitude: fallbackProfile.address.longitude
-                }
-              : {}),
-            is_default: true
-          };
-          const { error: addrErr } = await supabase.from('customer_addresses').insert(addrPayload);
-          if (addrErr && /latitude|longitude|column/i.test(String(addrErr.message || ''))) {
-            const { latitude: _lat, longitude: _lng, ...legacyAddr } = addrPayload;
-            await supabase.from('customer_addresses').insert(legacyAddr);
-          }
+        if (fallbackProfile.address?.street && user.email_confirmed_at) {
+          await supabase.rpc('save_default_customer_address', {
+            p_address: { ...fallbackProfile.address, gallonLabel: fallbackProfile.gallonLabel }
+          });
         }
       }
     } else {
@@ -268,8 +258,20 @@ async function syncSupabaseCustomerProfile(user, fallbackProfile) {
       }
     }
 
+    const { data: savedAddress } = customerRecordId
+      ? await supabase.from('customer_addresses').select('*').eq('customer_id', customerRecordId)
+        .eq('is_default', true).order('created_at').order('id').limit(1).maybeSingle()
+      : {};
     return {
       ...fallbackProfile,
+      ...(savedAddress ? { gallonLabel: savedAddress.gallon_label || '', address: {
+        street: savedAddress.street, barangay: savedAddress.barangay, city: savedAddress.city,
+        landmark: savedAddress.landmark, latitude: savedAddress.latitude, longitude: savedAddress.longitude,
+        locationType: savedAddress.location_type || 'other', tower: savedAddress.tower || '',
+        floorNo: savedAddress.floor_no || '', unitNo: savedAddress.unit_no || '',
+        businessName: savedAddress.business_name || '', buildingArea: savedAddress.building_area || '',
+        deliveryInstructions: savedAddress.delivery_instructions || ''
+      } } : {}),
       firstName: existing?.first_name || fallbackProfile.firstName || '',
       lastName: existing?.last_name || fallbackProfile.lastName || '',
       suffix: existing?.suffix || fallbackProfile.suffix || '',
@@ -347,11 +349,10 @@ export async function signUpCustomer(
         }
       }
     });
-    if (error) throw new Error(friendlyError(error, 'signup'));
-    // With email confirmation enabled, Supabase may return an obfuscated user
-    // rather than an error for an address that is already registered.
-    if (Array.isArray(data.user?.identities) && data.user.identities.length === 0) {
-      throw new Error('An account with this email is already registered. Sign in instead.');
+    if (error && !isAccountExistenceResponse(error)) throw new Error(authFeedback(error, 'signup'));
+    // Keep the same public verification flow for duplicate and new addresses.
+    if (error || !data?.session) {
+      return { customer: { email: cleanEmail }, requiresVerification: true, mode: 'supabase' };
     }
     const verified = Boolean(data.user?.email_confirmed_at);
     let profile = {
@@ -414,9 +415,10 @@ export async function signInCustomer({ email, password }, { storage, forceLocal 
   if (!isValidEmail(cleanEmail)) throw new Error('Enter a valid email address.');
   if (!password) throw new Error('Enter your password.');
 
+  requireSupabaseEmailAuth(forceLocal);
   if (supabaseConfigured && supabase && !forceLocal) {
     const { data, error } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
-    if (error) throw new Error(friendlyError(error, 'signin'));
+    if (error) throw new Error(authFeedback(error, 'signin'));
     const meta = data.user?.user_metadata || {};
     let profile = {
       id: data.user.id,
@@ -437,7 +439,11 @@ export async function signInCustomer({ email, password }, { storage, forceLocal 
   }
 
   const accounts = readLocalAccounts(storage);
-  const found = accounts.find((a) => normalizeEmail(a.email) === cleanEmail);
+  let found = accounts.find((a) => normalizeEmail(a.email) === cleanEmail);
+  if (!found && isDemoCustomerMode() && cleanEmail === normalizeEmail(DEMO_CUSTOMER_PROFILE.email) && password === 'Demo1234!') {
+    const profile = loginDemoCustomer({ storage });
+    return { customer: profile, requiresVerification: false, localVerificationCode: null, mode: 'local' };
+  }
   if (!found || found.passwordHash !== simpleHash(cleanEmail, password)) {
     throw new Error('Invalid email or password');
   }
@@ -462,8 +468,10 @@ export async function verifyCustomerEmail({ email, code }, { storage, forceLocal
 
   if (supabaseConfigured && supabase && !forceLocal) {
     const { data, error } = await supabase.auth.verifyOtp({ email: cleanEmail, token: cleanCode, type: 'signup' });
-    if (error) throw new Error(friendlyError(error, 'verify'));
-    const current = readLocalSession(storage);
+    if (error) throw new Error(authFeedback(error, 'verify'));
+    const sessionProfile = readLocalSession(storage);
+    const current = sessionProfile?.id === data.user?.id ? sessionProfile : null;
+    const metadata = data.user?.user_metadata || {};
     let verifiedProfile = {
       ...(current || {
         id: data.user?.id,
@@ -472,8 +480,9 @@ export async function verifyCustomerEmail({ email, code }, { storage, forceLocal
         firstName: data.user?.user_metadata?.first_name || '',
         lastName: data.user?.user_metadata?.last_name || '',
         suffix: data.user?.user_metadata?.suffix || '',
-        phone: '',
-        address: { street: '', barangay: 'Fairview', city: 'Quezon City', landmark: '' }
+        phone: metadata.phone || '',
+        gallonLabel: metadata.gallon_label || '',
+        address: metadata.address || { street: '', barangay: 'Fairview', city: 'Quezon City', landmark: '' }
       }),
       emailVerified: true,
       verifiedAt: new Date().toISOString()
@@ -519,7 +528,7 @@ export async function resendVerificationEmail(email, { storage, forceLocal = fal
 
   if (supabaseConfigured && supabase && !forceLocal) {
     const { error } = await supabase.auth.resend({ type: 'signup', email: cleanEmail });
-    if (error) throw new Error(friendlyError(error, 'resend'));
+    if (error && !isAccountExistenceResponse(error)) throw new Error(authFeedback(error, 'resend'));
     return { sent: true, mode: 'supabase', sentAt: new Date().toISOString() };
   }
 
@@ -539,8 +548,32 @@ export async function resendVerificationEmail(email, { storage, forceLocal = fal
   };
 }
 
+export function loginDemoCustomer({ storage } = {}) {
+  if (!isDemoCustomerMode()) {
+    throw new Error('Demo customer sign-in is only available in local demo mode.');
+  }
+  const accounts = readLocalAccounts(storage);
+  let existing = accounts.find((a) => normalizeEmail(a.email) === normalizeEmail(DEMO_CUSTOMER_PROFILE.email));
+  if (!existing) {
+    existing = {
+      ...DEMO_CUSTOMER_PROFILE,
+      passwordHash: simpleHash(DEMO_CUSTOMER_PROFILE.email, 'Demo1234!'),
+      verificationCode: null,
+      createdAt: DEMO_CUSTOMER_PROFILE.verifiedAt
+    };
+    writeLocalAccounts([existing, ...accounts], storage);
+  }
+  const profile = toPublicProfile(existing);
+  writeLocalSession(profile, storage);
+  return profile;
+}
+
 export function getCustomerSession({ storage } = {}) {
   return readLocalSession(storage);
+}
+
+export function clearCustomerSession({ storage } = {}) {
+  writeLocalSession(null, storage);
 }
 
 export async function signOutCustomer({ storage } = {}) {
@@ -613,39 +646,10 @@ export async function updateCustomerAddress(
   });
 
   if (supabaseConfigured && supabase && !forceLocal) {
-    try {
-      await supabase.auth.updateUser({
-        data: {
-          gallon_label: cleanLabel,
-          address: nextAddress
-        }
-      });
-      if (customer.customerRecordId) {
-        const addrPayload = {
-          street: cleanStreet,
-          barangay: cleanBarangay,
-          city: cleanCity,
-          landmark: cleanLandmark,
-          gallon_label: cleanLabel,
-          ...(hasCoords ? { latitude: nextAddress.latitude, longitude: nextAddress.longitude } : { latitude: null, longitude: null })
-        };
-        const { error: updErr } = await supabase
-          .from('customer_addresses')
-          .update(addrPayload)
-          .eq('customer_id', customer.customerRecordId)
-          .eq('is_default', true);
-        if (updErr && /latitude|longitude|column/i.test(String(updErr.message || ''))) {
-          const { latitude: _lat, longitude: _lng, ...legacyAddr } = addrPayload;
-          await supabase
-            .from('customer_addresses')
-            .update(legacyAddr)
-            .eq('customer_id', customer.customerRecordId)
-            .eq('is_default', true);
-        }
-      }
-    } catch {
-      // Retain local session update safely if offline
-    }
+    const { data, error } = await supabase.rpc('save_default_customer_address', {
+      p_address: { ...nextAddress, gallonLabel: cleanLabel }
+    });
+    if (error || !data?.id) throw new Error(error?.message || 'The server did not acknowledge the saved address.');
   } else {
     const accounts = readLocalAccounts(storage);
     const nextAccounts = accounts.map((a) =>
@@ -677,21 +681,12 @@ export async function updateCustomerProfile(
   if (supabaseConfigured && supabase && !forceLocal) {
     const { data: userResult, error: userError } = await supabase.auth.getUser();
     if (userError || !userResult?.user?.id) throw new Error('Sign in again before updating your account.');
-    const { data, error } = await supabase
-      .from('customers')
-      .update({
-        first_name: cleanFirstName,
-        last_name: cleanLastName,
-        suffix: cleanSuffix || null,
-        phone: cleanPhone,
-        updated_at: new Date().toISOString()
-      })
-      .eq('auth_user_id', userResult.user.id)
-      .select('id')
-      .maybeSingle();
-    if (error) throw new Error(formatSupabaseError(error, 'customers'));
-    if (!data?.id) throw new Error('Your customer profile was not found. Sign out and sign in again, then retry.');
-    id = data.id;
+    const { data, error } = await supabase.rpc('save_my_account_details', {
+      p_name: null, p_first: cleanFirstName, p_last: cleanLastName, p_suffix: cleanSuffix, p_phone: cleanPhone
+    });
+    if (error) throw new Error('Could not save your profile details. Check your connection or sign in again and retry.');
+    if (!data?.account_id || data.role !== 'customer') throw new Error('Your customer profile was not found.');
+    id = data.account_id;
   } else {
     const accounts = readLocalAccounts(storage);
     const index = accounts.findIndex((account) => normalizeEmail(account.email) === normalizeEmail(customer.email));
@@ -720,6 +715,7 @@ export async function requestCustomerPasswordReset(email, { forceLocal = false }
   const cleanEmail = normalizeEmail(email);
   if (!isValidEmail(cleanEmail)) throw new Error('Enter a valid email address.');
 
+  requireSupabaseEmailAuth(forceLocal);
   if (supabaseConfigured && supabase && !forceLocal) {
     const redirectTo =
       typeof window !== 'undefined'
@@ -729,12 +725,7 @@ export async function requestCustomerPasswordReset(email, { forceLocal = false }
       cleanEmail,
       redirectTo ? { redirectTo } : undefined
     );
-    if (error) {
-      if (Number(error?.status || 0) === 429 || /rate limit/i.test(String(error?.message || ''))) {
-        throw new Error('Too many reset requests. Please wait a minute and try again.');
-      }
-      throw new Error('Could not send password reset email right now. Please try again shortly.');
-    }
+    if (error && !isAccountExistenceResponse(error)) throw new Error(authFeedback(error, 'recovery'));
     return { sent: true, email: cleanEmail, mode: 'supabase' };
   }
 
@@ -745,11 +736,14 @@ export async function completeCustomerPasswordRecovery(newPassword, { email = ''
   const strength = validatePasswordStrength(newPassword);
   if (!strength.valid) throw new Error(`Password requirements: ${strength.errors.join(', ')}.`);
 
+  requireSupabaseEmailAuth(forceLocal);
   if (supabaseConfigured && supabase && !forceLocal) {
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     if (error) {
-      throw new Error(error?.message || 'Reset link expired or invalid. Request a new password reset email.');
+      throw new Error(authFeedback(error, 'reset'));
     }
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    writeLocalSession(null, storage);
     return { updated: true, mode: 'supabase' };
   }
 

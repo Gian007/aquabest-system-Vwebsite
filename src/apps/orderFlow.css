@@ -103,3 +103,16 @@
 .saved-order-amount-row strong { font-size: 14px; font-weight: 800; color: #122b59; }
 @media (max-width: 390px) { .order-panel { padding: 12px; } .bottle-row { padding: 8px; gap: 6px; } .bottle-thumbnail { flex-basis: 46px; width: 46px; } .bottle-qty button { width: 30px; } }
 @media (min-width: 768px) { .bottle-thumbnail { width: 82px; height: 85px; flex-basis: 82px; } .order-panel { padding: 24px; } .bottle-qty button { width: 42px; height: 42px; } }
+
+.order-payment-reference { display: grid; justify-items: start; gap: 8px; margin-block: 12px; max-width: 100%; }
+.order-payment-reference p { margin: 0; overflow-wrap: anywhere; }
+.order-payment-reference-field { display: grid; gap: 6px; width: min(100%, 24rem); }
+.order-payment-reference-field input { min-width: 0; }
+.order-payment-reference-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.order-payment-reference .btn { width: auto; padding-inline: 14px; }
+
+.ab-financial-review { margin-block: 12px; min-width: 0; overflow-wrap: anywhere; }
+.ab-financial-review summary { cursor: pointer; padding-block: 8px; font-weight: 700; }
+.ab-financial-review label { display: grid; gap: 5px; }
+.ab-financial-review form { display: grid; gap: 8px; margin-block: 8px; }
+.ab-financial-review :is(input, select, textarea) { width: 100%; min-height: 38px; }

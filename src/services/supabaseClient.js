@@ -58,6 +58,28 @@ export function formatSupabaseError(error, context = '') {
   return `${prefix}${tagPart}${rawMessage}${details}${hint}`;
 }
 
+export function formatUserFacingSupabaseError(error, context = '') {
+  if (!error) return 'Something went wrong while communicating with the station server. Please retry.';
+  const raw = typeof error === 'string' ? error : (error.message || error.error_description || String(error));
+  const code = typeof error === 'object' ? (error.code || error.error_code || '') : '';
+  if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+    console.warn(`[AquaBest:${context || 'supabase'}]`, code || 'ERR', raw.slice(0, 240));
+  }
+  if (code === '42501' || /row-level security|permission denied/i.test(raw)) {
+    return 'Your account does not have permission for this action, or your session has expired. Sign in again and retry.';
+  }
+  if (code === 'PGRST205' || code === '42703' || /does not exist|schema cache/i.test(raw)) {
+    return 'Some station records could not sync because a server schema update is pending. Contact the station administrator.';
+  }
+  if (code === '23514' || /check constraint/i.test(raw)) {
+    return 'The submitted values did not match station validation rules. Review your entry and try again.';
+  }
+  if (/failed to fetch|network|timeout|abort/i.test(raw)) {
+    return 'Could not reach the station server. Check your internet connection and retry.';
+  }
+  return 'Could not complete this request right now. Please refresh and try again.';
+}
+
 export async function checkSupabaseReachable(timeoutMs = 4500) {
   if (!supabaseConfigured) return false;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;

@@ -22,8 +22,10 @@
     display: none;
   }
 
-  /* 1. Docked full-height grouped collapsible sidebar rail + comfortable header spacing */
-  .mgmt .mgmt-header {
+  /* 1. Docked full-height grouped collapsible sidebar rail + comfortable header spacing
+     Standardized across Admin, Manager, AND Staff portals (UI-01). */
+  .mgmt .mgmt-header,
+  .staffapp .mgmt-header {
     padding: 15px 28px;
   }
 
@@ -34,19 +36,24 @@
     gap: 20px;
   }
 
-  .mgmt .mgmt-header-end {
+  .mgmt .mgmt-header-end,
+  .staffapp .mgmt-header-end {
     gap: 12px;
   }
 
-  .mgmt .mgmt-header-actions {
+  .mgmt .mgmt-header-actions,
+  .staffapp .mgmt-header-actions {
     gap: 10px;
   }
 
-  .mgmt .mgmt-header-logout {
+  .mgmt .mgmt-header-logout,
+  .staffapp .mgmt-header-logout {
     padding: 0 15px;
   }
 
-  .mgmt:not(.staffapp) .mgmt-body {
+  .mgmt .mgmt-body,
+  .staffapp .mgmt-body,
+  .staffapp .mgmt-body.staffapp-body {
     max-width: none;
     margin: 0;
     padding: 0;
@@ -54,7 +61,9 @@
     align-items: stretch;
   }
 
-  .mgmt:not(.staffapp) .mgmt-sidebar {
+  .mgmt .mgmt-sidebar,
+  .staffapp .mgmt-sidebar,
+  .staffapp .mgmt-sidebar.staffapp-sidebar {
     display: flex !important;
     flex-direction: column;
     width: var(--ab-sidebar-w, 264px);
@@ -68,11 +77,14 @@
     border-radius: 0;
     border: 0;
     border-right: 1px solid var(--a-line, #d9e2ec);
+    background: #ffffff;
     padding: 10px 12px 18px;
     box-shadow: none;
   }
 
-  .mgmt:not(.staffapp) .mgmt-main {
+  .mgmt .mgmt-main,
+  .staffapp .mgmt-main,
+  .staffapp .mgmt-main.staffapp-main {
     flex: 1;
     min-width: 0;
     max-width: 1320px;
@@ -641,7 +653,9 @@
 /* ============================================================================
    Dark Mode Overrides for all new desktop components
    ============================================================================ */
-html[data-theme='dark'] .mgmt:not(.staffapp) .mgmt-sidebar {
+html[data-theme='dark'] .mgmt .mgmt-sidebar,
+html[data-theme='dark'] .staffapp .mgmt-sidebar,
+html[data-theme='dark'] .staffapp .mgmt-sidebar.staffapp-sidebar {
   background: #161b22;
   border-right-color: #30363d;
 }
@@ -838,26 +852,53 @@ html[data-theme='dark'] .mgmt-field textarea {
 }
 
 @media (min-width: 850px) {
-  .mgmt-sidebar.ab-sidebar-resizable {
+  .mgmt .mgmt-header,
+  .staffapp .mgmt-header {
+    padding: 15px 28px;
+  }
+
+  .mgmt .mgmt-header-inner,
+  .staffapp .mgmt-header-inner {
+    max-width: none;
+    padding: 0 4px;
+    gap: 20px;
+  }
+
+  .mgmt .mgmt-body,
+  .staffapp .mgmt-body,
+  .staffapp .mgmt-body.staffapp-body {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    gap: 0;
+    align-items: stretch;
+  }
+
+  .mgmt-sidebar.ab-sidebar-resizable,
+  .staffapp .mgmt-sidebar.staffapp-sidebar.ab-sidebar-resizable {
     display: flex !important;
     flex-direction: column;
     width: var(--ab-sidebar-w, 264px);
     min-width: 72px;
     max-width: 380px;
     flex-shrink: 0;
+    align-self: flex-start;
     position: sticky;
+    top: 72px;
+    height: calc(100dvh - 72px);
+    max-height: calc(100dvh - 72px);
     overflow: visible;
+    border-radius: 0;
+    border: 0;
+    border-right: 1px solid var(--a-line, #d9e2ec);
+    background: #ffffff;
+    padding: 10px 12px 18px;
+    box-shadow: none;
     transition: width 160ms ease, padding 160ms ease;
   }
 
   .mgmt-sidebar.ab-sidebar-resizable.is-resizing {
     transition: none;
-  }
-
-  .staffapp .mgmt-sidebar.staffapp-sidebar.ab-sidebar-resizable {
-    top: 80px;
-    max-height: calc(100dvh - 96px);
-    padding: 10px 12px 14px;
   }
 
   .mgmt-sidebar.ab-sidebar-resizable .mgmt-sidebar-scroll {

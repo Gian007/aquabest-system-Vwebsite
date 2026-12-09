@@ -98,7 +98,6 @@ export function getLatestCustomerReminder(reminders = [], customerName = '') {
 
 export async function fetchBottleCollectionTasks({ storage } = {}) {
   const localTasks = loadBottleCollectionTasks({ storage });
-  const localReminders = loadBottleReminders({ storage });
   if (!supabaseConfigured || !supabase) return localTasks;
   try {
     const { data, error } = await supabase
@@ -106,7 +105,7 @@ export async function fetchBottleCollectionTasks({ storage } = {}) {
       .select('*')
       .order('created_at', { ascending: false })
       .limit(120);
-    if (error || !Array.isArray(data)) return localTasks;
+    if (error || !Array.isArray(data)) return [];
 
     const mappedTasks = [];
     const mappedReminders = [];
@@ -165,20 +164,9 @@ export async function fetchBottleCollectionTasks({ storage } = {}) {
       }
     }
 
-    if (mappedReminders.length) {
-      const remById = new Map();
-      for (const item of [...localReminders, ...mappedReminders]) remById.set(item.id, item);
-      const mergedReminders = [...remById.values()].sort(
-        (a, b) => Date.parse(b.updatedAt || b.sentAt || 0) - Date.parse(a.updatedAt || a.sentAt || 0)
-      );
-      writeJson(BOTTLE_REMINDER_STORAGE_KEY, mergedReminders, storage);
-    }
-
-    const byId = new Map();
-    for (const item of [...localTasks, ...mappedTasks]) byId.set(item.id, item);
-    const merged = [...byId.values()].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-    writeJson(BOTTLE_COLLECTION_STORAGE_KEY, merged, storage);
-    return merged;
+    writeJson(BOTTLE_REMINDER_STORAGE_KEY, mappedReminders, storage);
+    writeJson(BOTTLE_COLLECTION_STORAGE_KEY, mappedTasks, storage);
+    return mappedTasks;
   } catch {
     return localTasks;
   }
@@ -216,56 +204,16 @@ export async function sendBottleCollectionReminder(
       r.status !== 'queued'
   );
 
-  const id = existingOpen?.id || `REM-${String(Date.now()).slice(-6)}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+  let id = existingOpen?.id || 'REM-' + crypto.randomUUID();
   let dispatchMode = 'recorded';
-
   if (supabaseConfigured && supabase) {
-    // Optional Edge Function hook for automated email/SMS dispatch (graceful fallback if not yet deployed)
-    try {
-      const { error: fnErr } = await supabase.functions.invoke('send-collection-reminder', {
-        body: {
-          reminderId: id,
-          customerId,
-          customerName: cleanName,
-          email: String(email || '').trim(),
-          phone: String(phone || '').trim(),
-          gallonLabel: String(gallonLabel || '').trim(),
-          expectedQty: qty,
-          subject: cleanSubject,
-          message: cleanBody,
-          channel,
-          sentBy
-        }
-      });
-      if (!fnErr) dispatchMode = 'edge_function';
-    } catch {
-      // Edge function optional — reminder state is still persisted
-    }
-
-    try {
-      await supabase.from('bottle_collection_tasks').upsert({
-        id,
-        customer_id: customerId || null,
-        customer_name: cleanName,
-        customer_email: String(email || '').trim(),
-        customer_phone: String(phone || '').trim(),
-        gallon_label: String(gallonLabel || '').trim(),
-        product_id: productId || 'purified_round5',
-        expected_qty: qty,
-        returned_qty: 0,
-        remaining_qty: qty,
-        reminder_subject: cleanSubject,
-        reminder_message: cleanBody,
-        reminder_sent_at: nowIso,
-        reminder_sent_by: sentBy,
-        reminder_channel: channel,
-        reminder_status: 'sent',
-        status: 'Reminder Sent',
-        created_by: sentBy
-      });
-    } catch {
-      // Graceful fallback if 202612070003 migration has not been applied yet
-    }
+    if (!customerId) throw new Error('Select a registered customer with portal access.');
+    const { data, error } = await supabase.rpc('publish_collection_reminder', {
+      p_customer: customerId, p_product: productId, p_qty: qty, p_subject: cleanSubject, p_body: cleanBody
+    });
+    if (error || !data?.id) throw new Error(error?.message || 'The portal reminder was not acknowledged.');
+    id = data.id;
+    dispatchMode = 'in_app';
   }
 
   const reminder = {
@@ -279,7 +227,7 @@ export async function sendBottleCollectionReminder(
     expectedQty: qty,
     reminderSubject: cleanSubject,
     reminderMessage: cleanBody,
-    deliveryChannel: channel,
+    deliveryChannel: dispatchMode === 'in_app' ? 'in_app' : channel,
     dispatchMode,
     status: 'sent',
     replyStatus: 'awaiting_reply',
@@ -327,22 +275,10 @@ export async function confirmCustomerBottleReturn(
   };
 
   if (supabaseConfigured && supabase) {
-    try {
-      await supabase
-        .from('bottle_collection_tasks')
-        .update({
-          status: 'Customer Confirmed',
-          reminder_status: 'confirmed',
-          customer_confirmed_at: nowIso,
-          customer_confirmed_by: confirmedBy,
-          customer_reply_note: updated.customerReplyNote,
-          preferred_pickup_window: updated.preferredWindow,
-          updated_at: nowIso
-        })
-        .eq('id', target.id);
-    } catch {
-      // Graceful fallback if migration not yet applied
-    }
+    const { data, error } = await supabase.rpc('respond_collection_reminder', {
+      p_id: reminderId, p_reply: cleanNote, p_window: cleanWindow, p_queue: false
+    });
+    if (error || !data?.id) throw new Error(error?.message || 'The confirmation was not saved.');
   }
 
   const next = prev.map((r) => (r.id === target.id ? updated : r));
@@ -418,42 +354,12 @@ export async function queueBottleCollectionTask(
   };
 
   if (supabaseConfigured && supabase) {
-    const baseRow = {
-      id: task.id,
-      customer_id: task.customerId,
-      customer_name: task.customerName,
-      customer_email: task.email,
-      customer_phone: task.phone,
-      gallon_label: task.gallonLabel,
-      product_id: task.productId,
-      expected_qty: task.expectedQty,
-      returned_qty: 0,
-      remaining_qty: task.remainingQty,
-      reminder_message: task.reminderMessage,
-      reminder_sent_at: task.reminderSentAt,
-      status: 'Queued',
-      created_by: createdBy
-    };
-    const extendedRow = {
-      ...baseRow,
-      reminder_subject: task.reminderSubject,
-      reminder_status: 'queued',
-      customer_confirmed_at: task.customerConfirmedAt,
-      customer_reply_note: task.customerReplyNote,
-      preferred_pickup_window: task.preferredWindow
-    };
-    try {
-      const { error } = await supabase.from('bottle_collection_tasks').insert(extendedRow);
-      if (error) {
-        await supabase.from('bottle_collection_tasks').insert(baseRow);
-      }
-      // Remove pre-queue reminder stub row if one existed in Supabase so no duplicate remains
-      if (linkedReminder?.id && linkedReminder.id.startsWith('REM-')) {
-        await supabase.from('bottle_collection_tasks').delete().eq('id', linkedReminder.id);
-      }
-    } catch {
-      // Retain local task if migration not yet applied or offline
-    }
+    if (!reminderId) throw new Error('Choose a confirmed reminder to queue.');
+    const { data, error } = await supabase.rpc('respond_collection_reminder', {
+      p_id: reminderId, p_reply: '', p_window: '', p_queue: true
+    });
+    if (error || !data?.id) throw new Error(error?.message || 'Collection queue was not acknowledged.');
+    Object.assign(task,{ id:data.id, productId:data.product_id, expectedQty:data.expected_qty, remainingQty:data.remaining_qty, status:data.status });
   }
 
   if (linkedReminder) {
@@ -515,7 +421,7 @@ export async function verifyBottleCollectionReturn(
   const cleanShortageNote = String(shortageNote || '').trim();
 
   let stockedIn = false;
-  if (qty > 0 && typeof onStockIn === 'function') {
+  if (!(supabaseConfigured && supabase) && qty > 0 && typeof onStockIn === 'function') {
     await onStockIn({
       productId: target.productId || 'purified_round5',
       quantity: qty,
@@ -524,9 +430,6 @@ export async function verifyBottleCollectionReturn(
     });
     stockedIn = true;
   }
-
-  // Record event ID immediately so repeat clicks/retries can never double-stock
-  writeJson(BOTTLE_STOCKED_EVENTS_KEY, [...new Set([...safeEvents, resolvedEventId])].slice(-500), storage);
 
   const historyEntry = {
     eventId: resolvedEventId,
@@ -549,32 +452,16 @@ export async function verifyBottleCollectionReturn(
   };
 
   if (supabaseConfigured && supabase) {
-    try {
-      const { error: rpcErr } = await supabase.rpc('verify_bottle_collection_return', {
-        p_task_id: target.id,
-        p_returned_qty: qty,
-        p_shortage_note: cleanShortageNote,
-        p_event_id: resolvedEventId,
-        p_verified_by: verifiedBy
-      });
-      if (rpcErr) {
-        await supabase
-          .from('bottle_collection_tasks')
-          .update({
-            returned_qty: updatedTask.returnedQty,
-            remaining_qty: updatedTask.remainingQty,
-            shortage_note: updatedTask.shortageNote,
-            status: updatedTask.status,
-            verified_by: verifiedBy,
-            verified_at: nowIso,
-            stock_in_event_id: resolvedEventId
-          })
-          .eq('id', target.id);
-      }
-    } catch {
-      // Keep local update safely if RPC/table not yet applied
-    }
+    const { data, error } = await supabase.rpc('verify_bottle_collection_return', {
+      p_task_id: target.id, p_returned_qty: qty, p_shortage_note: cleanShortageNote, p_event_id: resolvedEventId
+    });
+    if (error || !data?.id) throw new Error(error?.message || 'The return was not acknowledged.');
+    Object.assign(updatedTask,{ returnedQty:data.returned_qty, remainingQty:data.remaining_qty, status:data.status,
+      shortageNote:data.shortage_note, verifiedBy:data.verified_by, verifiedAt:data.verified_at, history:data.return_history });
+    stockedIn = qty > 0;
   }
+
+  writeJson(BOTTLE_STOCKED_EVENTS_KEY, [...new Set([...safeEvents, resolvedEventId])].slice(-500), storage);
 
   const nextTasks = tasks.map((t) => (t.id === target.id ? updatedTask : t));
   writeJson(BOTTLE_COLLECTION_STORAGE_KEY, nextTasks, storage);
@@ -593,11 +480,11 @@ export async function verifyBottleCollectionReturn(
   };
 }
 
-export function getCustomerVerifiedReturnedTotal(tasks = [], customerName = '') {
+export function getCustomerVerifiedReturnedTotal(tasks = [], customerName = '', customerId = null) {
   const key = String(customerName || '').trim().toLowerCase();
   if (!key) return 0;
   return (Array.isArray(tasks) ? tasks : [])
-    .filter((t) => String(t.customerName || '').trim().toLowerCase() === key)
+    .filter((t) => customerId ? t.customerId === customerId : String(t.customerName || '').trim().toLowerCase() === key)
     .reduce((sum, t) => sum + (Number(t.returnedQty) || 0), 0);
 }
 

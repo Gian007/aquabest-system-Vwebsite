@@ -438,8 +438,8 @@
 }
 
 .customer-auth-bottom {
-  font-size: 12px;
-  color: #8793a4;
+  font-size: 12.5px;
+  color: #475569;
   text-align: center;
   margin-top: 4px;
 }
@@ -449,14 +449,261 @@
   font-weight: 750;
 }
 .customer-auth-bottom a:hover { text-decoration: underline; }
+.customer-auth-bottom a:focus-visible,
+.customer-auth-theme:focus-visible,
+.customer-addr-trigger-btn:focus-visible {
+  outline: 3px solid var(--ca-aqua);
+  outline-offset: 2px;
+}
 
-/* Desktop Sliding Split-Screen Animation when Create Account is active */
+.customer-auth-back-wrap {
+  margin-bottom: 8px;
+}
+
+.customer-signup-name-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.customer-signup-error-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff1ef;
+  border: 1px solid #f9c5c1;
+  color: #9f1f17;
+  font-weight: 600;
+}
+.customer-signup-error-box:focus {
+  outline: 3px solid var(--ca-aqua);
+  outline-offset: 2px;
+}
+
+.customer-signup-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #475569;
+}
+
+/* Compact Delivery Address Selector inside Split-Screen Registration */
+.customer-addr-compact-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px dashed #b7c9e7;
+  background: #ffffff;
+}
+.customer-addr-compact-box.is-confirmed {
+  border-style: solid;
+  border-color: #9dc2f0;
+  background: #f0f6ff;
+}
+.customer-addr-compact-info {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.customer-addr-compact-label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--ca-navy);
+}
+.customer-addr-compact-label svg {
+  color: var(--ca-primary);
+  flex-shrink: 0;
+}
+.customer-addr-compact-placeholder {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #475569;
+}
+.customer-addr-compact-summary {
+  display: grid;
+  gap: 2px;
+}
+.customer-addr-compact-summary strong {
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--ca-navy);
+}
+.customer-addr-compact-summary small {
+  font-size: 11.5px;
+  color: #475569;
+}
+.customer-addr-type-pill,
+.customer-addr-pin-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 750;
+}
+.customer-addr-type-pill {
+  background: #dceafe;
+  color: #1b3b7a;
+}
+.customer-addr-pin-pill.is-pinned {
+  background: #ddf6e8;
+  color: #11623b;
+}
+.customer-addr-trigger-btn {
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--ca-primary);
+  background: #ffffff;
+  color: var(--ca-primary);
+  font-size: 13px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 160ms ease, color 160ms ease;
+}
+.customer-addr-trigger-btn:hover {
+  background: #eef4ff;
+}
+
+/* Dark theme contrast overrides for customer auth footers & compact selector */
+html[data-theme="dark"] .customer-auth-bottom {
+  color: #9aa6b4 !important;
+}
+html[data-theme="dark"] .customer-auth-bottom a {
+  color: #58a6ff !important;
+}
+html[data-theme="dark"] .customer-signup-note,
+html[data-theme="dark"] .customer-addr-compact-placeholder,
+html[data-theme="dark"] .customer-addr-compact-summary small {
+  color: #9aa6b4 !important;
+}
+html[data-theme="dark"] .customer-addr-compact-box {
+  background: #161b22;
+  border-color: #30363d;
+}
+html[data-theme="dark"] .customer-addr-compact-box.is-confirmed {
+  background: rgba(56, 139, 253, 0.12);
+  border-color: rgba(88, 166, 255, 0.45);
+}
+html[data-theme="dark"] .customer-addr-compact-label,
+html[data-theme="dark"] .customer-addr-compact-summary strong {
+  color: #e6edf3;
+}
+html[data-theme="dark"] .customer-addr-compact-label svg {
+  color: #58a6ff;
+}
+html[data-theme="dark"] .customer-addr-type-pill {
+  background: rgba(56, 139, 253, 0.22);
+  color: #79c0ff;
+}
+html[data-theme="dark"] .customer-addr-pin-pill.is-pinned {
+  background: rgba(46, 160, 67, 0.2);
+  color: #7ee787;
+}
+html[data-theme="dark"] .customer-addr-trigger-btn {
+  background: #21262d;
+  border-color: #58a6ff;
+  color: #79c0ff;
+}
+html[data-theme="dark"] .customer-addr-trigger-btn:hover {
+  background: #30363d;
+}
+html[data-theme="dark"] .customer-signup-error-box {
+  background: rgba(248, 81, 73, 0.14);
+  border-color: rgba(248, 81, 73, 0.45);
+  color: #ff9492;
+}
+
+/* Original AquaBest Desktop Sliding Split-Screen Registration (>= 901px)
+   Left 54% registration form + Right 46% navy AquaBest branding panel.
+   Compact vertical rhythm fits 1366x768 in a single viewport without scrolling. */
 @media (min-width: 901px) {
   .onboarding-shell.customer-auth.customer-auth-mode-signup .customer-auth-hero {
     transform: translateX(117.3913%);
   }
   .onboarding-shell.customer-auth.customer-auth-mode-signup .customer-auth-right {
     transform: translateX(-85.1852%);
+    padding: calc(18px + var(--ab-safe-top, env(safe-area-inset-top, 0px))) clamp(24px, 4vw, 56px) calc(16px + var(--ab-safe-bottom, env(safe-area-inset-bottom, 0px)));
+    gap: 12px;
+  }
+  .onboarding-shell.customer-auth.customer-auth-mode-signup .customer-auth-card.is-wide {
+    max-width: 560px;
+  }
+  .onboarding-shell.customer-auth.customer-auth-mode-signup .onboarding-mode-switch {
+    margin-bottom: 12px;
+  }
+  .onboarding-shell.customer-auth.customer-auth-mode-signup .customer-signup-heading {
+    margin-bottom: 10px;
+  }
+  .onboarding-shell.customer-auth.customer-auth-mode-signup .customer-signup-heading h1 {
+    font-size: clamp(24px, 2vw, 30px);
+    margin: 4px 0 4px;
+  }
+  .onboarding-shell.customer-auth.customer-auth-mode-signup .customer-signup-heading p {
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .onboarding-shell.customer-auth.customer-auth-mode-signup .customer-signup-form {
+    gap: 10px !important;
+  }
+  .onboarding-shell.customer-auth.customer-auth-mode-signup .customer-signup-section {
+    gap: 9px;
+  }
+  .onboarding-shell.customer-auth.customer-auth-mode-signup .customer-signup-name-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(84px, 0.56fr);
+    gap: 10px;
+  }
+  .onboarding-shell.customer-auth.customer-auth-mode-signup .customer-signup-grid {
+    gap: 10px;
+  }
+  .onboarding-shell.customer-auth.customer-auth-mode-signup .customer-field-group {
+    gap: 4px;
+  }
+  .onboarding-shell.customer-auth.customer-auth-mode-signup .onboarding-form label {
+    font-size: 12.5px;
+    margin: 0;
+  }
+  .onboarding-shell.customer-auth.customer-auth-mode-signup .onboarding-form input,
+  .onboarding-shell.customer-auth.customer-auth-mode-signup .onboarding-form select,
+  .onboarding-shell.customer-auth.customer-auth-mode-signup .onboarding-form .form-control {
+    min-height: 42px;
+    height: 42px;
+    padding: 8px 12px;
+    font-size: 14px;
+    border-radius: 11px;
+  }
+  .onboarding-shell.customer-auth.customer-auth-mode-signup .onboarding-form .field-with-icon {
+    min-height: 42px;
+    height: 42px;
+    padding: 0 11px;
+    border-radius: 11px;
+  }
+  .onboarding-shell.customer-auth.customer-auth-mode-signup .onboarding-form .field-with-icon input {
+    min-height: 40px;
+    height: 40px;
+    padding: 6px 4px;
+  }
+  .onboarding-shell.customer-auth.customer-auth-mode-signup .customer-signup-submit-btn {
+    margin-top: 2px;
+    min-height: 46px;
   }
   .customer-auth-stage {
     animation: custStageSlideIn 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -467,6 +714,83 @@
   .customer-auth-signup-stage .customer-signup-stagger-2 {
     animation: custFieldReveal 440ms cubic-bezier(0.22, 1, 0.36, 1) 170ms both;
   }
+}
+
+@media (max-width: 600px) {
+  .customer-addr-compact-box {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .customer-addr-trigger-btn {
+    width: 100%;
+  }
+}
+
+/* Self-contained Philippine mobile split input styles so lazy-loaded portals never break +639 alignment */
+.customer-auth .ab-phone-split-wrap {
+  display: grid;
+  gap: 5px;
+}
+.customer-auth .ab-phone-split {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  min-height: 42px;
+  border: 1px solid #cbd7e6;
+  border-radius: 11px;
+  background: #ffffff;
+  overflow: hidden;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.customer-auth .ab-phone-split:focus-within {
+  border-color: var(--ca-primary);
+  box-shadow: 0 0 0 3px rgba(36, 78, 163, 0.14);
+}
+.customer-auth .ab-phone-prefix {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  background: #eef4fc;
+  border-right: 1px solid #d5e1ee;
+  color: #1b2f63;
+  font-size: 13.5px;
+  font-weight: 800;
+  user-select: none;
+  flex-shrink: 0;
+}
+.customer-auth .ab-phone-digits {
+  flex: 1;
+  min-width: 0;
+  border: 0 !important;
+  outline: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 8px 11px !important;
+  height: auto !important;
+  min-height: 40px !important;
+  font-size: 14px !important;
+  font-weight: 600;
+  color: #1b2f63;
+}
+.customer-auth .ab-phone-check {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px 0 4px;
+  color: #0f8a5b;
+  flex-shrink: 0;
+}
+html[data-theme="dark"] .customer-auth .ab-phone-split {
+  background: #0d1117;
+  border-color: #30363d;
+}
+html[data-theme="dark"] .customer-auth .ab-phone-prefix {
+  background: #161b22;
+  border-right-color: #30363d;
+  color: #e6edf3;
+}
+html[data-theme="dark"] .customer-auth .ab-phone-digits {
+  color: #e6edf3;
 }
 
 @keyframes custStageSlideIn {
@@ -542,4 +866,73 @@
     transition: none !important;
     animation: none !important;
   }
+}
+
+/* Local Demo Customer Quick Sign-In (strictly rendered only in local demo mode) */
+.onboarding-demo-box {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--a-border, #d6e2f2);
+  background: rgba(36, 78, 163, 0.045);
+  display: grid;
+  gap: 8px;
+}
+.onboarding-demo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.onboarding-demo-head span {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #244ea3;
+}
+.onboarding-demo-head small {
+  font-size: 11.5px;
+  color: #475569;
+}
+.onboarding-demo-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #c3d5ee;
+  background: #ffffff;
+  color: #102849;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+}
+.onboarding-demo-btn:hover {
+  border-color: #244ea3;
+  background: #f2f7ff;
+  color: #102849;
+}
+.onboarding-demo-btn span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html[data-theme='dark'] .onboarding-demo-box {
+  background: rgba(88, 166, 255, 0.08);
+  border-color: #30363d;
+}
+html[data-theme='dark'] .onboarding-demo-head span { color: #79b8ff; }
+html[data-theme='dark'] .onboarding-demo-head small { color: #9aa6b4; }
+html[data-theme='dark'] .onboarding-demo-btn {
+  background: #161b22;
+  border-color: #30363d;
+  color: #e6edf3;
+}
+html[data-theme='dark'] .onboarding-demo-btn:hover {
+  border-color: #58a6ff;
+  background: #1f2937;
+  color: #ffffff;
 }

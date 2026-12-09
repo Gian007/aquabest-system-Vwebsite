@@ -13,6 +13,7 @@ import {
   FiUsers,
   FiX
 } from 'react-icons/fi';
+import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { formatMoney, formatOrderTitle, formatShortTimestamp } from '../data/managerDemo.js';
 import { getCustomerActivityBadge, getStaffInitials, isOrderCancelled } from '../utils/orderStatusWorkflow.js';
 import {
@@ -42,6 +43,7 @@ export default function CustomerDirectory({
   orders = [],
   lentAssets = [],
   actorName = 'Manager',
+  readOnly = false,
   onRecordBottleReturnStockIn,
   onNotice
 }) {
@@ -108,8 +110,7 @@ export default function CustomerDirectory({
           orders: [],
           totalSpent: 0,
           unpaidTotal: 0,
-          borrowedCount: 0,
-          dispensers: 0
+          borrowedCount: 0
         });
       }
       const entry = map.get(key);
@@ -152,18 +153,19 @@ export default function CustomerDirectory({
     });
 
     lentAssets.forEach((a) => {
-      const entry = findProfileForAccount(findAccount(a.customer));
+      const account = a.customerId ? customers.find((customer) => customer.id === a.customerId)
+        : managementDataAdapter.isDemo ? findAccount(a.customer) : null;
+      const entry = findProfileForAccount(account);
       if (!entry) return;
       if (a.status === 'With Customer') {
-        if (/dispenser/i.test(a.assetType || '')) entry.dispensers += Number(a.quantity) || 1;
-        else entry.borrowedCount += Number(a.quantity) || 0;
+        entry.borrowedCount += Number(a.quantity) || 0;
       }
     });
 
     return [...map.values()]
       .map((entry) => {
         const rawBorrowed = entry.borrowedCount;
-        const verifiedReturned = getCustomerVerifiedReturnedTotal(collectionTasks, entry.name);
+        const verifiedReturned = getCustomerVerifiedReturnedTotal(collectionTasks, entry.name, managementDataAdapter.isDemo ? null : entry.id);
         const activeBottles = Math.max(0, rawBorrowed - verifiedReturned);
         const activity = getCustomerActivityBadge(entry.orders);
         return {
@@ -245,13 +247,6 @@ export default function CustomerDirectory({
     setBusyTask(true);
     setModalFeedback('');
     try {
-      const channel = selectedProfile.email && selectedProfile.phone
-        ? 'email_and_sms'
-        : selectedProfile.email
-          ? 'email'
-          : selectedProfile.phone
-            ? 'sms'
-            : 'in_app';
       const sent = await sendBottleCollectionReminder({
         customerId: selectedProfile.id,
         customerName: selectedProfile.name,
@@ -261,14 +256,14 @@ export default function CustomerDirectory({
         expectedQty: selectedProfile.activeBottles,
         subject: reminderSubject,
         body: reminderBody,
-        channel,
+        channel: 'in_app',
         sentBy: actorName
       });
       setBottleReminders(loadBottleReminders());
       const msg =
-        sent.dispatchMode === 'edge_function'
-          ? `Collection reminder sent to ${selectedProfile.name}. Waiting for customer reply before queueing pickup.`
-          : `Collection reminder logged as Sent for ${selectedProfile.name}. Waiting for customer reply/confirmation before queueing pickup.`;
+        sent.dispatchMode === 'in_app'
+          ? 'Reminder published in the customer portal. Waiting for confirmation before queueing pickup.'
+          : 'Demo reminder recorded.';
       setModalFeedback(msg);
       onNotice?.(msg);
     } catch (err) {
@@ -405,7 +400,6 @@ export default function CustomerDirectory({
             {p.activeBottles > 0 ? `${p.activeBottles} Borrowed` : 'No Borrowed'}
           </span>
           {p.gallonLabel && <span className="gallon-tag">{p.gallonLabel}</span>}
-          {p.dispensers > 0 && <span className="gallon-tag">{p.dispensers} Dispenser</span>}
           {activeCollectTask && (
             <span className="ab-meta-badge is-pay-warn">
               <FiTruck size={11} aria-hidden="true" /> {activeCollectTask.status} ({activeCollectTask.remainingQty} left)
@@ -576,7 +570,6 @@ export default function CustomerDirectory({
                 <span className={'mgmt-pill ' + (selectedProfile.activeBottles > 0 ? 'warn' : 'ok')}>
                   {selectedProfile.activeBottles > 0 ? `${selectedProfile.activeBottles} Borrowed Bottle(s)` : 'No Borrowed Bottles'}
                 </span>
-                {selectedProfile.dispensers > 0 && <span className="gallon-tag">{selectedProfile.dispensers} Dispenser(s)</span>}
                 {selectedProfile.phone && (
                   <span className="mgmt-sub" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                     <FiPhone size={12} aria-hidden="true" /> {selectedProfile.phone}
@@ -607,7 +600,7 @@ export default function CustomerDirectory({
               )}
 
               {/* Borrowed Bottle Reminder -> Customer Confirmation -> Collect-Only Queue Panel */}
-              {selectedProfile.activeBottles > 0 && (() => {
+              {!readOnly && selectedProfile.activeBottles > 0 && (() => {
                 const remStatus = selectedActiveQueueTask
                   ? 'queued'
                   : selectedCustomerReminder?.status || 'pending';
@@ -794,7 +787,7 @@ export default function CustomerDirectory({
                             Shortage note: {task.shortageNote}
                           </p>
                         )}
-                        {!isClosed && (
+                        {!readOnly && !isClosed && (
                           <div className="mgmt-formgrid" style={{ gap: 8 }}>
                             <div className="mgmt-field" style={{ margin: 0 }}>
                               <label htmlFor={`ret-qty-${task.id}`}>Actual Returned Bottles (0–{task.remainingQty})</label>

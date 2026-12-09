@@ -493,6 +493,9 @@ export function getCustomerCancelLockReason(order) {
 export function getPaymentStatusBadge(order) {
   const raw = String(order?.paymentStatus || 'Unpaid').trim();
   if (raw === 'Paid') return { label: 'Paid', tone: 'paid', isPaid: true };
+  if (raw === 'Pending Verification' && order?.paymentReferenceReview) {
+    return { label: order.paymentReferenceReview === 'rejected' ? 'Reference Rejected' : 'Correction Requested', tone: 'pending', isPaid: false };
+  }
   if (raw === 'Pending Verification') return { label: 'Pending Verification', tone: 'pending', isPaid: false };
   if (raw === 'Refunded') return { label: 'Refunded', tone: 'neutral', isPaid: false };
   return { label: 'Unpaid', tone: 'unpaid', isPaid: false };

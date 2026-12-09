@@ -1,4 +1,4 @@
-import { FiAlertTriangle, FiArrowLeft, FiCheckCircle, FiClipboard, FiCreditCard, FiEdit2, FiMapPin, FiTruck } from 'react-icons/fi';
+import { FiAlertTriangle, FiArrowLeft, FiBookmark, FiCheckCircle, FiClipboard, FiCreditCard, FiEdit2, FiMapPin, FiTruck } from 'react-icons/fi';
 import {
   bottleOptions,
   countBottles,
@@ -16,6 +16,7 @@ export default function ReviewOrderStep3({
   products = null,
   canPlaceOrder = true,
   submitting = false,
+  onSaveDraft,
   onVerifyEmail,
   onBack,
   onEditWater,
@@ -164,10 +165,22 @@ export default function ReviewOrderStep3({
           )}
           <div><span>Total Payable</span><strong className="tabular-money">{formatCustomerMoney(totalAmount)}</strong></div>
         </div>
+        <p className="panel-hint" style={{ marginTop: 10, marginBottom: 0 }}>
+          {String(draft.paymentMethod || 'Cash').toLowerCase() === 'cash'
+            ? delivery
+              ? 'Pay exact cash to the AquaBest rider upon delivery handover.'
+              : 'Pay cash directly at the Milan Residenze station counter upon pickup.'
+            : 'Submitting an order does not automatically transfer money. Transfer manually using the official station account, and your payment will remain Pending Verification until confirmed by station management.'}
+        </p>
       </div>
 
-      <div className="order-actions">
+      <div className="order-actions" style={onSaveDraft ? { gridTemplateColumns: 'auto auto minmax(0, 1fr)' } : undefined}>
         <button type="button" className="btn order-secondary" onClick={onBack}><FiArrowLeft /> Back</button>
+        {onSaveDraft && (
+          <button type="button" className="ab-save-draft-btn" disabled={submitting} onClick={onSaveDraft}>
+            <FiBookmark size={15} aria-hidden="true" /> Save Draft
+          </button>
+        )}
         <button
           type="button"
           className="btn order-primary"

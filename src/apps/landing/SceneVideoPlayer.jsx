@@ -8,6 +8,7 @@ import { FiPause, FiPlay } from 'react-icons/fi';
 // - Respects prefers-reduced-motion with a discreet bottom-right toggle pill
 export default function SceneVideoPlayer({
   src,
+  poster,
   title,
   isActiveSlide = false,
   shouldPreload = false,
@@ -32,16 +33,11 @@ export default function SceneVideoPlayer({
       return;
     }
 
-    const playPromise = video.play();
-    if (playPromise && typeof playPromise.then === 'function') {
-      playPromise
-        .then(() => {
-          setAutoplayBlocked(false);
-        })
-        .catch(() => {
-          setAutoplayBlocked(true);
-        });
-    }
+    let cancelled = false;
+    video.play()
+      .then(() => { if (!cancelled) setAutoplayBlocked(false); })
+      .catch((error) => { if (!cancelled && error.name !== 'AbortError') setAutoplayBlocked(true); });
+    return () => { cancelled = true; };
   }, [attachSource, isActiveSlide, reducedMotion, userPaused, hasError]);
 
   const handleTogglePlay = () => {
@@ -60,40 +56,42 @@ export default function SceneVideoPlayer({
     }
   };
 
-  // `#t=0.05` decodes the authentic first frame as a crisp poster preview
-  const videoSrc = src ? `${src}#t=0.05` : '';
+  const visibleControlLabel = isPlaying ? 'Pause' : autoplayBlocked || reducedMotion ? 'Play Video' : 'Play';
+  const accessibleControlLabel = title ? `${visibleControlLabel} — ${title}` : visibleControlLabel;
 
   return (
     <>
       <div className="ab-slide-bg" aria-hidden="true">
-        {!hasError ? (
+        {src && !hasError ? (
           <video
             ref={videoRef}
             className="ab-slide-media ab-slide-video"
             style={{ objectPosition }}
-            src={attachSource ? videoSrc : undefined}
+            src={attachSource ? src : undefined}
+            poster={poster}
             muted
             playsInline
             loop
             preload={attachSource ? 'metadata' : 'none'}
             onPlay={() => setIsPlaying(true)}
             onPause={() => setIsPlaying(false)}
-            onError={() => setHasError(true)}
+            onError={() => { if (attachSource) setHasError(true); }}
           />
         ) : (
-          <div className="ab-slide-bg-fallback" />
+          <img src={poster} alt="" className="ab-slide-media" style={{ objectPosition }} />
         )}
       </div>
 
-      {!hasError && (
+      {src && !hasError && (
         <button
           type="button"
           className="ab-slide-video-pill"
           onClick={handleTogglePlay}
-          aria-label={isPlaying ? `Pause ${title}` : `Play ${title}`}
+          aria-label={accessibleControlLabel}
+          aria-pressed={isPlaying}
         >
           {isPlaying ? <FiPause size={12} aria-hidden="true" /> : <FiPlay size={12} aria-hidden="true" />}
-          <span>{isPlaying ? 'Pause' : autoplayBlocked || reducedMotion ? 'Play Video' : 'Play'}</span>
+          <span>{visibleControlLabel}</span>
         </button>
       )}
     </>

@@ -28,6 +28,7 @@ import {
   FiX
 } from 'react-icons/fi';
 import ProductVisualBadge from '../components/ProductVisualBadge.jsx';
+import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js';
 import {
   WATER_TYPE_OPTIONS,
   computeDefaultBottlePrice,
@@ -126,6 +127,26 @@ export default function PublicLandingPage({ onSignIn, onSignUp }) {
   const [openFaqIdx, setOpenFaqIdx] = useState(0);
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const [legalModal, setLegalModal] = useState(null); // 'privacy' | 'terms' | null
+
+  const mobileDrawerRef = useRef(null);
+  const mobileDrawerCloseRef = useRef(null);
+  const mapModalRef = useRef(null);
+  const mapModalCloseRef = useRef(null);
+  const legalModalRef = useRef(null);
+  const legalModalCloseRef = useRef(null);
+
+  useModalFocusTrap(mobileDrawerOpen, mobileDrawerRef, {
+    onClose: () => setMobileDrawerOpen(false),
+    initialFocusRef: mobileDrawerCloseRef
+  });
+  useModalFocusTrap(mapModalOpen, mapModalRef, {
+    onClose: () => setMapModalOpen(false),
+    initialFocusRef: mapModalCloseRef
+  });
+  useModalFocusTrap(Boolean(legalModal), legalModalRef, {
+    onClose: () => setLegalModal(null),
+    initialFocusRef: legalModalCloseRef
+  });
 
   const anyModalOpen = mobileDrawerOpen || mapModalOpen || Boolean(legalModal);
 
@@ -492,9 +513,11 @@ export default function PublicLandingPage({ onSignIn, onSignUp }) {
           onClick={() => setMobileDrawerOpen(false)}
         >
           <nav
+            ref={mobileDrawerRef}
             className="ab-dark-drawer"
             role="dialog"
             aria-modal="true"
+            tabIndex={-1}
             aria-label="Mobile navigation menu"
             onClick={(e) => e.stopPropagation()}
           >
@@ -506,6 +529,7 @@ export default function PublicLandingPage({ onSignIn, onSignUp }) {
                 <span className="ab-int-branch">Milan Residenze Fairview · BM-05</span>
               </div>
               <button
+                ref={mobileDrawerCloseRef}
                 type="button"
                 className="ab-dark-icon-btn"
                 aria-label="Close navigation menu"
@@ -587,6 +611,7 @@ export default function PublicLandingPage({ onSignIn, onSignUp }) {
         >
           <SceneVideoPlayer
             src={LANDING_SCENE_ASSETS.scene01.src}
+            poster={LANDING_SCENE_ASSETS.scene01.poster}
             title={LANDING_SCENE_ASSETS.scene01.title}
             isActiveSlide={activeIndex === 0}
             shouldPreload
@@ -645,6 +670,7 @@ export default function PublicLandingPage({ onSignIn, onSignUp }) {
         >
           <SceneVideoPlayer
             src={LANDING_SCENE_ASSETS.scene02.src}
+            poster={LANDING_SCENE_ASSETS.scene02.poster}
             title={LANDING_SCENE_ASSETS.scene02.title}
             isActiveSlide={activeIndex === 1}
             shouldPreload={activeIndex === 1 || activeIndex === 2}
@@ -873,8 +899,7 @@ export default function PublicLandingPage({ onSignIn, onSignUp }) {
                       <FiShield size={14} aria-hidden="true" /> Ayala Commercial &amp; Bulk
                     </h3>
                     <p>
-                      Commercial 5-gallon refill pricing (₱45.00) with lent dispenser tracking for offices and
-                      clinics.
+                      Commercial 5-gallon refills for Ayala offices and clinics. Call the station for bulk orders.
                     </p>
                     <small>Hotline: {VERIFIED_STATION_INFO.phoneDisplay}</small>
                   </article>
@@ -1411,15 +1436,18 @@ export default function PublicLandingPage({ onSignIn, onSignUp }) {
           onClick={() => setMapModalOpen(false)}
         >
           <div
+            ref={mapModalRef}
             className="ab-dark-modal is-wide"
             role="dialog"
             aria-modal="true"
             aria-labelledby="ab-map-modal-title"
+            tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="ab-modal-head">
               <h3 id="ab-map-modal-title">AquaBest Station Map — Milan Residenze Fairview</h3>
               <button
+                ref={mapModalCloseRef}
                 type="button"
                 className="ab-dark-icon-btn"
                 aria-label="Close map dialog"
@@ -1443,10 +1471,12 @@ export default function PublicLandingPage({ onSignIn, onSignUp }) {
           onClick={() => setLegalModal(null)}
         >
           <div
+            ref={legalModalRef}
             className="ab-dark-modal"
             role="dialog"
             aria-modal="true"
             aria-labelledby="ab-legal-modal-title"
+            tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="ab-modal-head">
@@ -1454,6 +1484,7 @@ export default function PublicLandingPage({ onSignIn, onSignUp }) {
                 {legalModal === 'privacy' ? 'Privacy Policy' : 'Terms and Conditions'}
               </h3>
               <button
+                ref={legalModalCloseRef}
                 type="button"
                 className="ab-dark-icon-btn"
                 aria-label="Close dialog"

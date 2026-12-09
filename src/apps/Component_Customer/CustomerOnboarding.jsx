@@ -1,19 +1,27 @@
+import { useResendCooldown } from '../../hooks/useResendCooldown.js';
 import { useEffect, useRef, useState } from 'react';
 import {
-  FiArrowLeft, FiArrowRight, FiCheckCircle, FiEye, FiEyeOff, FiLock,
+  FiArrowLeft, FiArrowRight, FiCheckCircle, FiEdit2, FiEye, FiEyeOff, FiLock,
   FiMail, FiMapPin, FiPhone, FiRefreshCw, FiShield, FiUser
 } from 'react-icons/fi';
 import logo from '../../assets/AquaBest logo.png';
 import ThemeToggle from '../../components/ThemeToggle.jsx';
 import PhonePHInput from '../../components/PhonePHInput.jsx';
-import SmartAddressFields from '../../components/SmartAddressFields.jsx';
+import DeliveryAddressDialog from '../../components/DeliveryAddressDialog.jsx';
 import {
+  LOCATION_TYPE_OPTIONS,
+  formatCoordsLabel,
   formatStructuredAddress,
+  normalizeCoordinate,
   validateStructuredAddress
 } from '../../utils/stationMapConfig.js';
 import {
+  DEMO_CUSTOMER_PROFILE,
   completeCustomerPasswordRecovery,
+  isDemoCustomerMode,
+  loginDemoCustomer,
   normalizePhonePH,
+  isValidEmail,
   requestCustomerPasswordReset,
   resendVerificationEmail,
   signInCustomer,
@@ -53,7 +61,7 @@ export default function CustomerOnboarding({
   initialMode = 'signin',
   autoResendVerification = false
 }) {
-  const [stage, setStage] = useState(() => (pendingCustomer && !pendingCustomer.emailVerified ? 'verify' : initialMode));
+  const [stage, setStage] = useState(() => (initialMode !== 'reset' && pendingCustomer && !pendingCustomer.emailVerified ? 'verify' : initialMode));
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPw, setShowLoginPw] = useState(false);
@@ -72,7 +80,25 @@ export default function CustomerOnboarding({
   const [error, setError] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [addressDialogOpen, setAddressDialogOpen] = useState(false);
+  const [addressConfirmed, setAddressConfirmed] = useState(false);
   const autoResendStarted = useRef(false);
+  const signupErrorRef = useRef(null);
+
+  const signupAddressFormatted = formatStructuredAddress(signup);
+  const signupAddressError = validateStructuredAddress(signup);
+  const signupHasValidAddress = addressConfirmed && !signupAddressError;
+  const signupLocationLabel =
+    LOCATION_TYPE_OPTIONS.find((opt) => opt.id === signup.locationType)?.label || 'Delivery Address';
+  const signupPinnedCoords = normalizeCoordinate(signup.latitude, signup.longitude);
+
+  const focusSignupError = () => {
+    window.requestAnimationFrame(() => {
+      if (signupErrorRef.current) {
+        signupErrorRef.current.focus({ preventScroll: false });
+      }
+    });
+  };
 
   useEffect(() => {
     if (!autoResendVerification || !pendingCustomer?.email || pendingCustomer.emailVerified || autoResendStarted.current) return;
@@ -103,7 +129,8 @@ export default function CustomerOnboarding({
     setStatusMsg('');
   };
 
-  const isDuplicateEmailError = /already (registered|exists)/i.test(error);
+  const [resetCooldown, startResetCooldown] = useResendCooldown();
+  const [verifyCooldown, startVerifyCooldown] = useResendCooldown();
 
   const setSignupField = (key, val) => {
     setSignup((prev) => ({ ...prev, [key]: val }));
@@ -129,7 +156,8 @@ export default function CustomerOnboarding({
         onComplete(res.customer);
       }
     } catch (err) {
-      setError(err?.message || 'Sign in failed. Please check your credentials.');
+      setError(err?.message || 'Sign in failed. Check your email and password.');
+      setLoginPassword('');
     } finally {
       setBusy(false);
     }
@@ -140,9 +168,20 @@ export default function CustomerOnboarding({
     if (busy) return;
     setError('');
     setStatusMsg('');
+    const invalid = !signup.firstName.trim() || !signup.lastName.trim() ? 'Enter your first and last name.'
+      : !isValidEmail(signup.email.trim()) ? 'Enter a valid email address.'
+      : !normalizePhonePH(signup.phone) ? 'Enter a valid Philippine mobile number.'
+      : !pwStrength.valid ? 'Use a stronger password. ' + pwStrength.errors.join(', ') + '.'
+      : signup.password !== signup.confirmPassword ? 'Your passwords do not match.' : '';
+    if (invalid) {
+      setError(invalid);
+      focusSignupError();
+      return;
+    }
     const addressError = validateStructuredAddress(signup);
     if (addressError) {
-      setError(addressError);
+      setError(`${addressError} Use "Select Address" to complete your address.`);
+      focusSignupError();
       return;
     }
     const formatted = formatStructuredAddress(signup);
@@ -169,13 +208,14 @@ export default function CustomerOnboarding({
         setLocalCodeHint(res.localVerificationCode || '');
         setVerifyCode('');
         setStage('verify');
-        setStatusMsg(`Verification email dispatched to ${res.customer.email}. Confirm your email to place delivery orders.`);
+        setStatusMsg('Check your inbox and spam folder for a verification link or code. If you already have an account, sign in or use Forgot Password.');
       } else {
         onComplete(res.customer);
       }
     } catch (err) {
       const message = err?.message || 'Could not create account.';
       setError(message);
+      focusSignupError();
     } finally {
       setBusy(false);
     }
@@ -183,14 +223,16 @@ export default function CustomerOnboarding({
 
   const handleForgotPassword = async (e) => {
     e.preventDefault();
-    if (busy) return;
+    if (busy || resetCooldown) return;
     setError('');
     setStatusMsg('');
+    if (!isValidEmail((forgotEmail || loginEmail).trim())) { setError('Enter a valid email address.'); return; }
     setBusy(true);
     try {
       const targetEmail = (forgotEmail || loginEmail).trim();
       await requestCustomerPasswordReset(targetEmail);
-      setStatusMsg(`If an AquaBest account exists for ${targetEmail}, a password reset link has been sent. Open the email link to choose a new password.`);
+      startResetCooldown();
+      setStatusMsg('If an account exists for this email, password reset instructions will be sent. Check your inbox and spam folder.');
     } catch (err) {
       setError(err?.message || 'Could not send password reset email.');
     } finally {
@@ -219,6 +261,8 @@ export default function CustomerOnboarding({
       setStatusMsg('Your password has been updated. Sign in with your new password.');
     } catch (err) {
       setError(err?.message || 'Could not update your password.');
+      setResetNewPw('');
+      setResetConfirmPw('');
     } finally {
       setBusy(false);
     }
@@ -240,13 +284,14 @@ export default function CustomerOnboarding({
   };
 
   const handleResend = async () => {
-    if (busy || !verifyEmailAddr) return;
+    if (busy || verifyCooldown || !verifyEmailAddr) return;
     setError('');
     setBusy(true);
     try {
       const res = await resendVerificationEmail(verifyEmailAddr);
       if (res.localVerificationCode) setLocalCodeHint(res.localVerificationCode);
-      setStatusMsg(`A fresh verification email has been sent to ${verifyEmailAddr}.`);
+      startVerifyCooldown();
+      setStatusMsg('Check your inbox and spam folder for a verification link or code.');
     } catch (err) {
       setError(err?.message || 'Could not resend verification email.');
     } finally {
@@ -339,11 +384,11 @@ export default function CustomerOnboarding({
 
           <div className={`customer-auth-card ${stage === 'signup' ? 'is-wide' : ''}`}>
             {onBackToHome && (
-              <div style={{ marginBottom: 12 }}>
+              <div className="customer-auth-back-wrap">
                 <button
                   type="button"
                   className="onboarding-forgot-link"
-                  style={{ gap: 6, fontSize: 13.5, minHeight: 36 }}
+                  style={{ gap: 6, fontSize: 13.5, minHeight: 34 }}
                   onClick={onBackToHome}
                 >
                   <FiArrowLeft size={15} aria-hidden="true" />
@@ -439,6 +484,27 @@ export default function CustomerOnboarding({
                   </button>
                 </form>
 
+                {isDemoCustomerMode() && (
+                  <div className="onboarding-demo-box" aria-label="Local demo customer sign-in">
+                    <div className="onboarding-demo-head">
+                      <span>LOCAL DEMO MODE</span>
+                      <small>Verified Customer Preview · Password: Demo1234!</small>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn onboarding-demo-btn"
+                      onClick={() => {
+                        const demoProfile = loginDemoCustomer();
+                        onComplete(demoProfile);
+                      }}
+                    >
+                      <FiUser aria-hidden="true" />
+                      <span>Continue as {DEMO_CUSTOMER_PROFILE.fullName} ({DEMO_CUSTOMER_PROFILE.email})</span>
+                      <FiArrowRight aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+
               </section>
             )}
 
@@ -469,10 +535,11 @@ export default function CustomerOnboarding({
                     />
                   </div>
                   {error && <p className="onboarding-error" role="alert">{error}</p>}
-                  <button type="submit" className="btn order-primary" disabled={busy || !forgotEmail.trim()}>
-                    {busy ? 'Sending reset link…' : 'Send Password Reset Link'} <FiArrowRight />
+                  <button type="submit" className="btn order-primary" disabled={busy || resetCooldown > 0 || !forgotEmail.trim()}>
+                    {busy ? 'Sending reset link…' : resetCooldown ? 'Resend in ' + resetCooldown + 's' : statusMsg ? 'Resend link' : 'Send Password Reset Link'} <FiArrowRight />
                   </button>
                 </form>
+                <button type="button" className="onboarding-back" onClick={() => switchStage('signup')}>Create Account</button>
               </section>
             )}
 
@@ -531,12 +598,13 @@ export default function CustomerOnboarding({
                     {busy ? 'Saving password…' : 'Update Password'} <FiArrowRight />
                   </button>
                 </form>
+                <button type="button" className="onboarding-back" onClick={() => switchStage('forgot')}>Request a new reset link</button>
               </section>
             )}
 
             {stage === 'signup' && (
               <section key="stage-signup" className="onboarding-step customer-auth-stage customer-auth-signup-stage" aria-labelledby="customer-signup-title">
-                <div className="customer-auth-heading">
+                <div className="customer-auth-heading customer-signup-heading">
                   <span className="customer-auth-eyebrow">REGISTRATION FORM</span>
                   <h1 id="customer-signup-title">Create your AquaBest account</h1>
                   <p>Verify your email once to save your Milan Residenze / Fairview address and gallon label.</p>
@@ -544,7 +612,7 @@ export default function CustomerOnboarding({
 
                 <form onSubmit={handleSignUp} className="onboarding-form customer-signup-form" noValidate>
                   <div className="customer-signup-section customer-signup-stagger-1">
-                    <div className="customer-signup-grid">
+                    <div className="customer-signup-name-row">
                       <div className="customer-field-group">
                         <label htmlFor="signup-last-name"><FiUser aria-hidden="true" /> Last name</label>
                         <input
@@ -570,11 +638,9 @@ export default function CustomerOnboarding({
                           required
                         />
                       </div>
-                    </div>
 
-                    <div className="customer-signup-grid">
-                      <div className="customer-field-group">
-                        <label htmlFor="signup-suffix">Suffix (optional)</label>
+                      <div className="customer-field-group customer-field-suffix">
+                        <label htmlFor="signup-suffix">Suffix</label>
                         <select
                           id="signup-suffix"
                           className="form-control"
@@ -590,35 +656,37 @@ export default function CustomerOnboarding({
                           <option value="IV">IV</option>
                         </select>
                       </div>
+                    </div>
 
+                    <div className="customer-signup-grid">
                       <div className="customer-field-group">
-                        <label htmlFor="signup-phone"><FiPhone aria-hidden="true" /> Philippine mobile number</label>
+                        <label htmlFor="signup-phone"><FiPhone aria-hidden="true" /> Philippine mobile</label>
                         <PhonePHInput
                           id="signup-phone"
                           value={signup.phone}
                           onChange={(nextPhone) => setSignupField('phone', nextPhone)}
                           required
-                          showStatus
+                          showStatus={false}
                         />
                         {signup.phone && !phoneNormalized && (
                           <small className="field-warn">Enter all 9 digits after +639</small>
                         )}
                       </div>
-                    </div>
 
-                    <div className="customer-field-group">
-                      <label htmlFor="signup-email"><FiMail aria-hidden="true" /> Email address (verification required)</label>
-                      <input
-                        id="signup-email"
-                        className="form-control"
-                        type="email"
-                        inputMode="email"
-                        autoComplete="email"
-                        value={signup.email}
-                        onChange={(e) => setSignupField('email', e.target.value)}
-                        placeholder="you@example.com"
-                        required
-                      />
+                      <div className="customer-field-group">
+                        <label htmlFor="signup-email"><FiMail aria-hidden="true" /> Email address</label>
+                        <input
+                          id="signup-email"
+                          className="form-control"
+                          type="email"
+                          inputMode="email"
+                          autoComplete="email"
+                          value={signup.email}
+                          onChange={(e) => setSignupField('email', e.target.value)}
+                          placeholder="you@example.com"
+                          required
+                        />
+                      </div>
                     </div>
 
                     <div className="customer-signup-grid">
@@ -679,34 +747,80 @@ export default function CustomerOnboarding({
                     )}
                   </div>
 
-                  <div className="customer-signup-section customer-signup-stagger-2">
-                    <h2><FiMapPin aria-hidden="true" /> Default delivery address</h2>
-                    <SmartAddressFields
-                      idPrefix="signup"
-                      value={signup}
-                      onChange={(nextAddr) => {
-                        setSignup((prev) => ({ ...prev, ...nextAddr }));
-                        setError('');
-                      }}
-                      compactHint="Optional: Use GPS or pin your location once so future deliveries route straight to you."
-                    />
+                  <div className="customer-signup-stagger-2">
+                    <div className={`customer-addr-compact-box ${signupHasValidAddress ? 'is-confirmed' : ''}`}>
+                      <div className="customer-addr-compact-info">
+                        <span className="customer-addr-compact-label">
+                          <FiMapPin size={14} aria-hidden="true" />
+                          <span>Default delivery address</span>
+                          {signupHasValidAddress && (
+                            <span className="customer-addr-type-pill">{signupLocationLabel}</span>
+                          )}
+                          {signupHasValidAddress && signupPinnedCoords && (
+                            <span className="customer-addr-pin-pill is-pinned">Map pinned</span>
+                          )}
+                        </span>
+                        {signupHasValidAddress ? (
+                          <div className="customer-addr-compact-summary">
+                            <strong>
+                              {signupAddressFormatted.street}, {signupAddressFormatted.barangay || 'Fairview'}, {signupAddressFormatted.city || 'Quezon City'}
+                            </strong>
+                            {(signup.gallonLabel || signupAddressFormatted.gallonLabel || signupPinnedCoords) && (
+                              <small>
+                                {[
+                                  (signup.gallonLabel || signupAddressFormatted.gallonLabel)
+                                    ? `Gallon tag: ${signup.gallonLabel || signupAddressFormatted.gallonLabel}`
+                                    : '',
+                                  signupPinnedCoords ? formatCoordsLabel(signupPinnedCoords) : ''
+                                ].filter(Boolean).join(' · ')}
+                              </small>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="customer-addr-compact-placeholder">
+                            Select Milan Residence, Ayala Commercial, or Other Location &amp; map pin.
+                          </p>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        className="customer-addr-trigger-btn"
+                        onClick={() => {
+                          setError('');
+                          setAddressDialogOpen(true);
+                        }}
+                      >
+                        {signupHasValidAddress ? (
+                          <><FiEdit2 size={14} aria-hidden="true" /> Edit</>
+                        ) : (
+                          <><FiMapPin size={14} aria-hidden="true" /> Select Address</>
+                        )}
+                      </button>
+                    </div>
                   </div>
 
-                  {error && <p className="onboarding-error" role="alert">{error}</p>}
-                  {isDuplicateEmailError && (
-                    <button
-                      type="button"
-                      className="onboarding-back"
-                      onClick={() => {
-                        setLoginEmail(signup.email.trim());
-                        switchStage('signin');
-                      }}
+                  {error && (
+                    <div
+                      ref={signupErrorRef}
+                      tabIndex={-1}
+                      className="onboarding-error customer-signup-error-box"
+                      role="alert"
                     >
-                      <FiArrowLeft /> Go to Sign In
-                    </button>
+                      <span>{error}</span>
+                    </div>
                   )}
-                  <button type="submit" className="btn order-primary" disabled={busy}>
-                    {busy ? 'Creating account…' : 'Create Account & Send Verification'} <FiArrowRight />
+
+                  <p className="customer-signup-note">
+                    By creating an account, you acknowledge that your contact and delivery details are used strictly for AquaBest Milan Residenze order fulfillment and receipts.
+                  </p>
+
+                  <button type="button" className="onboarding-forgot-link" onClick={() => {
+                    setForgotEmail(signup.email.trim());
+                    switchStage('forgot');
+                  }}>Already registered? Forgot password</button>
+                  <button type="submit" className="btn order-primary customer-signup-submit-btn" disabled={busy}>
+                    {busy ? 'Creating account…' : 'Create Account & Send Verification'} <FiArrowRight aria-hidden="true" />
                   </button>
                 </form>
               </section>
@@ -751,8 +865,8 @@ export default function CustomerOnboarding({
                 </form>
 
                 <div className="onboarding-verify-actions">
-                  <button type="button" className="onboarding-text-action" onClick={handleResend} disabled={busy}>
-                    <FiRefreshCw /> Resend Verification Email
+                  <button type="button" className="onboarding-text-action" onClick={handleResend} disabled={busy || verifyCooldown > 0}>
+                    <FiRefreshCw /> {verifyCooldown ? 'Resend in ' + verifyCooldown + 's' : 'Resend Verification Email'}
                   </button>
                   {unverifiedProfile && (
                     <button
@@ -774,6 +888,20 @@ export default function CustomerOnboarding({
           </p>
         </main>
       </div>
+
+      <DeliveryAddressDialog
+        open={addressDialogOpen}
+        value={signup}
+        idPrefix="signup"
+        title="Delivery Address & Map Pin"
+        onCancel={() => setAddressDialogOpen(false)}
+        onConfirm={(confirmedAddr) => {
+          setSignup((prev) => ({ ...prev, ...confirmedAddr }));
+          setAddressConfirmed(true);
+          setAddressDialogOpen(false);
+          setError('');
+        }}
+      />
     </div>
   );
 }
