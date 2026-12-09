@@ -1,7 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
-import { FiCheck, FiDownload, FiFileText, FiX } from 'react-icons/fi';
+import { useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { FiCheck, FiDownload, FiFileText, FiImage, FiPrinter, FiShare2, FiX } from 'react-icons/fi';
 import { formatMoney } from '../data/managerDemo.js';
-import { buildDigitalReceiptModel, downloadDigitalReceipt } from '../utils/digitalReceipt.js';
+import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js';
+import {
+  buildDigitalReceiptImage,
+  buildDigitalReceiptModel,
+  downloadDigitalReceipt,
+  downloadDigitalReceiptPdf,
+  printDigitalReceipt
+} from '../utils/digitalReceipt.js';
 import './digitalReceiptModal.css';
 
 export default function DigitalReceiptModal({
@@ -11,47 +19,92 @@ export default function DigitalReceiptModal({
   onClose
 }) {
   const [downloadedLabel, setDownloadedLabel] = useState('');
+  const [preparing, setPreparing] = useState(false);
+  const [exportError, setExportError] = useState('');
+  const dialog = useRef(null);
+  const closeButton = useRef(null);
+  useModalFocusTrap(Boolean(order), dialog, { onClose, initialFocusRef: closeButton });
   const receipt = useMemo(
     () => buildDigitalReceiptModel(order, { products, customerFallback }),
     [order, products, customerFallback]
   );
 
-  useEffect(() => {
-    if (!order) return undefined;
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose?.();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [order, onClose]);
-
   if (!order || !receipt) return null;
 
   const handleDownload = (format) => {
-    const { filename } = downloadDigitalReceipt(order, { format, products, customerFallback });
-    setDownloadedLabel(`Saved ${filename}`);
+    try {
+      const { filename } = downloadDigitalReceipt(order, { format, products, customerFallback });
+      setExportError('');
+      setDownloadedLabel('Download started for ' + filename + '.');
+    } catch (error) {
+      setExportError(error?.message || 'Could not download the receipt.');
+    }
   };
 
-  return (
+  const handlePdf = async () => {
+    if (preparing) return;
+    setPreparing(true);
+    setExportError('');
+    setDownloadedLabel('');
+    try {
+      const { filename } = await downloadDigitalReceiptPdf(receipt);
+      setDownloadedLabel('PDF download started for ' + filename + '.');
+    } catch (error) {
+      setExportError(error?.message || 'Could not generate the receipt PDF.');
+    } finally {
+      setPreparing(false);
+    }
+  };
+
+  const handleImage = async (share) => {
+    if (preparing) return;
+    setPreparing(true);
+    setExportError('');
+    setDownloadedLabel('');
+    try {
+      const file = await buildDigitalReceiptImage(receipt);
+      if (share && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'AquaBest receipt' });
+        setDownloadedLabel('Receipt handed to your sharing app.');
+        return;
+      }
+      const url = URL.createObjectURL(file);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = file.name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      setDownloadedLabel(share ? 'Image download started. Use the PNG to share the receipt.' : 'Receipt image download started.');
+    } catch (error) {
+      if (error.name !== 'AbortError') setExportError(error.message || 'Could not prepare the receipt.');
+    } finally { setPreparing(false); }
+  };
+
+  const badgeTone = receipt.isCancelled ? 'is-cancelled' : receipt.isPaid ? 'is-paid' : 'is-unpaid';
+
+  const modalContent = (
     <div className="ab-receipt-overlay" role="presentation" onClick={() => onClose?.()}>
       <section
         className="ab-receipt-modal"
         role="dialog"
+        ref={dialog}
+        tabIndex={-1}
         aria-modal="true"
-        aria-label={`Digital receipt for order ${receipt.orderId}`}
+        aria-label={`${receipt.documentTitle} for order ${receipt.orderId}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="ab-receipt-head">
           <div>
-            <span className="ab-receipt-kicker">DIGITAL RECEIPT</span>
+            <span className={'ab-receipt-kicker ' + badgeTone}>{receipt.documentTitle}</span>
             <h2>{receipt.stationName}</h2>
             <p>{receipt.stationBranch}</p>
           </div>
-          <button type="button" className="ab-receipt-close" aria-label="Close receipt" onClick={() => onClose?.()}>
+          <button ref={closeButton} type="button" className="ab-receipt-close" aria-label="Close receipt" onClick={() => onClose?.()}>
             <FiX size={18} />
           </button>
         </div>
 
+        <div className="ab-receipt-scroll-body">
         <div className="ab-receipt-paper">
           <div className="ab-receipt-row">
             <span>Receipt ID</span>
@@ -179,9 +232,13 @@ export default function DigitalReceiptModal({
         </div>
 
         <p className="ab-receipt-offline-note">
-          Generated locally in your browser — viewable and downloadable even offline.
+          {receipt.isPaid && !receipt.isCancelled
+            ? 'Official payment receipt · Generated locally for offline viewing and sharing.'
+            : 'Order summary only — becomes an official paid receipt once payment is verified.'}
         </p>
+        </div>
 
+        {exportError && <p className="ab-receipt-error" role="alert">{exportError}</p>}
         {downloadedLabel && (
           <p className="ab-receipt-saved" role="status">
             <FiCheck size={14} aria-hidden="true" /> {downloadedLabel}
@@ -189,14 +246,25 @@ export default function DigitalReceiptModal({
         )}
 
         <div className="ab-receipt-actions">
-          <button type="button" className="ab-receipt-btn primary" onClick={() => handleDownload('html')}>
-            <FiDownload size={15} aria-hidden="true" /> Download Receipt
+          <button type="button" className="ab-receipt-btn primary" disabled={preparing} onClick={() => handleImage(false)}>
+            <FiImage size={15} aria-hidden="true" /> Save Image
           </button>
-          <button type="button" className="ab-receipt-btn secondary" onClick={() => handleDownload('txt')}>
-            <FiFileText size={15} aria-hidden="true" /> Download TXT
+          <button type="button" className="ab-receipt-btn secondary" onClick={() => printDigitalReceipt(receipt)}>
+            <FiPrinter size={15} aria-hidden="true" /> Print
+          </button>
+          <button type="button" className="ab-receipt-btn secondary" disabled={preparing} onClick={() => handleImage(true)}>
+            <FiShare2 size={15} aria-hidden="true" /> Share
+          </button>
+          <button type="button" className="ab-receipt-btn secondary" disabled={preparing} onClick={handlePdf}>
+            <FiFileText size={15} aria-hidden="true" /> PDF
+          </button>
+          <button type="button" className="ab-receipt-btn secondary ab-receipt-btn-wide" onClick={() => handleDownload('html')}>
+            <FiDownload size={15} aria-hidden="true" /> Save Offline HTML Copy
           </button>
         </div>
       </section>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

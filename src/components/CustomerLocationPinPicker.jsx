@@ -7,21 +7,20 @@ import {
   formatDistanceLabel,
   getActiveStationLocation,
   haversineDistanceKm,
-  normalizeCoordinate,
-  reverseGeocodeNominatim
+  normalizeCoordinate
 } from '../utils/stationMapConfig.js';
 
 export default function CustomerLocationPinPicker({
   latitude,
   longitude,
   onChange,
-  onAddressResolved,
   compactHint = 'Pin your exact gate or tower for faster delivery routing.',
   defaultExpanded = false
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [locating, setLocating] = useState(false);
   const [geoMessage, setGeoMessage] = useState('');
+  const [tilesUnavailable, setTilesUnavailable] = useState(false);
   const [station, setStation] = useState(() => getActiveStationLocation());
 
   useEffect(() => {
@@ -38,19 +37,10 @@ export default function CustomerLocationPinPicker({
   const mapRef = useRef(null);
   const customerMarkerRef = useRef(null);
   const connectorLineRef = useRef(null);
+  const locationAttempt = useRef(0);
+  useEffect(() => () => { locationAttempt.current += 1; }, []);
   const onChangeRef = useRef(onChange);
-  const onAddressResolvedRef = useRef(onAddressResolved);
   onChangeRef.current = onChange;
-  onAddressResolvedRef.current = onAddressResolved;
-
-  const resolveCoordsAddress = async (lat, lng) => {
-    if (!onAddressResolvedRef.current) return;
-    const resolved = await reverseGeocodeNominatim(lat, lng);
-    if (resolved) {
-      onAddressResolvedRef.current(resolved);
-      setGeoMessage('Location detected — address fields pre-filled. Review or adjust any details before saving.');
-    }
-  };
 
   const pinnedCoords = useMemo(() => normalizeCoordinate(latitude, longitude), [latitude, longitude]);
   const distanceKm = pinnedCoords ? haversineDistanceKm(station, pinnedCoords) : null;
@@ -72,10 +62,12 @@ export default function CustomerLocationPinPicker({
     });
     mapRef.current = map;
 
-    L.tileLayer(OSM_TILE_URL, {
-      attribution: OSM_ATTRIBUTION,
-      maxZoom: 19
-    }).addTo(map);
+    let tilesFailed = false;
+    const tiles = L.tileLayer(OSM_TILE_URL, { attribution: OSM_ATTRIBUTION, maxZoom: 19 });
+    tiles.on('loading', () => { tilesFailed = false; });
+    tiles.on('tileerror', () => { tilesFailed = true; });
+    tiles.on('load', () => setTilesUnavailable(tilesFailed));
+    tiles.addTo(map);
 
     // Fixed AquaBest Station Marker
     L.marker([station.latitude, station.longitude], {
@@ -108,8 +100,9 @@ export default function CustomerLocationPinPicker({
                 [next.latitude, next.longitude]
               ]);
             }
+            locationAttempt.current += 1;
+            setLocating(false);
             onChangeRef.current?.(next.latitude, next.longitude);
-            resolveCoordsAddress(next.latitude, next.longitude);
           }
         });
         customerMarkerRef.current = marker;
@@ -133,8 +126,9 @@ export default function CustomerLocationPinPicker({
       }
 
       if (shouldNotify) {
+        locationAttempt.current += 1;
+        setLocating(false);
         onChangeRef.current?.(normalized.latitude, normalized.longitude);
-        resolveCoordsAddress(normalized.latitude, normalized.longitude);
       }
     };
 
@@ -196,7 +190,11 @@ export default function CustomerLocationPinPicker({
       marker.on('dragend', () => {
         const pos = marker.getLatLng();
         const next = normalizeCoordinate(pos.lat, pos.lng);
-        if (next) onChangeRef.current?.(next.latitude, next.longitude);
+        if (next) {
+          locationAttempt.current += 1;
+          setLocating(false);
+          onChangeRef.current?.(next.latitude, next.longitude);
+        }
       });
       customerMarkerRef.current = marker;
     }
@@ -226,21 +224,26 @@ export default function CustomerLocationPinPicker({
       setExpanded(true);
       return;
     }
+    const attempt = ++locationAttempt.current;
     setLocating(true);
     setGeoMessage('');
     navigator.geolocation.getCurrentPosition(
       (position) => {
+        if (attempt !== locationAttempt.current) return;
         setLocating(false);
+        if (Number.isFinite(position.coords.accuracy)) {
+          setGeoMessage('Approximate location accuracy: ' + Math.round(position.coords.accuracy) + ' m. Review the pin and confirm the address.');
+        }
         const next = normalizeCoordinate(position.coords.latitude, position.coords.longitude);
         if (next) {
           onChange?.(next.latitude, next.longitude);
           setExpanded(true);
-          resolveCoordsAddress(next.latitude, next.longitude);
         }
       },
-      () => {
+      (error) => {
+        if (attempt !== locationAttempt.current) return;
         setLocating(false);
-        setGeoMessage('Could not access GPS permission. Open the map and click your building or street to drop a pin.');
+        setGeoMessage(error.code === 1 ? 'Location permission denied. Place the pin manually.' : 'Location unavailable. Place the pin manually.');
         setExpanded(true);
       },
       { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
@@ -253,6 +256,8 @@ export default function CustomerLocationPinPicker({
   };
 
   const handleClearPin = () => {
+    locationAttempt.current += 1;
+    setLocating(false);
     setGeoMessage('');
     onChange?.(null, null);
   };
@@ -288,7 +293,7 @@ export default function CustomerLocationPinPicker({
           <button
             type="button"
             className={`ab-pin-action-btn ${expanded ? 'is-active' : ''}`}
-            onClick={() => setExpanded((prev) => !prev)}
+            onClick={() => { setTilesUnavailable(false); setExpanded((prev) => !prev); }}
             aria-expanded={expanded}
           >
             <FiMapPin size={14} aria-hidden="true" />
@@ -314,6 +319,9 @@ export default function CustomerLocationPinPicker({
             aria-label="Interactive map showing AquaBest Station and customer delivery pin"
           />
 
+          {tilesUnavailable && <p className="ab-pin-geo-note" role="status">
+            Some map tiles could not load. You can use GPS or enter the full delivery address.
+          </p>}
           <div className="ab-pin-map-footer">
             <span className="ab-pin-coords-readout tnum">
               {pinnedCoords

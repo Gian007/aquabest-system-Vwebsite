@@ -1,8 +1,108 @@
+import { authFeedback, isAccountExistenceResponse } from './authFeedback.js';
 // Business portal authentication is backed by Supabase Auth and public.employees.
 // Roles are trusted only when an active employee row is linked to the Auth user.
+// Local demo mode (`vite --mode demo` with `VITE_DATA_MODE=demo` and empty Supabase env)
+// provides strictly isolated synthetic sessions for local UI review only.
 import { formatSupabaseError, supabase, supabaseConfigured } from './supabaseClient.js';
 
 const ALLOWED_ROLES = new Set(['owner', 'manager', 'staff']);
+const DEMO_BUSINESS_SESSION_KEY = 'aquabest-demo-business-session-v1';
+
+export function isDemoBusinessMode() {
+  const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
+  return !supabaseConfigured && env.MODE === 'demo' && env.VITE_DATA_MODE === 'demo';
+}
+
+export const DEMO_BUSINESS_ACCOUNTS = Object.freeze([
+  {
+    role: 'owner',
+    roleLabel: 'Admin',
+    email: 'demo.admin@aquabest.local',
+    password: 'Demo1234!',
+    label: 'Elena Reyes',
+    phone: '+639171000001',
+    userId: 'demo-owner-001',
+    employeeId: 'emp-demo-owner'
+  },
+  {
+    role: 'manager',
+    roleLabel: 'Manager',
+    email: 'demo.manager@aquabest.local',
+    password: 'Demo1234!',
+    label: 'Marco Santos',
+    phone: '+639171000002',
+    userId: 'demo-manager-001',
+    employeeId: 'emp-demo-manager'
+  },
+  {
+    role: 'staff',
+    roleLabel: 'Staff',
+    email: 'demo.staff@aquabest.local',
+    password: 'Demo1234!',
+    label: 'Carlo Mendoza',
+    phone: '+639171000003',
+    userId: 'demo-staff-001',
+    employeeId: 'emp-demo-staff'
+  }
+]);
+
+function readDemoSession() {
+  if (!isDemoBusinessMode() || typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(DEMO_BUSINESS_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.userId || !ALLOWED_ROLES.has(parsed.role)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeDemoSession(session) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!session) window.sessionStorage.removeItem(DEMO_BUSINESS_SESSION_KEY);
+    else window.sessionStorage.setItem(DEMO_BUSINESS_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function updateDemoBusinessSession(patch = {}) {
+  const current = readDemoSession();
+  if (!current) return null;
+  const next = {
+    ...current,
+    ...(patch.label ? { label: String(patch.label).trim() } : {}),
+    ...(patch.phone !== undefined ? { phone: patch.phone } : {})
+  };
+  writeDemoSession(next);
+  return next;
+}
+
+export function loginDemoBusinessRole(roleOrEmail) {
+  if (!isDemoBusinessMode()) {
+    throw new Error('Demo sign-in is only available in local demo mode.');
+  }
+  const needle = String(roleOrEmail || '').trim().toLowerCase();
+  const match = DEMO_BUSINESS_ACCOUNTS.find(
+    (entry) => entry.role === needle || entry.email === needle
+  );
+  if (!match) throw new Error('Invalid demo business role.');
+  const session = {
+    role: match.role,
+    username: match.email,
+    label: match.label,
+    phone: match.phone,
+    authMode: 'demo',
+    userId: match.userId,
+    employeeId: match.employeeId,
+    mustChangePassword: false
+  };
+  writeDemoSession(session);
+  return session;
+}
 
 function toBusinessSession(user, employee) {
   if (!user?.id || !employee || employee.status !== 'active') return null;
@@ -29,7 +129,7 @@ async function resolveEmployeeSession(user) {
 
   if (error) {
     await supabase.auth.signOut().catch(() => {});
-    throw new Error(formatSupabaseError(error, 'employees'));
+    throw new Error('Could not load your employee profile. Check your connection and try again.');
   }
   const session = toBusinessSession(user, employee);
   if (!session) {
@@ -39,36 +139,23 @@ async function resolveEmployeeSession(user) {
   return session;
 }
 
-function sanitizeBusinessLoginError(error) {
-  const msg = String(error?.message || '').toLowerCase();
-  const status = Number(error?.status || error?.statusCode || 0);
-  if (
-    status === 400 ||
-    msg.includes('invalid login') ||
-    msg.includes('invalid credentials') ||
-    msg.includes('email not confirmed') ||
-    msg.includes('user not found')
-  ) {
-    return 'Invalid email or password';
-  }
-  if (status === 429 || msg.includes('rate limit')) {
-    return 'Too many sign-in attempts. Please wait a minute and try again.';
-  }
-  if (msg.includes('failed to fetch') || msg.includes('network')) {
-    return 'Unable to reach AquaBest server. Check your internet connection and try again.';
-  }
-  return 'Invalid email or password';
-}
-
 export async function loginBusinessAccount(email, password) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (isDemoBusinessMode()) {
+    if (!cleanEmail.includes('@')) throw new Error('Enter your employee email address.');
+    const match = DEMO_BUSINESS_ACCOUNTS.find(
+      (entry) => entry.email === cleanEmail && entry.password === password
+    );
+    if (!match) throw new Error('Invalid email or password');
+    return loginDemoBusinessRole(match.role);
+  }
   if (!supabaseConfigured || !supabase) {
     throw new Error('Business sign-in is unavailable because Supabase is not configured.');
   }
-  const cleanEmail = String(email || '').trim().toLowerCase();
   if (!cleanEmail.includes('@')) throw new Error('Enter your employee email address.');
 
   const { data, error } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
-  if (error) throw new Error(sanitizeBusinessLoginError(error));
+  if (error) throw new Error(authFeedback(error));
   try {
     return await resolveEmployeeSession(data.user);
   } catch (err) {
@@ -82,6 +169,9 @@ export async function requestBusinessPasswordReset(email) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     throw new Error('Enter a valid employee email address.');
   }
+  if (isDemoBusinessMode()) {
+    return { sent: true, email: cleanEmail, mode: 'demo' };
+  }
   if (!supabaseConfigured || !supabase) {
     throw new Error('Password recovery email is unavailable because Supabase is not configured.');
   }
@@ -93,13 +183,7 @@ export async function requestBusinessPasswordReset(email) {
     cleanEmail,
     redirectTo ? { redirectTo } : undefined
   );
-  if (error) {
-    const status = Number(error?.status || error?.statusCode || 0);
-    if (status === 429 || /rate limit/i.test(String(error?.message || ''))) {
-      throw new Error('Too many reset requests. Please wait a minute before trying again.');
-    }
-    throw new Error('Could not send password reset email right now. Please try again or contact your Admin.');
-  }
+  if (error && !isAccountExistenceResponse(error)) throw new Error(authFeedback(error, 'recovery'));
   return { sent: true, email: cleanEmail };
 }
 
@@ -109,12 +193,14 @@ export async function completeBusinessPasswordRecovery(password) {
   }
   const { error } = await supabase.auth.updateUser({ password });
   if (error) {
-    throw new Error(error?.message || 'Could not update your password. Request a fresh reset link and try again.');
+    throw new Error(authFeedback(error, 'reset'));
   }
-  return { requiresSignIn: false };
+  await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+  return { requiresSignIn: true };
 }
 
 export async function getBusinessSession() {
+  if (isDemoBusinessMode()) return readDemoSession();
   if (!supabaseConfigured || !supabase) return null;
   const { data, error } = await supabase.auth.getSession();
   if (error) throw new Error(formatSupabaseError(error, 'business-auth'));
@@ -124,6 +210,7 @@ export async function getBusinessSession() {
 
 // Non-destructive role check for root `/` redirects: never signs out customer sessions.
 export async function peekBusinessSession() {
+  if (isDemoBusinessMode()) return readDemoSession();
   if (!supabaseConfigured || !supabase) return null;
   try {
     const { data, error } = await supabase.auth.getSession();
@@ -141,6 +228,7 @@ export async function peekBusinessSession() {
 }
 
 export async function logoutBusinessAccount() {
+  writeDemoSession(null);
   if (supabaseConfigured && supabase) {
     const { error } = await supabase.auth.signOut();
     if (error) throw new Error(formatSupabaseError(error, 'business-auth'));
@@ -155,8 +243,8 @@ export async function changeEmployeePassword(password) {
   if (!email) throw new Error('Your sign-in session expired. Sign in again and retry the password change.');
 
   const { data, error: functionError } = await supabase.functions.invoke('complete-employee-password-change', { body: { password } });
-  if (functionError) throw new Error(formatSupabaseError(functionError, 'complete-employee-password-change'));
-  if (data?.error) throw new Error(data.error);
+  if (functionError) throw new Error(authFeedback(functionError, 'reset'));
+  if (data?.error) throw new Error('Could not change your password. Sign in again and retry.');
 
   // The admin password update can invalidate the existing refresh token.
   // Replace that session with a fresh sign-in using the password just saved.

@@ -79,14 +79,68 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
       },
       updateOrder: async (id, patch) => {
         const ws = loadDemoWorkspace(storage);
+        const { expectedReference, ...changes } = patch;
         let updated = null;
         ws.orders = (ws.orders || []).map((o) => {
           if (o.id !== id) return o;
-          updated = { ...o, ...patch };
+          if (expectedReference !== undefined && expectedReference !== o.reference) {
+            throw new Error('Payment reference changed. Refresh and review it again.');
+          }
+          updated = { ...o, ...changes };
           return updated;
         });
         saveDemoWorkspace(ws, storage);
+        if (!updated) throw new Error('This order is unavailable.');
         return { order: updated };
+      },
+      submitPaymentReference: async (id, reference) => {
+        const cleanRef = String(reference || '').trim();
+        if (!cleanRef) throw new Error('Enter your payment reference number.');
+        const ws = loadDemoWorkspace(storage);
+        let updated = null;
+        ws.orders = (ws.orders || []).map((o) => {
+          if (o.id !== id) return o;
+          updated = {
+            ...o,
+            reference: cleanRef,
+            paymentReference: cleanRef,
+            paymentStatus: 'Pending Verification',
+            paymentReferenceReview: '',
+            paymentReferenceReviewReason: ''
+          };
+          return updated;
+        });
+        if (updated) saveDemoWorkspace(ws, storage);
+        return updated || {
+          id,
+          reference: cleanRef,
+          paymentReference: cleanRef,
+          paymentStatus: 'Pending Verification',
+          paymentReferenceReview: '',
+          paymentReferenceReviewReason: ''
+        };
+      },
+      reviewPaymentReference: async (id, expectedReference, decision, reason) => {
+        const cleanReason = String(reason || '').trim();
+        if (!cleanReason) throw new Error('Enter a reason for this payment reference decision.');
+        const ws = loadDemoWorkspace(storage);
+        let updated = null;
+        ws.orders = (ws.orders || []).map((o) => {
+          if (o.id !== id) return o;
+          const currentRef = o.reference || o.paymentReference || '';
+          if (expectedReference && currentRef && expectedReference !== currentRef) {
+            throw new Error('Payment reference changed. Refresh and review it again.');
+          }
+          updated = {
+            ...o,
+            paymentReferenceReview: decision,
+            paymentReferenceReviewReason: cleanReason
+          };
+          return updated;
+        });
+        if (!updated) throw new Error('This order is unavailable.');
+        saveDemoWorkspace(ws, storage);
+        return updated;
       },
       cancelCustomerOrder: async (id, { reason = 'Changed mind / Ordered by mistake', note = '' } = {}) => {
         const ws = loadDemoWorkspace(storage);
@@ -154,12 +208,17 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
     updateProduct: (id, patch) => supabaseDataAdapter.updateProduct(id, patch),
     createOrder: (payload) => supabaseDataAdapter.createOrder(payload),
     updateOrder: (id, patch) => supabaseDataAdapter.updateOrder(id, patch),
+    reviewPaymentReference: (id, reference, decision, reason) => supabaseDataAdapter.reviewPaymentReference(id, reference, decision, reason),
+    submitPaymentReference: (id, reference) => supabaseDataAdapter.submitPaymentReference(id, reference),
+    claimOrderTasks: (ids, kind) => supabaseDataAdapter.claimOrderTasks(ids, kind),
+    loadCashRemittances: () => supabaseDataAdapter.loadCashRemittances(),
+    submitCashRemittance: (id) => supabaseDataAdapter.submitCashRemittance(id),
+    recordRemittanceFollowup: (id, status, action, reason) => supabaseDataAdapter.recordRemittanceFollowup(id, status, action, reason),
+    reviewCashRemittance: (id, counted, note, disputed) => supabaseDataAdapter.reviewCashRemittance(id, counted, note, disputed),
     dispatchDeliveryOrders: (orderIds) => supabaseDataAdapter.dispatchDeliveryOrders(orderIds),
     closeDeliveryTrip: (tripId) => supabaseDataAdapter.closeDeliveryTrip(tripId),
     cancelCustomerOrder: (id, opts) => supabaseDataAdapter.cancelCustomerOrder(id, opts),
     recordInventoryMovement: (input) => supabaseDataAdapter.recordInventoryMovement(input),
-    createLentAsset: (payload) => supabaseDataAdapter.createLentAsset(payload),
-    updateLentAsset: (id, patch) => supabaseDataAdapter.updateLentAsset(id, patch),
     createExpense: (payload) => supabaseDataAdapter.createExpense(payload),
     updateExpense: (id, patch) => supabaseDataAdapter.updateExpense(id, patch),
 
@@ -207,4 +266,6 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
   };
 }
 
-export const managementDataAdapter = createManagementDataAdapter();
+export const managementDataAdapter = createManagementDataAdapter({
+  mode: import.meta.env?.VITE_DATA_MODE === 'demo' ? 'demo' : 'supabase'
+});

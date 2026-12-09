@@ -68,15 +68,12 @@ export async function recordAuditEvent({
     actorRole,
     details,
     createdAt: nowIso,
-    source: supabaseConfigured ? 'supabase' : 'local'
+    source: supabaseConfigured ? 'unconfirmed' : 'local'
   };
-
-  const nextLocal = [entry, ...readLocalAuditLogs()].slice(0, 200);
-  writeLocalAuditLogs(nextLocal);
 
   if (supabaseConfigured && supabase) {
     try {
-      await supabase.from('audit_logs').insert({
+      const { error } = await supabase.from('audit_logs').insert({
         actor_name: actorName,
         actor_role: actorRole,
         category: resolvedCategory,
@@ -90,11 +87,13 @@ export async function recordAuditEvent({
         },
         created_at: nowIso
       });
+      if (!error) entry.source = 'supabase';
     } catch {
       // Retain local event safely if offline or RLS blocks anonymous write
     }
   }
 
+  writeLocalAuditLogs([entry, ...readLocalAuditLogs()].slice(0, 200));
   return entry;
 }
 

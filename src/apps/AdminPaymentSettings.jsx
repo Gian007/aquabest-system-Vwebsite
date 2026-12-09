@@ -51,7 +51,7 @@ export default function AdminPaymentSettings({ isOwner = false, actorName = 'Own
           <div>
             <strong>Admin Access Required</strong>
             <p className="mgmt-sub" style={{ margin: '4px 0 0' }}>
-              Payment Settings can only be edited by an authorized Owner / Super Admin account.
+              Payment Settings can only be edited by an authorized Admin account.
             </p>
           </div>
         </div>

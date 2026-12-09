@@ -51,6 +51,7 @@ import './managerControl.css';
 import './staffOperations.css';
 import './managerSimplified.css';
 import './desktopEnterprise.css';
+import { buildWelcomeGreeting } from '../utils/portalLabels.js';
 
 // Unified Manager Workspace (consolidates Dashboard, Operations Queue, Trips & Pickups, Staff Monitoring, and Cash Remittance).
 const REMIT_KEY = 'aquabest-manager-remittance-v2';
@@ -185,6 +186,7 @@ export default function ManagerSimplified({
   onReorderToPos,
   onNotice,
   isOwner = false,
+  displayName = '',
   readOnly = false
 }) {
   const canEditOperations = !readOnly;
@@ -205,7 +207,7 @@ export default function ManagerSimplified({
   const [person, setPerson] = useState('');
   const [history, setHistory] = useState(() => readList('aquabest-manager-refill-activity-v2'));
   const [savedCompletionEvents, setSavedCompletionEvents] = useState([]);
-  const actor = isOwner ? 'Super Admin' : 'Manager';
+  const actor = isOwner ? 'Admin' : 'Manager';
   const [ownerAction, setOwnerAction] = useState(null);
   const [mapOrder, setMapOrder] = useState(null);
   const [ownerCollectionQty, setOwnerCollectionQty] = useState('');
@@ -813,8 +815,10 @@ export default function ManagerSimplified({
     const cleanReason = String(reason || DEFAULT_CANCEL_REASON).trim() || DEFAULT_CANCEL_REASON;
     const nowIso = new Date().toISOString();
     const mergedNotes = buildCancellationNote(ord.notes, cleanReason, note, actor);
-    if (ord.sourceWorkspace === 'manager' && onChangeOrder) {
-      onChangeOrder(ord.id, {
+    if (isApiMode) {
+      await onChangeOrder(ord.id, { status: 'Cancelled', cancelReason: cleanReason, cancelNote: note });
+    } else if (ord.sourceWorkspace === 'manager' && onChangeOrder) {
+      await onChangeOrder(ord.id, {
         status: 'Cancelled',
         notes: mergedNotes,
         actualCashCollected: 0,
@@ -823,18 +827,6 @@ export default function ManagerSimplified({
         cancelledAt: nowIso
       });
     } else {
-      try {
-        await managementDataAdapter.updateOrder(ord.id, {
-          status: 'Cancelled',
-          actualCashCollected: 0,
-          cancelReason: cleanReason,
-          cancelledBy: actor,
-          cancelledAt: nowIso,
-          notes: mergedNotes
-        });
-      } catch {
-        // Persist locally even if offline or demo order
-      }
       saveStaffOrder(
         ord.id,
         {
@@ -922,8 +914,27 @@ export default function ManagerSimplified({
     saveStaffOrder(o.id, { stage: 'picked', releasedBy: actor, releasedAt: dateLabel() }, `Customer pickup confirmed for ${o.id}.`);
   };
 
+  const [sharedRemittances, setSharedRemittances] = useState([]);
+  useEffect(() => {
+    if (!isApiMode || page !== 'remittance') return;
+    let active = true;
+    const load = () => managementDataAdapter.loadCashRemittances().then(rows => {
+      if (active) setSharedRemittances(rows);
+    }, error => { if (active) onNotice(error.message); });
+    load();
+    const refresh = setInterval(load, 10000);
+    return () => { active = false; clearInterval(refresh); };
+  }, [isApiMode, onNotice, page]);
+
   // Unified Cash Remittance records (combines delivered Staff COD orders + workspace trips awaiting remittance)
   const remittanceItems = useMemo(() => {
+    if (isApiMode) return sharedRemittances.map(row => ({
+      id: row.id, orderId: row.order_id, tripId: row.trip_id, sourceType: 'shared',
+      staffName: row.staff_name, customer: 'COD handover', at: row.business_date,
+      expectedCash: row.expected_cash_cents / 100, submittedCash: row.staff_declared_cash_cents / 100,
+      status: row.status, ownerReviewRequired: row.owner_review_required, followupNote: row.followup_note, saved: row.verified_at ? { countedCash: row.remitted_cash_cents / 100,
+        verifiedBy: row.reviewer_name, verifiedAt: row.verified_at, note: row.review_note } : null
+    }));
     const fromStaffCod = staffOrders
       .filter((o) => o.stage === 'delivered' && Number(o.cashCollected || 0) > 0)
       .map((o) => ({
@@ -954,12 +965,40 @@ export default function ManagerSimplified({
         at: t.date || 'Recent'
       }));
     return [...fromStaffCod, ...fromTrips];
-  }, [staffOrders, workspaceTrips, remitLedger]);
+  }, [staffOrders, workspaceTrips, remitLedger, isApiMode, sharedRemittances]);
 
-  const confirmRemittance = (item, decision) => {
+  const followUpRemittance = async (item, action) => {
+    const reason = (remitNotes[item.id] || '').trim();
+    if (!reason) { onNotice('Enter the reason before saving the handover review.'); return; }
+    try {
+      const row = await managementDataAdapter.recordRemittanceFollowup(item.id, item.status, action, reason);
+      setSharedRemittances(old => old.map(record => record.id === row.id ? row : record));
+      setRemitNotes(previous => ({ ...previous, [item.id]: '' }));
+      onNotice('Handover response saved.');
+    } catch (error) {
+      onNotice(error.message);
+    }
+  };
+
+  const confirmRemittance = async (item, decision) => {
+    if (isApiMode && !String(remitCashInputs[item.id] ?? '').trim()) {
+      onNotice('Enter the actual cash counted before verifying.');
+      return;
+    }
     const received = remitCashInputs[item.id] !== undefined && remitCashInputs[item.id] !== '' ? Number(remitCashInputs[item.id]) : item.submittedCash;
     if (!Number.isFinite(received) || received < 0) {
       onNotice('Enter a valid non-negative cash amount counted.');
+      return;
+    }
+    if (isApiMode) {
+      try {
+        const row = await managementDataAdapter.reviewCashRemittance(item.id, Math.round(received * 100),
+          (remitNotes[item.id] || '').trim(), decision === 'Discrepancy Flagged');
+        setSharedRemittances(old => old.map(record => record.id === row.id ? row : record));
+        onNotice('Cash review saved as ' + row.status + '.');
+      } catch (error) {
+        onNotice(error.message);
+      }
       return;
     }
     const nextLedger = {
@@ -1194,9 +1233,9 @@ export default function ManagerSimplified({
       {page === 'dashboard' && (
         <>
           <div className="manager-control-title">
-            <span>{isOwner ? 'SUPER ADMIN WORKSPACE' : 'MANAGER WORKSPACE'}</span>
-            <h1>{isOwner ? 'Business Overview' : 'Station Overview'}</h1>
-            <p>Active refills, deliveries, collections, and COD remittance checks at Milan Residenze.</p>
+            <span>{isOwner ? 'ADMIN WORKSPACE' : 'MANAGER WORKSPACE'}</span>
+            <h1>Dashboard</h1>
+            <p>{buildWelcomeGreeting(displayName, isOwner ? 'owner' : 'manager')} · Active refills, deliveries, collections, and COD remittance checks at Milan Residenze.</p>
           </div>
           <div className="manager-control-kpis">
             <Metric label="Pending Orders" value={pending.length} Icon={FiClipboard} />
@@ -1208,9 +1247,9 @@ export default function ManagerSimplified({
             <button type="button" onClick={() => go('queue')}><FiClipboard /> Operations Queue <FiArrowRight /></button>
             <button type="button" onClick={() => go('staff')}><FiUsers /> Staff Monitoring <FiArrowRight /></button>
             <button type="button" onClick={() => go('collections')}><FiTruck /> Trips &amp; Pickups <FiArrowRight /></button>
-            <button type="button" onClick={() => go('verification')}><FiCheckCircle /> Order Verification <FiArrowRight /></button>
+            <button type="button" onClick={() => go('verification')}><FiCheckCircle /> Delivery Verification <FiArrowRight /></button>
             <button type="button" onClick={() => go('remittance')}><PesoIcon /> Cash Remittance <FiArrowRight /></button>
-            <button type="button" onClick={() => go('inventory')}><FiPackage /> Bottles &amp; Lent Assets <FiArrowRight /></button>
+            <button type="button" onClick={() => go('inventory')}><FiPackage /> Inventory &amp; Bottles <FiArrowRight /></button>
           </div>
           {renderRolloverPanel()}
           {chatAttentionMap.size > 0 && (
@@ -1236,7 +1275,7 @@ export default function ManagerSimplified({
             trips={workspaceTrips}
             roleLabel={isOwner ? 'Owner / Admin & Manager' : 'Manager & Admin'}
             compact
-            onNavigateVerification={() => go(isOwner ? 'approvals' : 'remittance')}
+            onNavigateVerification={() => go('approvals')}
           />
           <div className="manager-dash-section">
             <div className="manager-control-sectionhead">
@@ -1380,12 +1419,14 @@ export default function ManagerSimplified({
           <div className="manager-control-kpis">
             <Metric label="Awaiting Check" value={remittanceItems.filter((i) => i.status !== 'Verified').length} Icon={PesoIcon} />
             <Metric label="Pending Cash" value={formatMoney(remittanceItems.filter((i) => i.status !== 'Verified').reduce((s, i) => s + i.submittedCash, 0))} Icon={FiTruck} />
-            <Metric label="Verified Handover" value={formatMoney(remittanceItems.filter((i) => i.status === 'Verified').reduce((s, i) => s + (remitLedger[i.id]?.countedCash ?? i.submittedCash), 0))} Icon={FiCheckCircle} />
+            <Metric label="Verified Handover" value={formatMoney(remittanceItems.filter((i) => i.status === 'Verified').reduce((s, i) => s + (i.saved?.countedCash ?? remitLedger[i.id]?.countedCash ?? i.submittedCash), 0))} Icon={FiCheckCircle} />
           </div>
           {remittanceItems.length ? (
             remittanceItems.map((item) => {
-              const saved = remitLedger[item.id];
+              const saved = item.saved ?? remitLedger[item.id];
               const isVerified = item.status === 'Verified';
+              const waitingForStaff = ['Correction Requested','Rejected'].includes(item.status);
+              const canCount = !waitingForStaff && (!item.ownerReviewRequired || isOwner);
               return (
                 <article className="manager-control-panel" key={item.id}>
                   <div className="manager-control-order-head">
@@ -1405,6 +1446,7 @@ export default function ManagerSimplified({
                     <div><span>Staff Reported</span><strong className="tnum">{formatMoney(item.submittedCash)}</strong></div>
                     <div><span>Counted</span><strong className="tnum">{saved ? formatMoney(saved.countedCash) : 'Pending'}</strong></div>
                   </div>
+                  {item.followupNote && <p className="manager-control-help">Latest handover note {item.followupNote}</p>}
                   {!isVerified ? (
                     <div className="mgmt-formgrid" style={{ marginTop: 10 }}>
                       <label className="manager-control-field">
@@ -1412,8 +1454,9 @@ export default function ManagerSimplified({
                         <input
                           type="number"
                           min="0"
-                          step="1"
-                          value={remitCashInputs[item.id] ?? String(item.submittedCash)}
+                          step="0.01"
+                          value={remitCashInputs[item.id] ?? (isApiMode ? '' : String(item.submittedCash))}
+                          disabled={!canCount}
                           onChange={(e) => setRemitCashInputs((p) => ({ ...p, [item.id]: e.target.value }))}
                         />
                       </label>
@@ -1423,15 +1466,26 @@ export default function ManagerSimplified({
                           value={remitNotes[item.id] || ''}
                           onChange={(e) => setRemitNotes((p) => ({ ...p, [item.id]: e.target.value }))}
                           placeholder="Discrepancy or handover note"
+                          maxLength={500}
                         />
                       </label>
                       <div className="manager-review-actions" style={{ gridColumn: '1 / -1' }}>
-                        <button type="button" className="manager-control-primary" onClick={() => confirmRemittance(item, 'Verified')}>
+                        <button type="button" className="manager-control-primary" disabled={!canCount} onClick={() => confirmRemittance(item, 'Verified')}>
                           <FiCheckCircle /> Verify Cash Received
                         </button>
-                        <button type="button" className="manager-control-secondary" onClick={() => confirmRemittance(item, 'Discrepancy Flagged')}>
+                        <button type="button" className="manager-control-secondary" disabled={!canCount} onClick={() => confirmRemittance(item, 'Discrepancy Flagged')}>
                           <FiAlertCircle /> Flag Discrepancy
                         </button>
+                        {isApiMode && <>
+                          <button type="button" className="manager-control-secondary" onClick={() => followUpRemittance(item, 'findings')}>Save findings</button>
+                          {(!item.ownerReviewRequired || isOwner) && <>
+                            <button type="button" className="manager-control-secondary" onClick={() => followUpRemittance(item, 'request_correction')}>Request correction</button>
+                            <button type="button" className="manager-control-secondary" onClick={() => followUpRemittance(item, 'reject')}>Reject handover</button>
+                          </>}
+                          {item.status === 'Discrepancy' && !item.ownerReviewRequired && (
+                            <button type="button" className="manager-control-secondary" onClick={() => followUpRemittance(item, 'escalate')}>Escalate to Owner</button>
+                          )}
+                        </>}
                       </div>
                     </div>
                   ) : (
@@ -1453,7 +1507,7 @@ export default function ManagerSimplified({
       {page === 'collections' && (
         <>
           <div className="manager-control-title">
-            <span>{isOwner ? 'SUPER ADMIN OPERATIONS' : 'DELIVERY OPERATIONS'}</span>
+            <span>{isOwner ? 'ADMIN OPERATIONS' : 'DELIVERY OPERATIONS'}</span>
             <h1>Trips &amp; Pickups</h1>
             <p>Review daily rider deliveries, customer bottle collections, and who handled each stop.</p>
           </div>
@@ -1707,7 +1761,7 @@ export default function ManagerSimplified({
       {page === 'staff' && (
         <>
           <div className="manager-control-title">
-            <span>{isOwner ? 'SUPER ADMIN TEAM VIEW' : 'TEAM COORDINATION'}</span>
+            <span>{isOwner ? 'ADMIN TEAM VIEW' : 'TEAM COORDINATION'}</span>
             <h1>Staff Monitoring</h1>
             <p>Active workload, completed refills and deliveries today, and issues per operations staff member.</p>
           </div>
@@ -1842,7 +1896,7 @@ export default function ManagerSimplified({
         readOnly={!canEditOperations}
         onClose={() => setStaffTask('')}
         onSave={saveTaskDetails}
-        onMarkPaid={markStaffTaskPaid}
+        onMarkPaid={isApiMode ? undefined : markStaffTaskPaid}
         onCancelOrder={cancelQueueOrder}
         onOpenMap={setMapOrder}
         onViewReceipt={setReceiptOrder}

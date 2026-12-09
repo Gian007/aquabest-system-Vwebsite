@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FiArrowLeft, FiArrowRight, FiCalendar, FiClock, FiCreditCard, FiMapPin, FiPhone, FiTag, FiTruck, FiUser } from 'react-icons/fi';
+import { FiArrowLeft, FiArrowRight, FiBookmark, FiCalendar, FiClock, FiCreditCard, FiMapPin, FiPhone, FiTag, FiTruck, FiUser } from 'react-icons/fi';
 import { calculateOrderTotal, formatCustomerMoney, isDelivery } from './orderData.js';
 import { formatPhoneE164PH, normalizePhonePH } from '../../services/customerAuth.js';
 import {
@@ -11,11 +11,14 @@ import {
 import PaymentMethodSelector from '../../components/PaymentMethodSelector.jsx';
 import { formatPaymentMethodLabel } from '../../components/PaymentMethodIcons.jsx';
 import PhonePHInput from '../../components/PhonePHInput.jsx';
+import { supabase, supabaseConfigured } from '../../services/supabaseClient.js';
 import SmartAddressFields from '../../components/SmartAddressFields.jsx';
 import { validateStructuredAddress } from '../../utils/stationMapConfig.js';
 
-export default function OrderDetailsStep2({ draft, updateDraft, onBack, onNext, verifiedPhone, products = null }) {
+export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onBack, onNext, verifiedPhone, products = null }) {
   const [minDate] = useState(() => new Date().toLocaleDateString('en-CA'));
+  const [quoteState, setQuoteState] = useState(null);
+  const [quoteRetry, setQuoteRetry] = useState(0);
   const [feeConfig, setFeeConfig] = useState(() => loadLocalDeliveryFeeConfig());
   const delivery = isDelivery(draft.service);
   const details = draft.details;
@@ -50,7 +53,26 @@ export default function OrderDetailsStep2({ draft, updateDraft, onBack, onNext, 
     [delivery, details.locationType, details.address, details.barangay, details.latitude, details.longitude, feeConfig]
   );
 
-  const deliveryFee = delivery ? autoFee.fee : 0;
+  const quoteLatitude = details.latitude;
+  const quoteLongitude = details.longitude;
+  const fulfillment = draft.service === 'pickup-return' ? 'Collect & Return (Same Bottles)' : 'Delivery';
+  const quoteKey = JSON.stringify([fulfillment, quoteLatitude, quoteLongitude, quoteRetry]);
+  const useServerQuote = delivery && supabaseConfigured && import.meta.env.VITE_DATA_MODE !== 'demo';
+  const hasPin = quoteLatitude != null && quoteLongitude != null;
+  useEffect(() => {
+    if (!useServerQuote || !hasPin) return;
+    let active = true;
+    supabase.rpc('quote_order_delivery', { p_service: fulfillment, p_lat: quoteLatitude, p_lon: quoteLongitude }).then(({ data, error }) => {
+      if (!active) return;
+      setQuoteState({ key: quoteKey, amount: data?.fee_cents, distance: data?.distance_km, error: error?.message });
+    }, () => {
+      if (active) setQuoteState({ key: quoteKey, error: 'Could not retrieve the delivery quote.' });
+    });
+    return () => { active = false; };
+  }, [fulfillment, hasPin, quoteKey, quoteLatitude, quoteLongitude, useServerQuote]);
+  const currentQuote = quoteState?.key === quoteKey ? quoteState : null;
+  const quoteReady = Number.isInteger(currentQuote?.amount);
+  const deliveryFee = useServerQuote ? (quoteReady ? currentQuote.amount / 100 : 0) : delivery ? autoFee.fee : 0;
   const setDetail = (key, value) => updateDraft({ details: { ...details, [key]: value } });
 
   const accountPhoneFormatted = formatPhoneE164PH(verifiedPhone) || '';
@@ -70,7 +92,7 @@ export default function OrderDetailsStep2({ draft, updateDraft, onBack, onNext, 
     details.date &&
     details.time &&
     Boolean(paymentMethod) &&
-    (!delivery || !addressValidationError);
+    (!delivery || !addressValidationError) && (!useServerQuote || quoteReady);
   const change = (key) => (event) => setDetail(key, event.target.value);
 
   const handleSubmit = (event) => {
@@ -79,8 +101,8 @@ export default function OrderDetailsStep2({ draft, updateDraft, onBack, onNext, 
     const cleanPhone = formatPhoneE164PH(activePhoneValue) || activePhoneValue;
     updateDraft({
       deliveryFee,
-      deliveryDistanceKm: autoFee.distanceKm,
-      deliveryFeeBreakdown: autoFee.breakdown,
+      deliveryDistanceKm: useServerQuote ? currentQuote.distance : autoFee.distanceKm,
+      deliveryFeeBreakdown: useServerQuote ? 'Station delivery quote' : autoFee.breakdown,
       details: {
         ...details,
         phone: cleanPhone
@@ -96,6 +118,15 @@ export default function OrderDetailsStep2({ draft, updateDraft, onBack, onNext, 
         <h1 id="order-details-title">Order Details</h1>
         <p>{delivery ? 'Confirm your delivery address, pin distance fee, contact, schedule, and payment.' : 'Confirm your pickup schedule, contact, gallon label, and payment.'}</p>
       </div>
+
+      {useServerQuote && !quoteReady && (
+        <div className="order-notice" role={currentQuote?.error ? 'alert' : 'status'}>
+          <span>{!hasPin ? 'Pin the delivery location to calculate the fee.' : currentQuote?.error || 'Calculating delivery fee…'}</span>
+          {hasPin && currentQuote?.error && (
+            <button type="button" onClick={() => setQuoteRetry((n) => n + 1)}>Retry quote</button>
+          )}
+        </div>
+      )}
 
       {delivery && (
         <div className="order-panel">
@@ -166,17 +197,19 @@ export default function OrderDetailsStep2({ draft, updateDraft, onBack, onNext, 
             <div className="ab-auto-fee-head">
               <span className="ab-auto-fee-title">
                 <FiTruck size={15} aria-hidden="true" />
-                <span>{autoFee.zoneLabel}</span>
+                <span>{useServerQuote ? 'Station delivery quote' : autoFee.zoneLabel}</span>
               </span>
               <span className="ab-auto-fee-badge tnum">
-                {autoFee.needsPin
-                  ? 'Pin Required'
+                {useServerQuote && !quoteReady
+                  ? 'Quote pending'
+                  : (!useServerQuote && autoFee.needsPin)
+                    ? 'Pin Required'
                   : deliveryFee > 0
                     ? `Delivery Fee: ${formatCustomerMoney(deliveryFee)}`
                     : 'Free Delivery (₱0)'}
               </span>
             </div>
-            <p className="ab-auto-fee-breakdown tnum">{autoFee.breakdown}</p>
+            <p className="ab-auto-fee-breakdown tnum">{useServerQuote ? (quoteReady ? 'Calculated by the station for this pin.' : 'Confirm your address and pin to continue.') : autoFee.breakdown}</p>
           </div>
         </div>
       )}
@@ -265,8 +298,13 @@ export default function OrderDetailsStep2({ draft, updateDraft, onBack, onNext, 
         <textarea className="form-control" rows={3} maxLength={250} value={details.notes} onChange={change('notes')} placeholder="Gate code, lobby instructions, or special requests" />
       </div>
 
-      <div className="order-actions">
+      <div className="order-actions" style={onSaveDraft ? { gridTemplateColumns: 'auto auto minmax(0, 1fr)' } : undefined}>
         <button type="button" className="btn order-secondary" onClick={onBack}><FiArrowLeft /> Back</button>
+        {onSaveDraft && (
+          <button type="button" className="ab-save-draft-btn" onClick={onSaveDraft}>
+            <FiBookmark size={15} aria-hidden="true" /> Save Draft
+          </button>
+        )}
         <button type="submit" className="btn order-primary" disabled={!valid}>Continue to Review <FiArrowRight /></button>
       </div>
     </form>

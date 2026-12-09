@@ -7,6 +7,8 @@ import {
   formatMoney,
   formatShortTimestamp
 } from '../data/managerDemo.js';
+import { managementDataAdapter } from '../services/managementDataAdapter.js';
+import { supabase } from '../services/supabaseClient.js';
 import { triggerHaptic } from '../services/nativeBridge.js';
 
 export const BOTTLE_UNITS_KEY = 'aquabest-bottle-units-v1';
@@ -38,8 +40,15 @@ const stageTone = (status) => {
   return '';
 };
 
-export default function BottleIdTracker({ onNotice }) {
-  const [units, setUnits] = useState(loadBottleUnits);
+const demoMode = managementDataAdapter.isDemo;
+const mapUnit = row => ({ id: row.id, productId: row.product_id, label: row.label, status: row.state,
+  unitCost: row.unit_cost_cents == null ? null : row.unit_cost_cents / 100,
+  customer: row.holder_name, holderId: row.holder_id, gallonLabel: row.rack_label, updatedAt: row.updated_at });
+
+export default function BottleIdTracker({ onNotice, products = [], customers = [] }) {
+  const [units, setUnits] = useState(() => demoMode ? loadBottleUnits() : []);
+  const [saving, setSaving] = useState(false);
+  const [assignment, setAssignment] = useState(null);
   const [stageFilter, setStageFilter] = useState('All');
   const [query, setQuery] = useState('');
   const [addOpen, setAddOpen] = useState(false);
@@ -47,16 +56,29 @@ export default function BottleIdTracker({ onNotice }) {
     productId: 'purified_round5',
     customer: '',
     gallonLabel: '',
-    status: 'Available'
+    status: 'Available',
+    requestId: crypto.randomUUID()
   });
 
   useEffect(() => {
+    if (!demoMode) {
+      if (!supabase) return;
+      let active = true;
+      const load = () => supabase.from('bottle_units').select('*').order('updated_at',{ ascending:false }).then(({ data, error }) => {
+        if (!active) return;
+        if (error) onNotice?.('Could not load shared bottle records.');
+        else setUnits(data.map(mapUnit));
+      });
+      load();
+      const refresh = setInterval(load, 10000);
+      return () => { active = false; clearInterval(refresh); };
+    }
     const onStorage = (e) => {
       if (e.key === BOTTLE_UNITS_KEY) setUnits(loadBottleUnits());
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, []);
+  }, [onNotice]);
 
   const countsByStage = useMemo(() => {
     const map = {};
@@ -79,7 +101,24 @@ export default function BottleIdTracker({ onNotice }) {
     });
   }, [units, stageFilter, query]);
 
-  const updateStage = (id, nextStatus) => {
+  const updateStage = async (id, nextStatus) => {
+    if (!demoMode) {
+      const current = units.find(unit => unit.id === id);
+      if (!current || saving) return;
+      setSaving(true);
+      try {
+        const { data, error } = await supabase.rpc('update_bottle_unit_v2', {
+          p_id: id, p_expected: current.status, p_state: nextStatus
+        });
+        if (error || !data?.id) throw new Error(error?.message || 'Unable to acknowledge bottle status.');
+        setUnits(list => list.map(item => item.id === id ? mapUnit(data) : item));
+      } catch (error) {
+        onNotice?.(error.message);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     const today = new Date().toLocaleDateString('en-CA');
     const next = units.map((u) =>
       u.id === id
@@ -97,7 +136,66 @@ export default function BottleIdTracker({ onNotice }) {
     onNotice?.(`Bottle ${id} moved to ${nextStatus}.`);
   };
 
-  const registerBottle = () => {
+  const assignBottle = async (unit) => {
+    if (saving || !assignment?.customerId) return;
+    if (demoMode) {
+      const target = customers.find((c) => String(c.id) === String(assignment.customerId));
+      const today = new Date().toLocaleDateString('en-CA');
+      const next = units.map((item) =>
+        item.id === unit.id
+          ? {
+              ...item,
+              status: 'With Customer',
+              holderId: assignment.customerId,
+              customer: target?.fullName || target?.name || assignment.customerId,
+              updatedAt: today
+            }
+          : item
+      );
+      setUnits(next);
+      saveBottleUnits(next);
+      setAssignment(null);
+      triggerHaptic('light');
+      onNotice?.(`Bottle ${unit.id} assigned to ${target?.fullName || target?.name || 'customer'}.`);
+      return;
+    }
+    setSaving(true);
+    try {
+      const { data, error } = await supabase.rpc('assign_bottle_unit', {
+        p_id: unit.id, p_expected: unit.status, p_customer_id: assignment.customerId
+      });
+      if (error || !data?.id) throw new Error(error?.message || 'Unable to acknowledge bottle custody.');
+      setUnits(list => list.map(item => item.id === data.id ? mapUnit(data) : item));
+      setAssignment(null);
+      onNotice?.('Bottle handover saved.');
+    } catch (error) {
+      onNotice?.(error.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const registerBottle = async () => {
+    if (!demoMode) {
+      if (saving) return;
+      setSaving(true);
+      try {
+        const { data, error } = await supabase.rpc('register_bottle_unit_v2', {
+          p_id:draft.requestId,p_product:draft.productId,p_state:draft.status,
+          p_holder:draft.customer,p_rack:draft.gallonLabel
+        });
+        if (error || !data?.id) throw new Error(error?.message || 'Unable to acknowledge bottle registration.');
+        setUnits(list => [mapUnit(data), ...list.filter(item => item.id !== data.id)]);
+        setAddOpen(false);
+        setDraft({ productId:draft.productId, customer:'', gallonLabel:'', status:'Available', requestId:crypto.randomUUID() });
+        onNotice?.('Bottle registration saved.');
+      } catch (error) {
+        onNotice?.(error.message);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     const prod = AQUABEST_PRODUCTS.find((p) => p.id === draft.productId) || AQUABEST_PRODUCTS[0];
     const maxNum = units.reduce((m, u) => {
       const n = Number(String(u.id).replace(/\D/g, '')) || 0;
@@ -125,7 +223,8 @@ export default function BottleIdTracker({ onNotice }) {
 
   const totalCogsValue = units
     .filter((u) => !['Lost', 'Sold'].includes(u.status))
-    .reduce((sum, u) => sum + (Number(u.unitCost) || 95), 0);
+    .reduce((sum, u) => sum + (u.unitCost ?? 0), 0);
+  const options = demoMode ? AQUABEST_PRODUCTS : products;
 
   return (
     <section className="ab-bottle-tracker" aria-label="Unique Store-Owned Bottle IDs">
@@ -136,7 +235,7 @@ export default function BottleIdTracker({ onNotice }) {
         </button>
       </div>
       <p className="mgmt-sub" style={{ marginTop: -4, marginBottom: 12 }}>
-        Individual serialized AquaBest containers across all 7 lifecycle stages · Active container asset COGS: <strong className="tnum">{formatMoney(totalCogsValue)}</strong>
+        Individual serialized AquaBest containers across all 7 lifecycle stages · Recorded container costs: <strong className="tnum">{formatMoney(totalCogsValue)}</strong>
       </p>
 
       {addOpen && (
@@ -145,8 +244,8 @@ export default function BottleIdTracker({ onNotice }) {
             <div className="mgmt-field">
               <label htmlFor="btl-prod">Container Type</label>
               <select id="btl-prod" value={draft.productId} onChange={(e) => setDraft((p) => ({ ...p, productId: e.target.value }))}>
-                {AQUABEST_PRODUCTS.map((p) => (
-                  <option key={p.id} value={p.id}>{p.label} · {p.shape} (COGS {formatMoney(p.purchaseCost)})</option>
+                {options.map((p) => (
+                  <option key={p.id} value={p.id}>{p.label || p.name} {p.shape || ''}</option>
                 ))}
               </select>
             </div>
@@ -165,7 +264,7 @@ export default function BottleIdTracker({ onNotice }) {
               <input id="btl-tag" value={draft.gallonLabel} onChange={(e) => setDraft((p) => ({ ...p, gallonLabel: e.target.value }))} placeholder="e.g. T9-111 or Station Rack A" />
             </div>
           </div>
-          <button type="button" className="mgmt-btn full" style={{ marginTop: 12 }} onClick={registerBottle}>
+          <button type="button" className="mgmt-btn full" style={{ marginTop: 12 }} disabled={saving} onClick={registerBottle}>
             <FiPackage /> Save Unique Bottle ID
           </button>
         </div>
@@ -207,7 +306,7 @@ export default function BottleIdTracker({ onNotice }) {
           )}
           <p className="tnum">
             {u.customer ? `Holder: ${u.customer} · ` : 'In Station · '}
-            COGS {formatMoney(u.unitCost)} · Updated {formatShortTimestamp(u.updatedAt)}
+            COGS {u.unitCost == null ? 'unknown' : formatMoney(u.unitCost)} · Updated {formatShortTimestamp(u.updatedAt)}
           </p>
           <div className="mgmt-order-actions" style={{ marginTop: 8 }}>
             <label className="mgmt-sub" htmlFor={`btl-stage-${u.id}`}>Lifecycle Stage</label>
@@ -217,13 +316,35 @@ export default function BottleIdTracker({ onNotice }) {
                 aria-label={`Lifecycle stage for ${u.id}`}
                 className={'ab-stage-select ' + (stageTone(u.status) ? `tone-${stageTone(u.status)}` : '')}
                 value={u.status}
-                onChange={(e) => updateStage(u.id, e.target.value)}
+                disabled={saving}
+                onChange={(e) => {
+                  if (!demoMode && e.target.value === 'With Customer') {
+                    setAssignment({ id: u.id, customerId: u.holderId || '' });
+                  } else {
+                    setAssignment(null);
+                    updateStage(u.id, e.target.value);
+                  }
+                }}
               >
                 {ASSET_LIFECYCLE_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
               <FiChevronDown size={14} className="ab-stage-select-chevron" aria-hidden="true" />
             </div>
           </div>
+          {assignment?.id === u.id && (
+            <div className="mgmt-field">
+              <label htmlFor="btl-assignment-customer">Assign to a registered customer</label>
+              <select id="btl-assignment-customer" value={assignment.customerId} disabled={saving}
+                onChange={(event) => setAssignment({ id: u.id, customerId: event.target.value })}>
+                <option value="">Choose a customer</option>
+                {customers.filter((customer) => customer.id && customer.active !== false).map((customer) => (
+                  <option key={customer.id} value={customer.id}>{customer.fullName || customer.name}{customer.gallonLabel ? ' · ' + customer.gallonLabel : ''}</option>
+                ))}
+              </select>
+              <button type="button" className="mgmt-btn secondary" disabled={saving || !assignment.customerId} onClick={() => assignBottle(u)}>Save handover</button>
+              <button type="button" className="mgmt-btn secondary" disabled={saving} onClick={() => setAssignment(null)}>Cancel handover</button>
+            </div>
+          )}
         </article>
       ))}
       {!filtered.length && (

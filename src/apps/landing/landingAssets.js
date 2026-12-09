@@ -1,18 +1,18 @@
-// AquaBest Cinematic Landing Page — Exact Asset Mapping & Verified Station Configuration
-// Connects Scene 01 through Scene 09 (including 08.1 & 08.2) directly to the original
-// files in src/assets/LandingPage/ without modifying, renaming, or substituting any asset.
+// AquaBest landing media and station configuration.
 
 import aquaBestLogo from '../../assets/AquaBest logo.png';
 import scene01Video from '../../assets/LandingPage/1.mp4';
 import scene02Video from '../../assets/LandingPage/2.mp4';
-import scene03Image from '../../assets/LandingPage/3.jpg';
-import scene04Image from '../../assets/LandingPage/4.jpg';
-import scene05Image from '../../assets/LandingPage/5.jpg';
-import scene06Image from '../../assets/LandingPage/6.jpg';
-import scene07Image from '../../assets/LandingPage/7.jpg';
-import scene08ExteriorImage from '../../assets/LandingPage/8.1.jpg';
-import scene08InteriorImage from '../../assets/LandingPage/8.2.jpg';
-import scene09Image from '../../assets/LandingPage/9.jpg';
+import scene01Poster from '../../assets/LandingPage/1-poster.webp';
+import scene02Poster from '../../assets/LandingPage/2-poster.webp';
+import scene03Image from '../../assets/LandingPage/3.png';
+import scene04Image from '../../assets/LandingPage/4.png';
+import scene05Image from '../../assets/LandingPage/5.png';
+import scene06Image from '../../assets/LandingPage/6.png';
+import scene07Image from '../../assets/LandingPage/7.png';
+import scene08ExteriorImage from '../../assets/LandingPage/8.1.png';
+import scene08InteriorImage from '../../assets/LandingPage/8.2.png';
+import scene09Image from '../../assets/LandingPage/9.png';
 
 export const LANDING_BRAND_LOGO = aquaBestLogo;
 
@@ -24,6 +24,7 @@ export const LANDING_SCENE_ASSETS = Object.freeze({
     type: 'video',
     sourcePath: 'src/assets/LandingPage/1.mp4',
     src: scene01Video,
+    poster: scene01Poster,
     alt: 'AquaBest water journey opening cinematic animation',
     aspectRatio: '16 / 9'
   },
@@ -34,6 +35,7 @@ export const LANDING_SCENE_ASSETS = Object.freeze({
     type: 'video',
     sourcePath: 'src/assets/LandingPage/2.mp4',
     src: scene02Video,
+    poster: scene02Poster,
     alt: 'AquaBest transformation animation introducing the AquaBest identity',
     aspectRatio: '16 / 9'
   },
@@ -42,7 +44,7 @@ export const LANDING_SCENE_ASSETS = Object.freeze({
     number: '03',
     title: 'About Us: The People Behind AquaBest',
     type: 'image',
-    sourcePath: 'src/assets/LandingPage/3.jpg',
+    sourcePath: 'src/assets/LandingPage/3.png',
     src: scene03Image,
     alt: 'AquaBest station attendant inspecting containers inside the refilling station',
     width: 2752,
@@ -54,7 +56,7 @@ export const LANDING_SCENE_ASSETS = Object.freeze({
     number: '04',
     title: 'Our Water Process',
     type: 'image',
-    sourcePath: 'src/assets/LandingPage/4.jpg',
+    sourcePath: 'src/assets/LandingPage/4.png',
     src: scene04Image,
     alt: 'AquaBest staff operating water refilling and preparation equipment',
     width: 2752,
@@ -66,7 +68,7 @@ export const LANDING_SCENE_ASSETS = Object.freeze({
     number: '05',
     title: 'Our Services: From AquaBest to Your Home',
     type: 'image',
-    sourcePath: 'src/assets/LandingPage/5.jpg',
+    sourcePath: 'src/assets/LandingPage/5.png',
     src: scene05Image,
     alt: 'AquaBest delivery rider handing a 5-gallon water container to a resident at their doorstep',
     width: 2752,
@@ -78,7 +80,7 @@ export const LANDING_SCENE_ASSETS = Object.freeze({
     number: '06',
     title: 'Our Products',
     type: 'image',
-    sourcePath: 'src/assets/LandingPage/6.jpg',
+    sourcePath: 'src/assets/LandingPage/6.png',
     src: scene06Image,
     alt: 'AquaBest water containers including 5-gallon jugs and bottled water sizes',
     width: 2752,
@@ -90,7 +92,7 @@ export const LANDING_SCENE_ASSETS = Object.freeze({
     number: '07',
     title: 'Everyday Moments',
     type: 'image',
-    sourcePath: 'src/assets/LandingPage/7.jpg',
+    sourcePath: 'src/assets/LandingPage/7.png',
     src: scene07Image,
     alt: 'Family sharing fresh drinking water together at their dining table with an AquaBest container',
     width: 2752,
@@ -103,7 +105,7 @@ export const LANDING_SCENE_ASSETS = Object.freeze({
     label: 'Exterior / Building Location',
     title: 'Milan Residenze Fairview Exterior',
     type: 'image',
-    sourcePath: 'src/assets/LandingPage/8.1.jpg',
+    sourcePath: 'src/assets/LandingPage/8.1.png',
     src: scene08ExteriorImage,
     alt: 'Milan Residenze Fairview building exterior along Quirino Highway',
     width: 2752,
@@ -116,7 +118,7 @@ export const LANDING_SCENE_ASSETS = Object.freeze({
     label: 'Inside the Building / Basement BM-05',
     title: 'Basement BM-05 Station Interior',
     type: 'image',
-    sourcePath: 'src/assets/LandingPage/8.2.jpg',
+    sourcePath: 'src/assets/LandingPage/8.2.png',
     src: scene08InteriorImage,
     alt: 'AquaBest Milan Residenze Fairview storefront inside Basement BM-05',
     width: 2752,
@@ -128,7 +130,7 @@ export const LANDING_SCENE_ASSETS = Object.freeze({
     number: '09',
     title: 'Final Brand Reveal',
     type: 'image',
-    sourcePath: 'src/assets/LandingPage/9.jpg',
+    sourcePath: 'src/assets/LandingPage/9.png',
     src: scene09Image,
     alt: 'AquaBest water drop mascot beside an AquaBest 5-gallon container',
     width: 2752,

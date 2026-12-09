@@ -140,28 +140,11 @@ export async function saveOperatingSchedule(schedule, actorName = 'Owner / Super
     updatedBy: actorName,
     updatedAt: nowIso
   });
-  saveLocalOperatingSchedule(normalized);
-
   if (supabaseConfigured && supabase) {
-    try {
-      await supabase.from('business_settings').upsert({
-        setting_key: 'operating_schedule',
-        setting_value: {
-          openDays: normalized.openDays,
-          closedDays: normalized.closedDays,
-          openTime: normalized.openTime,
-          closeTime: normalized.closeTime,
-          deliveryFee: normalized.deliveryFee,
-          lowStock: normalized.lowStock,
-          closedNote: normalized.closedNote
-        },
-        updated_by_name: actorName,
-        updated_at: nowIso
-      });
-    } catch {
-      // Keep local persistence if table not yet migrated
-    }
+    const { data, error } = await supabase.rpc('save_owner_station_settings', {
+      p_key: 'operating_schedule', p_value: normalized
+    });
+    if (error || !data?.setting_key) throw new Error(error?.message || 'The server did not acknowledge operating hours.');
   }
-
-  return normalized;
+  return saveLocalOperatingSchedule(normalized);
 }

@@ -1,0 +1,91 @@
+.ab-financial-review {
+  margin: 10px 0;
+  display: grid;
+  gap: 8px;
+}
+
+.ab-fin-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid #EAEDF2;
+  background: #FFFFFF;
+  color: #1F6DCF;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.ab-fin-btn:hover:not(:disabled) {
+  background: #EBF5FF;
+  border-color: #1F6DCF;
+}
+
+.ab-fin-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ab-financial-review form {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid #EAEDF2;
+  background: #F6FAFF;
+}
+
+.ab-financial-review label {
+  display: grid;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #172A43;
+}
+
+.ab-financial-review input,
+.ab-financial-review select,
+.ab-financial-review textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid #EAEDF2;
+  background: #FFFFFF;
+  color: #172A43;
+  font: inherit;
+  font-weight: 500;
+}
+
+html[data-theme='dark'] .ab-fin-btn {
+  background: #20262D;
+  border-color: #31363E;
+  color: #D9E1E6;
+}
+
+html[data-theme='dark'] .ab-fin-btn:hover:not(:disabled) {
+  background: #192B42;
+  border-color: #246EDC;
+}
+
+html[data-theme='dark'] .ab-financial-review form {
+  background: #161C23;
+  border-color: #31363E;
+}
+
+html[data-theme='dark'] .ab-financial-review label {
+  color: #D9E1E6;
+}
+
+html[data-theme='dark'] .ab-financial-review input,
+html[data-theme='dark'] .ab-financial-review select,
+html[data-theme='dark'] .ab-financial-review textarea {
+  background: #0D1116;
+  border-color: #31363E;
+  color: #D9E1E6;
+}

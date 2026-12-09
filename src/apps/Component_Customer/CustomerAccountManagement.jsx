@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { FiArrowLeft, FiMapPin, FiSave } from 'react-icons/fi';
+import PersonalAccountSettings from '../../components/PersonalAccountSettings.jsx';
 import PhonePHInput from '../../components/PhonePHInput.jsx';
 import { formatPhoneE164PH } from '../../services/customerAuth.js';
 
@@ -10,13 +11,11 @@ const profileFields = (customer) => ({
   phone: formatPhoneE164PH(customer?.phone) || customer?.phone || ''
 });
 
-export default function CustomerAccountManagement({ customer, onSave, onEditAddress, onBack }) {
+export default function CustomerAccountManagement({ customer, account, onSave, onEditAddress, onBack }) {
   const [form, setForm] = useState(() => profileFields(customer));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-
-  useEffect(() => setForm(profileFields(customer)), [customer]);
 
   const update = (key, value) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -104,6 +103,7 @@ export default function CustomerAccountManagement({ customer, onSave, onEditAddr
           )}
         </div>
       </form>
+      <PersonalAccountSettings account={account} />
     </section>
   );
 }

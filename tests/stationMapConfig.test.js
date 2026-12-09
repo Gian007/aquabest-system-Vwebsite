@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { applyAddressMatch, canAutoFillReverseAddress } from '../src/services/addressLookupService.js';
 import {
   AQUABEST_STATION,
   buildGoogleMapsDirectionsUrl,
@@ -162,4 +163,17 @@ test('Admin station location override persists and updates Google Maps origin cl
     if (prevStorage === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = prevStorage;
   }
+});
+
+test('reverse suggestions auto-fill nearby streets without replacing private delivery details or the chosen pin', () => {
+  const input = { locationType:'other', latitude:14.7327, longitude:121.0598, tower:'T6', floorNo:'4',
+    unitNo:'417', gallonLabel:'T6-417', deliveryInstructions:'Leave at desk', street:'', barangay:'' };
+  const candidate = { latitude:14.7328, longitude:121.0599, street:'628 Quirino Highway', barangay:'Fairview', resultType:'building' };
+  assert.equal(canAutoFillReverseAddress(input,candidate),true);
+  assert.equal(canAutoFillReverseAddress(input,{...candidate,resultType:'city'}),false);
+  assert.equal(canAutoFillReverseAddress(input,{...candidate,latitude:14.81}),false);
+  const result = applyAddressMatch(input,candidate,{reverse:true});
+  assert.deepEqual(result, {...input, street:candidate.street, barangay:candidate.barangay});
+  const manual = applyAddressMatch({...input,street:'My verified address'},candidate,{reverse:true});
+  assert.equal(manual.street,'My verified address');
 });

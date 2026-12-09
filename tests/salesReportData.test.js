@@ -4,6 +4,27 @@ import { INITIAL_ORDERS } from '../src/data/managerDemo.js';
 import { buildSalesReportData } from '../src/utils/buildSalesReportData.js';
 import { getPeriodRange, shiftAnchorDate } from '../src/utils/reportDateUtils.js';
 
+test('live sale retains centavos, stored costs and a custom SKU', () => {
+  const order = {
+    status: 'Completed', amount: 90, totalCents: 9045, paymentStatus: 'Paid', paymentMethod: 'BDO Bank Transfer',
+    items: [{ sizeId: 'custom-sku', quantity: 2, product_name_snapshot: 'Custom refill', unit_cost_snapshot_cents: 3001 }]
+  };
+  const report = buildSalesReportData({ orders: [order], period: 'All Time' });
+  assert.equal(report.completedSales, 90.45);
+  assert.equal(report.itemCosts, 60.02);
+  assert.equal(report.netProfit, 30.43);
+  assert.equal(report.paymentBreakdown.BDO.verified, 90.45);
+  assert.equal(report.productBreakdown.list.find(item => item.id === 'custom-sku')?.quantity, 2);
+});
+
+test('live legacy orders with missing costs do not report a profit', () => {
+  const order = { status:'Completed', totalCents:4525, items:[{ sizeId:'purified_round5', quantity:1, unit_cost_snapshot_cents:null }] };
+  const report = buildSalesReportData({ orders:[order], period:'All Time' });
+  assert.equal(report.completedSales,45.25);
+  assert.equal(report.netProfit,null);
+  assert.equal(report.missingCostOrderCount,1);
+});
+
 test('October 31 demo totals match the four recorded orders', () => {
   const report = buildSalesReportData({
     orders: INITIAL_ORDERS,

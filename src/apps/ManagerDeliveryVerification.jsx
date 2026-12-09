@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FiAlertTriangle, FiCheckCircle, FiCamera, FiSearch, FiX } from 'react-icons/fi';
 import { STAFF_DEMO_KEYS } from '../services/staffDemoAdapter.js';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
+import { supabase } from '../services/supabaseClient.js';
 import { getLocalProof } from './staffProofStorage.js';
 import { formatMoney, formatOrderTitle, formatShortTimestamp } from '../data/managerDemo.js';
 import './managerControl.css';
@@ -24,6 +25,10 @@ const qty = (o) =>
     : (o.items || []).reduce((n, i) => n + (Number(i.quantity) || 0), 0);
 const numberOrNull = (v) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
 const when = () => new Date().toLocaleString('en-PH');
+const fromReviewRow = row => ({
+  result: row.result, issueType: row.issue_type, nextAction: row.next_action, note: row.note,
+  reviewer: row.reviewer_name, reviewedAt: new Date(row.reviewed_at).toLocaleString('en-PH')
+});
 const issueTypes = ['Customer unavailable', 'Incomplete collection', 'Wrong address / unit', 'Incorrect delivery quantity', 'Damaged gallon', 'Required photo unavailable', 'Cash discrepancy', 'Other'];
 const nextActions = ['Contact customer', 'Reschedule visit', 'Investigate quantity', 'Arrange correction', 'Request proof', 'Refer to remittance', 'Other'];
 
@@ -95,6 +100,18 @@ export default function ManagerDeliveryVerification({ managerOrders = [], onNoti
   const [nextAction, setNextAction] = useState('');
   const [note, setNote] = useState('');
   const [proof, setProof] = useState('');
+  const proofRequest = useRef(0);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (managementDataAdapter.isDemo || !supabase) return;
+    let active = true;
+    supabase.from('delivery_reviews').select('*').then(({ data, error }) => {
+      if (!active) return;
+      if (error) { onNotice?.('Unable to load shared delivery reviews.'); return; }
+      setReviews(Object.fromEntries(data.map(row => [row.order_id, fromReviewRow(row)])));
+    });
+    return () => { active = false; };
+  }, [onNotice]);
   const [proofMessage, setProofMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -114,27 +131,28 @@ export default function ManagerDeliveryVerification({ managerOrders = [], onNoti
     };
   }, []);
 
-  useEffect(() => () => { if (proof) URL.revokeObjectURL(proof); }, [proof]);
+  useEffect(() => () => { if (proof.startsWith('blob:')) URL.revokeObjectURL(proof); }, [proof]);
 
   const records = useMemo(() => {
     const isApiMode = !managementDataAdapter.isDemo;
     if (isApiMode) {
       const localById = new Map(staffOrders.map((o) => [o.id, o]));
       return managerOrders
-        .filter((o) => o.service !== 'Walk-in' && o.source !== 'Walk-in' && (['Delivered', 'Completed', 'Cancelled'].includes(o.status) || o.service === 'Collect & Return (Same Bottles)'))
+        .filter((o) => o.service !== 'Walk-in' && (['Delivered', 'Completed', 'Picked Up', 'Cancelled'].includes(o.status) || o.service === 'Collect & Return (Same Bottles)'))
         .slice(0, 40)
         .map((o) => {
           const local = localById.get(o.id);
           return {
             ...o,
             quantity: qty(o),
-            stage: o.status === 'Delivered' ? 'delivered' : o.status === 'Completed' ? 'picked' : o.status === 'Cancelled' ? 'failed' : 'collection',
+            stage: o.status === 'Delivered' ? 'delivered' : ['Completed', 'Picked Up'].includes(o.status) ? 'picked' : o.status === 'Cancelled' ? 'failed' : 'collection',
             collectionRequired: o.service === 'Collect & Return (Same Bottles)',
             deliveredBy: local?.deliveredBy || o.assigned || 'Staff',
             deliveredAt: local?.deliveredAt || o.completed_at || o.date,
-            collectedQty: local?.collectedQty ?? o.collectedQty,
-            cashCollected: local?.cashCollected ?? o.cashCollected,
-            podRecorded: local?.podRecorded ?? false
+            collectedQty: o.actualEmptiesCollected,
+            deliveredQty: o.actualDeliveredQty,
+            cashCollected: o.actualCashCollected,
+            podRecorded: Boolean(o.proofPhotoPath)
           };
         });
     }
@@ -176,6 +194,7 @@ export default function ManagerDeliveryVerification({ managerOrders = [], onNoti
   );
 
   const open = async (o) => {
+    const request = ++proofRequest.current;
     setSelected(o.id);
     setIssueType(reviews[o.id]?.issueType || '');
     setNextAction(reviews[o.id]?.nextAction || '');
@@ -188,17 +207,29 @@ export default function ManagerDeliveryVerification({ managerOrders = [], onNoti
       return '';
     });
     try {
+      if (!managementDataAdapter.isDemo) {
+        if (!o.proofPhotoPath) {
+          if (request === proofRequest.current) setProofMessage('No shared proof attached to this order.');
+          return;
+        }
+        const { data, error } = await supabase.storage.from('delivery-proofs').createSignedUrl(o.proofPhotoPath, 180);
+        if (error || !data?.signedUrl) throw error || new Error('Shared proof unavailable');
+        if (request === proofRequest.current) setProof(data.signedUrl);
+        return;
+      }
       const record = await getLocalProof(o.id);
+      if (request !== proofRequest.current) return;
       if (record?.file) setProof(URL.createObjectURL(record.file));
       else setProofMessage('No photo proof is stored on this device for this order.');
     } catch {
-      setProofMessage('Could not read local photo evidence.');
+      if (request === proofRequest.current) setProofMessage('Could not retrieve photo evidence.');
     } finally {
-      setLoading(false);
+      if (request === proofRequest.current) setLoading(false);
     }
   };
 
   const close = () => {
+    proofRequest.current += 1;
     setSelected('');
     setError('');
     setProof((old) => {
@@ -207,8 +238,8 @@ export default function ManagerDeliveryVerification({ managerOrders = [], onNoti
     });
   };
 
-  const save = (result) => {
-    if (!current) return;
+  const save = async (result) => {
+    if (!current || saving) return;
     if (result === 'action_required' && (!issueType || !nextAction)) {
       setError('Select an issue type and the next action. Notes are optional.');
       return;
@@ -248,6 +279,25 @@ export default function ManagerDeliveryVerification({ managerOrders = [], onNoti
         staff: current.deliveredBy || current.collectedBy || current.releasedBy || 'Not recorded'
       }
     };
+    if (!managementDataAdapter.isDemo) {
+      setSaving(true);
+      try {
+        const value = next[current.id];
+        const { data, error } = await supabase.rpc('review_delivery_v2', {
+          p_order_id: current.id, p_result: result, p_issue: value.issueType,
+          p_action: value.nextAction, p_note: value.note
+        });
+        if (error || !data?.order_id) throw new Error(error?.message || 'The server did not acknowledge this review.');
+        setReviews(old => ({ ...old, [data.order_id]: fromReviewRow(data) }));
+        close();
+        onNotice?.('Shared delivery review saved.');
+      } catch (error) {
+        setError(error.message);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     try {
       localStorage.setItem(KEY, JSON.stringify(next));
     } catch {
@@ -263,7 +313,7 @@ export default function ManagerDeliveryVerification({ managerOrders = [], onNoti
     <div className="manager-control manager-review">
       <div className="manager-control-title">
         <span>MANAGER CHECKS</span>
-        <h1>Order Verification</h1>
+        <h1>Delivery Verification</h1>
         <p>Verify completed deliveries, bottle collections, proof photos, and any staff-reported delivery issues.</p>
       </div>
       <div className="manager-control-kpis">
@@ -369,7 +419,7 @@ export default function ManagerDeliveryVerification({ managerOrders = [], onNoti
             )}
             <div className="manager-review-photo">
               <strong><FiCamera /> {transaction(current) === 'Pickup' ? 'Supporting photo (optional)' : 'Photo evidence'}</strong>
-              {loading ? <p>Reading local proof…</p> : proof ? <img src={proof} alt={'Staff evidence for ' + current.id} /> : <p>{proofMessage || 'No photo stored on this device.'}</p>}
+              {loading ? <p>Loading photo proof…</p> : proof ? <img src={proof} alt={'Staff evidence for ' + current.id} /> : <p>{proofMessage || 'No photo stored on this device.'}</p>}
             </div>
             {currentReview && (
               <div className="manager-review-action-summary">

@@ -105,7 +105,7 @@ export async function fetchOrderMessages(orderId, { storage } = {}) {
 }
 
 export async function sendOrderMessage(
-  { orderId, senderRole = 'customer', senderName = 'Customer', message = '', presetKey = '', requestedDate = '' },
+  { orderId, senderRole = 'customer', senderName = 'Customer', message = '', presetKey = '', requestedDate = '', requestId = crypto.randomUUID() },
   { storage } = {}
 ) {
   const ref = String(orderId || '').trim();
@@ -126,30 +126,15 @@ export async function sendOrderMessage(
 
   let saved = optimistic;
   if (supabaseConfigured && supabase) {
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const userId = sess?.session?.user?.id || null;
-      const insertRow = {
-        order_id: ref,
-        sender_role: senderRole,
-        sender_name: senderName,
-        ...(userId ? { sender_auth_user_id: userId } : {}),
-        message: cleanMsg,
-        preset_key: presetKey || '',
-        ...(requestedDate ? { requested_date: requestedDate } : {}),
-        created_at: nowIso
-      };
-      const { data, error } = await supabase
-        .from('order_messages')
-        .insert(insertRow)
-        .select('id, order_id, sender_role, sender_name, message, preset_key, requested_date, created_at')
-        .single();
-      if (!error && data) {
-        saved = normalizeMessage(data);
-      }
-    } catch {
-      // Keep local message if table not yet deployed or offline
-    }
+    const { data, error } = await supabase.rpc('send_order_message_v2', {
+      p_id: requestId,
+      p_order: ref,
+      p_message: cleanMsg,
+      p_preset: presetKey,
+      p_requested: requestedDate || null
+    });
+    if (error || !data?.id) throw new Error('The message was not saved. Your draft is available to retry.');
+    saved = normalizeMessage(data);
   }
 
   const store = readLocalStore(storage);

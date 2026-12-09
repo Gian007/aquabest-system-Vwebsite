@@ -1,11 +1,15 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FiArrowRight, FiBell, FiCheckCircle, FiCheckSquare, FiInbox, FiX } from 'react-icons/fi';
+import { BusinessAccountDialog } from '../components/PersonalAccountSettings.jsx';
+import ProfileAvatar from '../components/ProfileAvatar.jsx';
 import ThemeToggle from '../components/ThemeToggle.jsx';
 
 // Shared header actions with floating pop-up notification panel for Owner/Admin, Manager, and Staff.
 export default function ManagementHeaderActions({
   name,
   roleLabel,
+  account,
+  onProfileUpdated,
   unreadCount = 0,
   onNotifications,
   notices,
@@ -18,6 +22,7 @@ export default function ManagementHeaderActions({
   onOpenAll
 }) {
   const wrapRef = useRef(null);
+  const [accountOpen, setAccountOpen] = useState(false);
   const useBuiltInPopup = Array.isArray(notices) && typeof onTogglePopup === 'function';
 
   useEffect(() => {
@@ -45,10 +50,16 @@ export default function ManagementHeaderActions({
 
   return (
     <div className="mgmt-header-actions" ref={wrapRef}>
-      <div className="mgmt-role-chip" aria-label={`Signed in as ${roleLabel || name}`}>
-        <span className="mgmt-role-dot" aria-hidden="true" />
-        <span className="mgmt-role-chip-label">{roleLabel || name}</span>
-      </div>
+      {account ? (
+        <button type="button" className="mgmt-role-chip ab-account-header" aria-label="My Account"
+          title={account.profile?.name || name} onClick={() => setAccountOpen(true)}>
+          <ProfileAvatar name={account.profile?.name || name} src={account.avatarUrl} />
+          <span className="mgmt-role-chip-label">{roleLabel || name}</span>
+        </button>
+      ) : (
+        <div className="mgmt-role-chip"><span className="mgmt-role-chip-label">{roleLabel || name}</span></div>
+      )}
+      {accountOpen && <BusinessAccountDialog account={account} onProfileUpdated={onProfileUpdated} onClose={() => setAccountOpen(false)} />}
       <ThemeToggle className="mgmt-icobtn" />
       <div className="mgmt-notif-anchor">
         <button

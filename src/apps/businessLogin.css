@@ -69,17 +69,41 @@
 .business-auth-demo-accounts button{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;border:1px solid var(--a-border);border-radius:10px;background:#fff;padding:10px 12px;color:#1b2f63;font-size:12px}
 .business-auth-demo-accounts button:hover{background:#eff5ff}
 .business-auth-demo-accounts code{font-size:12px;color:var(--a-primary)}
-.business-auth-bottom{font-size:12px;color:#8793a4;text-align:center}
+.business-auth-bottom{font-size:12.5px;color:#475569;text-align:center}
 .business-auth-bottom span{padding:0 5px}
 .business-auth-bottom a{color:var(--a-primary);text-decoration:none;font-weight:750}
 .business-auth-bottom a:hover{text-decoration:underline}
+.business-auth-bottom a:focus-visible,.business-auth-theme:focus-visible{outline:3px solid var(--a-aqua);outline-offset:3px}
+.business-auth-top-bar{
+  position:absolute;
+  top:calc(20px + var(--ab-safe-top, env(safe-area-inset-top, 0px)));
+  right:24px;
+  z-index:4;
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+}
 .business-auth-mobile-brand{display:none}
+.business-auth-theme{
+  width:40px;height:40px;padding:0;
+  display:inline-flex;align-items:center;justify-content:center;
+  border-radius:11px;border:1px solid var(--a-border);
+  background:#fff;color:var(--a-navy);
+  transition:background .18s ease,border-color .18s ease;
+}
+.business-auth-theme:hover{background:#eef4ff;border-color:#b7c9e7}
+html[data-theme="dark"] .business-auth-bottom{color:#9aa6b4}
+html[data-theme="dark"] .business-auth-bottom a{color:#58a6ff}
+html[data-theme="dark"] .business-auth-eyebrow{color:#58a6ff}
+html[data-theme="dark"] .business-auth-theme{background:#20262D;border-color:#31363E;color:#D9E1E6}
+html[data-theme="dark"] .business-auth-theme:hover{background:#31363E;border-color:#58a6ff}
 @media(max-width:900px){
   .business-auth-layout{display:block}
   .business-auth-intro{display:none}
   .business-auth-right{min-height:100vh;min-height:100dvh;padding:calc(28px + var(--ab-safe-top, env(safe-area-inset-top, 0px))) 22px calc(32px + var(--ab-safe-bottom, env(safe-area-inset-bottom, 0px)));gap:28px}
-  .business-auth-mobile-brand{display:flex;align-items:center;gap:13px;flex-wrap:nowrap;max-width:460px;width:100%;padding:0 4px}
-  .business-auth-mobile-brand .business-auth-theme{margin-left:auto}
+  .business-auth-top-bar{position:static;width:100%;max-width:460px;justify-content:space-between;padding:0 4px}
+  .business-auth-mobile-brand{display:flex;align-items:center;gap:13px;flex-wrap:nowrap;min-width:0}
+  .business-auth-top-bar .business-auth-theme{margin-left:auto;flex-shrink:0}
   .business-auth-mobile-brand strong{font-size:24px;color:var(--a-navy);font-weight:900;letter-spacing:-.8px}
   .business-auth-mobile-brand span{font-size:10px;font-weight:750;letter-spacing:1px;color:var(--a-primary)}
 }
@@ -98,6 +122,26 @@
 .business-auth-mobile-brand img{width:138px;max-height:56px;height:auto;object-fit:contain}
 @media(max-width:480px){.business-auth-mobile-brand img{width:125px}}
 
+
+/* Local demo quick role switcher (rendered strictly in local demo mode) */
+.business-auth-demo{margin-top:22px;padding:14px;border-radius:14px;border:1px solid var(--a-border,#d6e2f2);background:rgba(36,78,163,.04)}
+.business-auth-demo-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.business-auth-demo-head span{font-size:10.5px;font-weight:800;letter-spacing:.08em;color:var(--a-primary,#244ea3)}
+.business-auth-demo-head small{font-size:11.5px;color:#475569}
+.business-auth-demo-accounts{display:grid;gap:8px}
+.business-auth-demo-accounts button{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;border:1px solid var(--a-border,#cbd8ec);background:#fff;color:var(--a-navy,#102849);text-align:left;cursor:pointer;transition:border-color .16s ease,background .16s ease}
+.business-auth-demo-accounts button:hover{border-color:#244ea3;background:#f2f7ff}
+.business-auth-demo-accounts button>span{display:flex;align-items:center;gap:8px;min-width:0}
+.business-auth-demo-accounts button strong{font-size:13px;font-weight:800}
+.business-auth-demo-accounts button small{font-size:12px;color:#536680}
+.business-auth-demo-accounts button code{font-size:11px;color:#244ea3;background:#edf4ff;padding:2px 6px;border-radius:6px;white-space:nowrap}
+html[data-theme="dark"] .business-auth-demo{background:rgba(88,166,255,.07);border-color:#31363E}
+html[data-theme="dark"] .business-auth-demo-head span{color:#79b8ff}
+html[data-theme="dark"] .business-auth-demo-head small{color:#9aa6b4}
+html[data-theme="dark"] .business-auth-demo-accounts button{background:#161C23;border-color:#31363E;color:#D9E1E6}
+html[data-theme="dark"] .business-auth-demo-accounts button:hover{border-color:#58a6ff;background:#1f2937}
+html[data-theme="dark"] .business-auth-demo-accounts button small{color:#9aa6b4}
+html[data-theme="dark"] .business-auth-demo-accounts button code{background:#1f2c3f;color:#79b8ff}
 
 /* Prevent iOS Safari input-focus auto zoom without disabling pinch-to-zoom. */
 .business-auth .business-auth-input input{

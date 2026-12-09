@@ -63,7 +63,7 @@ export async function fetchRolloverAlerts({ storage } = {}) {
   try {
     const { data, error } = await supabase
       .from('audit_logs')
-      .select('id, action, entity_id, description, actor_name, details, created_at')
+      .select('id, action, entity_id, actor_name, details, created_at')
       .in('action', ['admin_notify_manager_rollover', 'manager_queued_rollover'])
       .order('created_at', { ascending: false })
       .limit(120);
@@ -98,7 +98,7 @@ export async function fetchRolloverAlerts({ storage } = {}) {
             status: meta.status || existing?.status || 'Unfinished',
             orderDate: meta.orderDate || existing?.orderDate || '',
             daysOverdue: Number(meta.daysOverdue) || 0,
-            note: meta.note || row.description || '',
+            note: meta.note || meta.description || '',
             actorName: row.actor_name || 'Owner / Admin',
             targetRole: 'manager',
             alertStatus: existing?.alertStatus === 'queued' && (Date.parse(existing?.queuedAt || 0) || 0) >= rowTs

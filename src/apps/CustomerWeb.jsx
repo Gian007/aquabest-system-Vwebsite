@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
-import { FiArrowRight, FiDroplet, FiShield, FiActivity, FiMapPin, FiAlertTriangle, FiSave, FiX } from 'react-icons/fi';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { FiArrowRight, FiDroplet, FiShield, FiActivity, FiMapPin, FiAlertTriangle } from 'react-icons/fi';
+import { usePersonalProfile } from '../hooks/usePersonalProfile.js';
 import NavBarCustomer from './Component_Customer/navBarCustomer.jsx';
 import CustomerAccountManagement from './Component_Customer/CustomerAccountManagement.jsx';
 import CustomerOnboarding from './Component_Customer/CustomerOnboarding.jsx';
@@ -8,6 +9,8 @@ import OrderWaterStep1 from './Component_Customer/OrderWaterStep1.jsx';
 import OrderDetailsStep2 from './Component_Customer/OrderDetailsStep2.jsx';
 import ReviewOrderStep3 from './Component_Customer/ReviewOrderStep3.jsx';
 import MyOrders from './Component_Customer/MyOrders.jsx';
+import CustomerCustodyModal from './Component_Customer/CustomerCustodyModal.jsx';
+import { useCustomerBottleCustody } from '../hooks/useCustomerBottleCustody.js';
 import { isDelivery } from './Component_Customer/orderData.js';
 import {
   buildCancellationNote,
@@ -20,10 +23,10 @@ import {
   getDynamicUnitPrice,
   subscribeProductCatalog
 } from '../services/productCatalogService.js';
-import { canCustomerPlaceOrder, formatPhoneE164PH, getCustomerSession, signOutCustomer, updateCustomerAddress, updateCustomerProfile } from '../services/customerAuth.js';
+import { clearCustomerSession, canCustomerPlaceOrder, formatPhoneE164PH, getCustomerSession, isDemoCustomerMode, signOutCustomer, updateCustomerAddress, updateCustomerProfile } from '../services/customerAuth.js';
+import { buildWelcomeGreeting } from '../utils/portalLabels.js';
 import { computeAutoDeliveryFee, loadLocalDeliveryFeeConfig } from '../services/deliveryFeeService.js';
-import SmartAddressFields from '../components/SmartAddressFields.jsx';
-import { formatStructuredAddress, validateStructuredAddress } from '../utils/stationMapConfig.js';
+import DeliveryAddressDialog from '../components/DeliveryAddressDialog.jsx';
 import { supabase, supabaseConfigured } from '../services/supabaseClient.js';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
@@ -45,9 +48,43 @@ import './orderFlow.css';
 import './onboarding.css';
 
 const CUSTOMER_ORDERS_KEY = 'aquabest-customer-orders-v2';
+const CUSTOMER_DRAFTS_KEY = 'aquabest-customer-drafts-v1';
 const getCustomerOrdersKey = (customer) => {
   const ownerKey = customer?.customerRecordId || customer?.id || customer?.email?.trim().toLowerCase();
   return ownerKey ? `${CUSTOMER_ORDERS_KEY}:${String(ownerKey).replace(/[^a-zA-Z0-9@._-]/g, '_')}` : null;
+};
+const getCustomerDraftsKey = (customer) => {
+  const ownerKey = customer?.customerRecordId || customer?.id || customer?.email?.trim().toLowerCase();
+  return ownerKey ? `${CUSTOMER_DRAFTS_KEY}:${String(ownerKey).replace(/[^a-zA-Z0-9@._-]/g, '_')}` : null;
+};
+
+const readSavedDrafts = (customer) => {
+  const key = getCustomerDraftsKey(customer);
+  if (!key) return [];
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  if (isDemoCustomerMode() && customer?.email) {
+    return [
+      {
+        id: 'DRAFT-DEMO-01',
+        label: 'Weekly Purified Refill',
+        summaryText: '2 × Purified Water — 5 Gallon (Round)',
+        itemCount: 2,
+        subtotal: 90,
+        step: 2,
+        savedAt: new Date().toISOString(),
+        draft: makeDraft(customer, { purified_round5: 2 })
+      }
+    ];
+  }
+  return [];
 };
 const tips = [
   'Keep drinking water within reach throughout your day — aim for 8+ glasses for steady energy and focus.',
@@ -71,6 +108,7 @@ const makeDraft = (customer, quantities = emptyQuantities()) => {
     config: loadLocalDeliveryFeeConfig()
   });
   return {
+    orderId: 'AB-' + crypto.randomUUID(),
     ownership: 'own',
     arrangement: 'refill',
     quantities: { ...emptyQuantities(), ...quantities },
@@ -104,6 +142,88 @@ const makeDraft = (customer, quantities = emptyQuantities()) => {
   };
 };
 
+const buildDemoCustomerSeedOrders = (customer) => {
+  if (!isDemoCustomerMode() || !customer?.email) return [];
+  const custName = customer.fullName || 'Maria Clara Santos';
+  const custId = customer.customerRecordId || customer.id || 'CUST-DEMO-001';
+  const todayIso = new Date().toISOString();
+  const todayDate = new Date().toLocaleDateString('en-CA');
+  return [
+    {
+      id: 'AB-DEMO-901',
+      customerId: custId,
+      customer: custName,
+      phone: customer.phone || '09171234567',
+      gallonLabel: customer.gallonLabel || 'T9-508',
+      address: customer.address?.street || 'Milan Residenze Tower 9, Floor 5F, Unit 508, Fairview, Quezon City',
+      source: 'Online',
+      service: 'Collect & Return (Same Bottles)',
+      ownership: 'own',
+      arrangement: 'refill',
+      items: [{ sizeId: 'purified_round5', quantity: 3, unitPrice: 45, lineTotal: 135 }],
+      deliveryFee: 0,
+      deliveryDistanceKm: 0.25,
+      deliveryFeeBreakdown: 'Within 1.5 km free delivery radius',
+      totalAmount: 135,
+      amount: 135,
+      paymentMethod: 'Cash',
+      paymentStatus: 'Paid',
+      status: 'Delivered',
+      date: todayDate,
+      createdAt: todayIso
+    },
+    {
+      id: 'AB-DEMO-902',
+      customerId: custId,
+      customer: custName,
+      phone: customer.phone || '09171234567',
+      gallonLabel: customer.gallonLabel || 'T9-508',
+      address: customer.address?.street || 'Milan Residenze Tower 9, Floor 5F, Unit 508, Fairview, Quezon City',
+      source: 'Online',
+      service: 'Delivery',
+      ownership: 'own',
+      arrangement: 'refill',
+      items: [{ sizeId: 'alkaline5', quantity: 2, unitPrice: 65, lineTotal: 130 }],
+      deliveryFee: 0,
+      deliveryDistanceKm: 0.25,
+      deliveryFeeBreakdown: 'Within 1.5 km free delivery radius',
+      totalAmount: 130,
+      amount: 130,
+      paymentMethod: 'GCash',
+      paymentStatus: 'Pending Verification',
+      paymentReference: 'GCASH-2026-88412',
+      paymentReferenceReview: 'needs_correction',
+      paymentReferenceReviewReason: 'Reference digits did not match station GCash statement — please re-enter the 13-digit GCash reference.',
+      status: 'Pending Confirmation',
+      date: todayDate,
+      createdAt: todayIso
+    },
+    {
+      id: 'AB-DEMO-903',
+      customerId: custId,
+      customer: custName,
+      phone: customer.phone || '09171234567',
+      gallonLabel: customer.gallonLabel || 'T9-508',
+      address: customer.address?.street || 'Milan Residenze Tower 9, Floor 5F, Unit 508, Fairview, Quezon City',
+      source: 'Online',
+      service: 'Collect & Return (Same Bottles)',
+      ownership: 'own',
+      arrangement: 'refill',
+      items: [{ sizeId: 'purified_slim5', quantity: 2, unitPrice: 45, lineTotal: 90 }],
+      deliveryFee: 0,
+      deliveryDistanceKm: 0.25,
+      deliveryFeeBreakdown: 'Within 1.5 km free delivery radius',
+      totalAmount: 90,
+      amount: 90,
+      paymentMethod: 'Cash',
+      paymentStatus: 'Unpaid',
+      status: 'Confirmed',
+      date: todayDate,
+      createdAt: todayIso
+    }
+  ];
+};
+
 const readSavedOrders = (customer) => {
   // Supabase is the source of truth in live mode. Never hydrate another
   // account's orders from the old, browser-wide cache.
@@ -114,7 +234,7 @@ const readSavedOrders = (customer) => {
     const raw = window.localStorage.getItem(key);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
+      if (Array.isArray(parsed) && parsed.length > 0) {
         return parsed.map((o) => ({
           ...o,
           paymentMethod: formatPaymentMethodLabel(o.paymentMethod || 'Cash')
@@ -124,9 +244,10 @@ const readSavedOrders = (customer) => {
   } catch {
     // Fallback to sampleData in demo mode
   }
-  return managementDataAdapter.isDemo ? sampleData.orders.filter((o) =>
+  const matched = sampleData.orders.filter((o) =>
     String(o.customerId || '') === String(customer?.customerRecordId || customer?.id || '')
-  ) : [];
+  );
+  return matched.length ? matched : buildDemoCustomerSeedOrders(customer);
 };
 
 const appBasePath = String(import.meta.env.BASE_URL || '/').replace(/\/$/, '') || '';
@@ -154,13 +275,26 @@ function resolvePublicAuthRoute() {
 }
 
 export default function CustomerWeb() {
-  const [customer, setCustomer] = useState(() => getCustomerSession());
+  const [storedCustomer, setCustomer] = useState(() => getCustomerSession());
+  const account = usePersonalProfile(storedCustomer?.id);
+  const customer = useMemo(() => {
+    const profile = account.profile;
+    if (profile?.role !== 'customer' || !storedCustomer) return storedCustomer;
+    return {
+      ...storedCustomer, customerRecordId: profile.account_id, fullName: profile.name || storedCustomer.fullName,
+      email: profile.email || storedCustomer.email, emailVerified: profile.email_verified,
+      firstName: profile.first_name || '', lastName: profile.last_name || '', suffix: profile.suffix || '',
+      phone: profile.phone || ''
+    };
+  }, [storedCustomer, account.profile]);
   const [publicRoute, setPublicRoute] = useState(() => resolvePublicAuthRoute());
   const [showAuthGate, setShowAuthGate] = useState(false);
   const [recoveryGate, setRecoveryGate] = useState(
     () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('recovery') === '1'
   );
   const [addressModalOpen, setAddressModalOpen] = useState(false);
+  const [custodyModalOpen, setCustodyModalOpen] = useState(false);
+  const custody = useCustomerBottleCustody(customer?.customerRecordId || customer?.id || '');
   const [addressDraft, setAddressDraft] = useState({
     locationType: 'other',
     tower: '',
@@ -180,19 +314,20 @@ export default function CustomerWeb() {
 
   useEffect(() => {
     if (!supabaseConfigured || !supabase) return undefined;
-    const { data: listener } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'PASSWORD_RECOVERY') {
-        setRecoveryGate(true);
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') setRecoveryGate(true);
+      if (event === 'SIGNED_OUT' || (event === 'INITIAL_SESSION' && !session)) {
+        clearCustomerSession();
+        setCustomer(null);
       }
     });
     return () => listener.subscription.unsubscribe();
   }, []);
-  const [addressError, setAddressError] = useState('');
-  const [savingAddress, setSavingAddress] = useState(false);
   const [page, setPage] = useState('home');
   const [step, setStep] = useState(1);
   const [draft, setDraft] = useState(() => makeDraft(getCustomerSession()));
   const [orders, setOrders] = useState(() => readSavedOrders(getCustomerSession()));
+  const [savedDrafts, setSavedDrafts] = useState(() => readSavedDrafts(getCustomerSession()));
   const [liveProducts, setLiveProducts] = useState(() =>
     managementDataAdapter.isDemo ? getCachedProducts({ activeOnly: true }) : []
   );
@@ -253,7 +388,9 @@ export default function CustomerWeb() {
         if (lastOrder) {
           const quantities = emptyQuantities();
           for (const item of lastOrder.items || []) {
-            if (Object.hasOwn(quantities, item.sizeId)) quantities[item.sizeId] = item.quantity;
+            if (item?.sizeId && Number(item.quantity) > 0) {
+              quantities[item.sizeId] = (quantities[item.sizeId] || 0) + Number(item.quantity);
+            }
           }
           setDraft({
             ...makeDraft(customer, quantities),
@@ -303,6 +440,8 @@ export default function CustomerWeb() {
                 paymentStatus: o.paymentStatus,
                 paymentMethod: formatPaymentMethodLabel(o.paymentMethod || 'Cash'),
                 paymentReference: o.reference || '',
+                paymentReferenceReview: o.paymentReferenceReview || '',
+                paymentReferenceReviewReason: o.paymentReferenceReviewReason || '',
                 ownership: o.ownership || 'own',
                 arrangement: o.arrangement || 'refill',
                 deliveryFee: o.deliveryFee || 0,
@@ -379,6 +518,7 @@ export default function CustomerWeb() {
   const onOnboard = (next) => {
     setCustomer(next);
     setOrders(readSavedOrders(next));
+    setSavedDrafts(readSavedDrafts(next));
     prevStatusesRef.current.clear();
     setShowAuthGate(false);
     setPublicRoute('landing');
@@ -434,13 +574,71 @@ export default function CustomerWeb() {
   const onReorder = (order) => {
     const quantities = emptyQuantities();
     for (const item of order.items || []) {
-      if (Object.hasOwn(quantities, item.sizeId)) quantities[item.sizeId] = item.quantity;
+      if (item?.sizeId && Number(item.quantity) > 0) {
+        quantities[item.sizeId] = (quantities[item.sizeId] || 0) + Number(item.quantity);
+      }
     }
     startOrder(order.ownership || 'own', quantities);
   };
 
   const updateDraft = (partial) => setDraft((current) => ({ ...current, ...partial }));
   const moveStep = (next) => { setStep(next); scrollTop(); };
+
+  const persistDrafts = (nextList) => {
+    setSavedDrafts(nextList);
+    try {
+      const key = getCustomerDraftsKey(customer);
+      if (key) window.localStorage.setItem(key, JSON.stringify(nextList));
+    } catch {
+      // Ignore quota issues
+    }
+  };
+
+  const handleSaveDraft = () => {
+    const pickedEntries = Object.entries(draft.quantities || {}).filter(([, q]) => Number(q) > 0);
+    if (!pickedEntries.length) {
+      setNotice('Select at least one water item before saving a draft.');
+      return;
+    }
+    const arrangement = draft.ownership === 'sold' ? 'purchase' : draft.ownership === 'lent' ? 'returnable' : 'refill';
+    const itemCount = pickedEntries.reduce((sum, [, q]) => sum + Number(q), 0);
+    const subtotal = pickedEntries.reduce(
+      (sum, [id, q]) => sum + Number(q) * getDynamicUnitPrice(id, draft.ownership, arrangement, liveProducts),
+      0
+    );
+    const summaryText = pickedEntries
+      .map(([id, q]) => {
+        const prod = liveProducts.find((p) => p.id === id);
+        return `${q} × ${prod?.name || id}`;
+      })
+      .join(' · ');
+    const entry = {
+      id: draft.savedDraftId || `DRAFT-${Date.now().toString().slice(-6)}`,
+      label: draft.details?.gallonLabel ? `Draft · ${draft.details.gallonLabel}` : 'Saved Water Order',
+      summaryText,
+      itemCount,
+      subtotal,
+      step,
+      savedAt: new Date().toISOString(),
+      draft: { ...draft }
+    };
+    const nextList = [entry, ...savedDrafts.filter((d) => d.id !== entry.id)].slice(0, 10);
+    persistDrafts(nextList);
+    setNotice('Order saved to drafts! Resume it anytime under My Orders → Saved Drafts.');
+  };
+
+  const handleResumeDraft = (saved) => {
+    if (!saved?.draft) return;
+    setDraft({ ...makeDraft(customer), ...saved.draft, savedDraftId: saved.id });
+    setStep(saved.step || 1);
+    setPage('order');
+    setNotice('Resumed your saved order draft.');
+    scrollTop();
+  };
+
+  const handleDeleteDraft = (draftId) => {
+    persistDrafts(savedDrafts.filter((d) => d.id !== draftId));
+  };
 
   const placeOrder = async () => {
     if (!canCustomerPlaceOrder(customer)) {
@@ -463,18 +661,9 @@ export default function CustomerWeb() {
     try {
       const arrangement = draft.ownership === 'sold' ? 'purchase' : draft.ownership === 'lent' ? 'returnable' : 'refill';
       const delivery = isDelivery(draft.service);
-      const liveFeeCalc = computeAutoDeliveryFee({
-        isDeliveryOrder: delivery,
-        locationType: draft.details.locationType || 'other',
-        address: draft.details.address || '',
-        barangay: draft.details.barangay || 'Fairview',
-        latitude: draft.details.latitude ?? null,
-        longitude: draft.details.longitude ?? null,
-        config: loadLocalDeliveryFeeConfig()
-      });
-      const deliveryFee = delivery ? liveFeeCalc.fee : 0;
-      const deliveryDistanceKm = delivery ? liveFeeCalc.distanceKm : null;
-      const deliveryFeeBreakdown = delivery ? liveFeeCalc.breakdown : '';
+      const deliveryFee = delivery ? draft.deliveryFee : 0;
+      const deliveryDistanceKm = delivery ? draft.deliveryDistanceKm : null;
+      const deliveryFeeBreakdown = delivery ? draft.deliveryFeeBreakdown : '';
       const contactPhone = formatPhoneE164PH(draft.details.phone || customer.phone) || draft.details.phone || customer.phone || '';
       const itemList = Object.entries(draft.quantities)
         .filter(([, quantity]) => Number(quantity) > 0)
@@ -501,6 +690,7 @@ export default function CustomerWeb() {
         : 'Station Pickup';
 
       const res = await managementDataAdapter.createOrder({
+        id: draft.orderId,
         customerId: customer.customerRecordId || customer.id,
         customer: draft.details.name.trim() || customer.fullName,
         phone: contactPhone,
@@ -611,10 +801,9 @@ export default function CustomerWeb() {
   }
 
   const isVerified = canCustomerPlaceOrder(customer);
-  const ongoingOrdersCount = orders.filter((o) => !['Completed', 'Cancelled'].includes(o.status)).length;
+  const ongoingOrdersCount = orders.filter((o) => !['Completed', 'Delivered', 'Picked Up', 'Cancelled'].includes(o.status)).length;
 
   const openAddressModal = () => {
-    setAddressError('');
     setAddressDraft({
       locationType: customer?.address?.locationType || 'other',
       tower: customer?.address?.tower || '',
@@ -634,52 +823,38 @@ export default function CustomerWeb() {
     setAddressModalOpen(true);
   };
 
-  const handleSaveAddress = async (e) => {
-    e.preventDefault();
-    if (savingAddress) return;
-    setAddressError('');
-    const validationErr = validateStructuredAddress(addressDraft);
-    if (validationErr) {
-      setAddressError(validationErr);
-      return;
-    }
-    const formatted = formatStructuredAddress(addressDraft);
-    setSavingAddress(true);
-    try {
-      const updated = await updateCustomerAddress(customer, {
-        ...formatted,
-        gallonLabel: addressDraft.gallonLabel || formatted.gallonLabel,
-        latitude: addressDraft.latitude,
-        longitude: addressDraft.longitude
-      });
-      setCustomer(updated);
-      setDraft((prev) => ({
-        ...prev,
-        details: {
-          ...prev.details,
-          locationType: updated.address?.locationType || 'other',
-          tower: updated.address?.tower || '',
-          floorNo: updated.address?.floorNo || '',
-          unitNo: updated.address?.unitNo || '',
-          businessName: updated.address?.businessName || '',
-          buildingArea: updated.address?.buildingArea || '',
-          deliveryInstructions: updated.address?.deliveryInstructions || '',
-          address: updated.address?.street || prev.details.address,
-          barangay: updated.address?.barangay || prev.details.barangay,
-          city: updated.address?.city || 'Quezon City',
-          landmark: updated.address?.landmark || '',
-          gallonLabel: updated.gallonLabel || prev.details.gallonLabel,
-          latitude: updated.address?.latitude ?? null,
-          longitude: updated.address?.longitude ?? null
-        }
-      }));
-      setAddressModalOpen(false);
-      setNotice('Saved delivery address and map pin updated.');
-    } catch (err) {
-      setAddressError(err?.message || 'Could not save your address.');
-    } finally {
-      setSavingAddress(false);
-    }
+  const handleSaveAddress = async (address) => {
+    const updated = await updateCustomerAddress(customer, address);
+    setCustomer(updated);
+    setDraft((prev) => ({
+      ...prev,
+      details: {
+        ...prev.details,
+        locationType: updated.address?.locationType || 'other',
+        tower: updated.address?.tower || '',
+        floorNo: updated.address?.floorNo || '',
+        unitNo: updated.address?.unitNo || '',
+        businessName: updated.address?.businessName || '',
+        buildingArea: updated.address?.buildingArea || '',
+        deliveryInstructions: updated.address?.deliveryInstructions || '',
+        address: updated.address?.street || prev.details.address,
+        barangay: updated.address?.barangay || prev.details.barangay,
+        city: updated.address?.city || 'Quezon City',
+        landmark: updated.address?.landmark || '',
+        gallonLabel: updated.gallonLabel || prev.details.gallonLabel,
+        latitude: updated.address?.latitude ?? null,
+        longitude: updated.address?.longitude ?? null
+      }
+    }));
+    setAddressModalOpen(false);
+    setNotice('Saved delivery address and map pin updated.');
+  };
+
+  const handlePaymentReference = async (order, reference) => {
+    const saved = await managementDataAdapter.submitPaymentReference(order.id, reference);
+    setOrders((current) => current.map((item) => item.id === saved.id
+      ? { ...item, paymentReference: saved.reference, paymentReferenceReview: '', paymentReferenceReviewReason: '' } : item));
+    setNotice('Payment reference saved. It is awaiting station verification.');
   };
 
   const handleCancelOrder = async (order, reason, note = '') => {
@@ -723,6 +898,8 @@ export default function CustomerWeb() {
   const handleSaveAccount = async (profile) => {
     const updated = await updateCustomerProfile(customer, profile);
     setCustomer(updated);
+    account.reload();
+    setNotice('Your account details have been saved.');
     setDraft((prev) => ({
       ...prev,
       details: {
@@ -738,6 +915,10 @@ export default function CustomerWeb() {
     <div id="home" className="customer-site">
       <NavBarCustomer
         customer={customer}
+        avatarUrl={account.avatarUrl}
+        orders={orders}
+        savedDrafts={savedDrafts}
+        onResumeDraft={handleResumeDraft}
         page={page}
         ongoingCount={ongoingOrdersCount}
         onHome={goHome}
@@ -763,7 +944,7 @@ export default function CustomerWeb() {
           <>
             <section className="hero-banner" aria-labelledby="hero-title">
               <div className="hero-content">
-                <p className="hero-eyebrow">MILAN RESIDENZE · FAIRVIEW, QUEZON CITY</p>
+                <p className="hero-eyebrow">{buildWelcomeGreeting(customer?.fullName, 'customer').toUpperCase()} · MILAN RESIDENZE, FAIRVIEW QC</p>
                 <h1 id="hero-title">Fresh purified &amp; alkaline water, delivered fast.</h1>
                 <button className="btn hero-action" type="button" onClick={() => startOrder()}>
                   Order Now <FiArrowRight />
@@ -806,8 +987,8 @@ export default function CustomerWeb() {
             <section className="bulk-card" aria-labelledby="bulk-title">
               <img className="bulk-product-image" src={bottleBundle} alt="AquaBest bulk and Ayala commercial water services" />
               <div>
-                <h2 id="bulk-title">Ayala Commercial &amp; Dispenser Accounts</h2>
-                <p>Fixed ₱45 commercial 5-gallon refills with lent water dispenser support for offices &amp; clinics.</p>
+                <h2 id="bulk-title">Ayala Commercial Refills</h2>
+                <p>Commercial 5-gallon refills for Ayala offices and clinics. Call the station for bulk orders.</p>
                 <a href="tel:09994544981" className="bulk-link">Call Milan Residenze Station <FiArrowRight size={15} /></a>
               </div>
             </section>
@@ -860,12 +1041,13 @@ export default function CustomerWeb() {
                 <button type="button" onClick={goOrders}>My Orders</button>
               </div>
             )}
-            {step === 1 && <OrderWaterStep1 draft={draft} products={liveProducts} updateDraft={updateDraft} onNext={() => moveStep(2)} />}
+            {step === 1 && <OrderWaterStep1 draft={draft} products={liveProducts} updateDraft={updateDraft} onSaveDraft={handleSaveDraft} onNext={() => moveStep(2)} />}
             {step === 2 && (
               <OrderDetailsStep2
                 draft={draft}
                 products={liveProducts}
                 updateDraft={updateDraft}
+                onSaveDraft={handleSaveDraft}
                 onBack={() => moveStep(1)}
                 onNext={() => moveStep(3)}
                 verifiedPhone={customer.phone}
@@ -877,6 +1059,7 @@ export default function CustomerWeb() {
                 products={liveProducts}
                 canPlaceOrder={isVerified}
                 submitting={submitting}
+                onSaveDraft={handleSaveDraft}
                 onVerifyEmail={openVerificationGate}
                 onBack={() => moveStep(2)}
                 onEditWater={() => moveStep(1)}
@@ -890,9 +1073,15 @@ export default function CustomerWeb() {
         {page === 'orders' && (
           <MyOrders
             orders={orders}
+            savedDrafts={savedDrafts}
             products={liveProducts}
             customer={customer}
+            custody={custody}
+            onOpenCustody={() => setCustodyModalOpen(true)}
+            onResumeDraft={handleResumeDraft}
+            onDeleteDraft={handleDeleteDraft}
             onCancelOrder={handleCancelOrder}
+            onSaveReference={handlePaymentReference}
             onBack={goHome}
             onNewOrder={() => startOrder()}
             onReorder={onReorder}
@@ -900,7 +1089,9 @@ export default function CustomerWeb() {
         )}
         {page === 'account' && (
           <CustomerAccountManagement
+            key={JSON.stringify([customer?.id, customer?.firstName, customer?.lastName, customer?.suffix, customer?.phone])}
             customer={customer}
+            account={account}
             onSave={handleSaveAccount}
             onEditAddress={openAddressModal}
             onBack={goHome}
@@ -908,61 +1099,21 @@ export default function CustomerWeb() {
         )}
       </main>
 
-      {addressModalOpen && (
-        <div className="ab-map-modal-backdrop" onClick={() => !savingAddress && setAddressModalOpen(false)}>
-          <section
-            className="ab-map-modal ab-addr-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Saved delivery address and map pin"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <header className="ab-map-modal-head">
-              <div className="ab-map-modal-title">
-                <span className="ab-map-modal-kicker"><FiMapPin size={12} aria-hidden="true" /> ACCOUNT ADDRESS &amp; MAP PIN</span>
-                <h2>Saved Delivery Location</h2>
-              </div>
-              <button
-                type="button"
-                className="ab-map-modal-close"
-                aria-label="Close saved address dialog"
-                onClick={() => !savingAddress && setAddressModalOpen(false)}
-              >
-                <FiX size={18} />
-              </button>
-            </header>
+      <DeliveryAddressDialog
+        open={addressModalOpen}
+        value={addressDraft}
+        idPrefix="saved-addr"
+        title="Saved Delivery Location"
+        confirmLabel="Save Address & Pin"
+        onCancel={() => setAddressModalOpen(false)}
+        onConfirm={handleSaveAddress}
+      />
 
-            <form className="ab-addr-modal-form" onSubmit={handleSaveAddress}>
-              <SmartAddressFields
-                idPrefix="saved-addr"
-                value={addressDraft}
-                onChange={(nextAddr) => {
-                  setAddressDraft((prev) => ({ ...prev, ...nextAddr }));
-                  setAddressError('');
-                }}
-                compactHint="Optional: Use GPS or pin your location alongside Milan Residenze Fairview for faster delivery routing."
-              />
-
-              {addressError && <p className="onboarding-error" role="alert">{addressError}</p>}
-
-              <div className="ab-addr-modal-actions">
-                <button
-                  type="button"
-                  className="ab-map-close-btn"
-                  disabled={savingAddress}
-                  onClick={() => setAddressModalOpen(false)}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className="ab-map-gmaps-btn" disabled={savingAddress}>
-                  <FiSave size={15} aria-hidden="true" />
-                  {savingAddress ? 'Saving…' : 'Save Address & Pin'}
-                </button>
-              </div>
-            </form>
-          </section>
-        </div>
-      )}
+      <CustomerCustodyModal
+        open={custodyModalOpen}
+        custody={custody}
+        onClose={() => setCustodyModalOpen(false)}
+      />
     </div>
   );
 }

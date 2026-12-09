@@ -22,8 +22,10 @@
     display: none;
   }
 
-  /* 1. Docked full-height grouped collapsible sidebar rail + comfortable header spacing */
-  .mgmt .mgmt-header {
+  /* 1. Docked full-height grouped collapsible sidebar rail + comfortable header spacing
+     Standardized across Admin, Manager, AND Staff portals (UI-01). */
+  .mgmt .mgmt-header,
+  .staffapp .mgmt-header {
     padding: 15px 28px;
   }
 
@@ -34,19 +36,24 @@
     gap: 20px;
   }
 
-  .mgmt .mgmt-header-end {
+  .mgmt .mgmt-header-end,
+  .staffapp .mgmt-header-end {
     gap: 12px;
   }
 
-  .mgmt .mgmt-header-actions {
+  .mgmt .mgmt-header-actions,
+  .staffapp .mgmt-header-actions {
     gap: 10px;
   }
 
-  .mgmt .mgmt-header-logout {
+  .mgmt .mgmt-header-logout,
+  .staffapp .mgmt-header-logout {
     padding: 0 15px;
   }
 
-  .mgmt:not(.staffapp) .mgmt-body {
+  .mgmt .mgmt-body,
+  .staffapp .mgmt-body,
+  .staffapp .mgmt-body.staffapp-body {
     max-width: none;
     margin: 0;
     padding: 0;
@@ -54,7 +61,9 @@
     align-items: stretch;
   }
 
-  .mgmt:not(.staffapp) .mgmt-sidebar {
+  .mgmt .mgmt-sidebar,
+  .staffapp .mgmt-sidebar,
+  .staffapp .mgmt-sidebar.staffapp-sidebar {
     display: flex !important;
     flex-direction: column;
     width: var(--ab-sidebar-w, 264px);
@@ -68,11 +77,14 @@
     border-radius: 0;
     border: 0;
     border-right: 1px solid var(--a-line, #d9e2ec);
+    background: #ffffff;
     padding: 10px 12px 18px;
     box-shadow: none;
   }
 
-  .mgmt:not(.staffapp) .mgmt-main {
+  .mgmt .mgmt-main,
+  .staffapp .mgmt-main,
+  .staffapp .mgmt-main.staffapp-main {
     flex: 1;
     min-width: 0;
     max-width: 1320px;
@@ -641,27 +653,29 @@
 /* ============================================================================
    Dark Mode Overrides for all new desktop components
    ============================================================================ */
-html[data-theme='dark'] .mgmt:not(.staffapp) .mgmt-sidebar {
-  background: #161b22;
-  border-right-color: #30363d;
+html[data-theme='dark'] .mgmt .mgmt-sidebar,
+html[data-theme='dark'] .staffapp .mgmt-sidebar,
+html[data-theme='dark'] .staffapp .mgmt-sidebar.staffapp-sidebar {
+  background: #161C23;
+  border-right-color: #31363E;
 }
 
 html[data-theme='dark'] .ab-table-card,
 html[data-theme='dark'] .ab-trips-toolbar,
 html[data-theme='dark'] .ab-rider-tally-card {
-  background: #161b22;
-  border-color: #30363d;
+  background: #161C23;
+  border-color: #31363E;
 }
 
 html[data-theme='dark'] .ab-data-table thead th {
-  background: #0d1117;
-  color: #8b949e;
-  border-bottom-color: #30363d;
+  background: #0D1116;
+  color: #8C9EB0;
+  border-bottom-color: #31363E;
 }
 
 html[data-theme='dark'] .ab-data-table tbody td {
-  color: #e6edf3;
-  border-bottom-color: #21262d;
+  color: #D9E1E6;
+  border-bottom-color: #20262D;
 }
 
 html[data-theme='dark'] .ab-data-table tbody tr:hover td {
@@ -670,9 +684,9 @@ html[data-theme='dark'] .ab-data-table tbody tr:hover td {
 
 html[data-theme='dark'] .ab-table-btn,
 html[data-theme='dark'] .ab-pay-date-pill {
-  background: #21262d;
-  border-color: #30363d;
-  color: #e6edf3;
+  background: #20262D;
+  border-color: #31363E;
+  color: #D9E1E6;
 }
 
 html[data-theme='dark'] .ab-table-btn:hover {
@@ -695,22 +709,22 @@ html[data-theme='dark'] .ab-avatar-badge {
 
 html[data-theme='dark'] .ab-cust-metrics,
 html[data-theme='dark'] .ab-donut-legend-row {
-  background: #0d1117;
-  border-color: #30363d;
+  background: #0D1116;
+  border-color: #31363E;
 }
 
 html[data-theme='dark'] .ab-cust-metrics strong,
 html[data-theme='dark'] .ab-rider-tally-card strong {
-  color: #e6edf3;
+  color: #D9E1E6;
 }
 
 html[data-theme='dark'] .ab-cust-metrics small,
 html[data-theme='dark'] .ab-rider-tally-card small {
-  color: #8b949e;
+  color: #8C9EB0;
 }
 
 html[data-theme='dark'] .ab-cust-card-foot {
-  border-top-color: #21262d;
+  border-top-color: #20262D;
 }
 
 html[data-theme='dark'] .ab-activity-pill.is-active {
@@ -733,9 +747,9 @@ html[data-theme='dark'] .ab-chat-alert-badge {
 }
 
 html[data-theme='dark'] .ab-stage-select {
-  background: #21262d;
-  border-color: #30363d;
-  color: #e6edf3;
+  background: #20262D;
+  border-color: #31363E;
+  color: #D9E1E6;
 }
 
 html[data-theme='dark'] .ab-stage-select.tone-ok {
@@ -752,9 +766,9 @@ html[data-theme='dark'] .ab-stage-select.tone-warn {
 
 html[data-theme='dark'] .ab-trips-date-controls input[type='date'],
 html[data-theme='dark'] .ab-pay-date-strip input[type='date'] {
-  background: #0d1117;
-  border-color: #30363d;
-  color: #e6edf3;
+  background: #0D1116;
+  border-color: #31363E;
+  color: #D9E1E6;
 }
 
 html[data-theme='dark'] .ab-rank-badge {
@@ -816,16 +830,16 @@ html[data-theme='dark'] .mgmt-sidebar-scroll:hover::-webkit-scrollbar-thumb {
 /* Rich coordinated dark-mode inputs & surfaces across Admin/Manager/Staff modals */
 html[data-theme='dark'] .mgmt-card,
 html[data-theme='dark'] .mgmt-stat {
-  background: linear-gradient(165deg, #162032 0%, #121a28 100%);
-  border-color: #26354d;
+  background: #161C23;
+  border-color: #31363E;
 }
 
 html[data-theme='dark'] .mgmt-field input,
 html[data-theme='dark'] .mgmt-field select,
 html[data-theme='dark'] .mgmt-field textarea {
-  background: #0e1624;
-  border-color: #2b3c56;
-  color: #e6edf5;
+  background: #0D1116;
+  border-color: #31363E;
+  color: #D9E1E6;
 }
 
 /* ============================================================================
@@ -838,26 +852,53 @@ html[data-theme='dark'] .mgmt-field textarea {
 }
 
 @media (min-width: 850px) {
-  .mgmt-sidebar.ab-sidebar-resizable {
+  .mgmt .mgmt-header,
+  .staffapp .mgmt-header {
+    padding: 15px 28px;
+  }
+
+  .mgmt .mgmt-header-inner,
+  .staffapp .mgmt-header-inner {
+    max-width: none;
+    padding: 0 4px;
+    gap: 20px;
+  }
+
+  .mgmt .mgmt-body,
+  .staffapp .mgmt-body,
+  .staffapp .mgmt-body.staffapp-body {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    gap: 0;
+    align-items: stretch;
+  }
+
+  .mgmt-sidebar.ab-sidebar-resizable,
+  .staffapp .mgmt-sidebar.staffapp-sidebar.ab-sidebar-resizable {
     display: flex !important;
     flex-direction: column;
     width: var(--ab-sidebar-w, 264px);
     min-width: 72px;
     max-width: 380px;
     flex-shrink: 0;
+    align-self: flex-start;
     position: sticky;
+    top: 72px;
+    height: calc(100dvh - 72px);
+    max-height: calc(100dvh - 72px);
     overflow: visible;
+    border-radius: 0;
+    border: 0;
+    border-right: 1px solid var(--a-line, #d9e2ec);
+    background: #ffffff;
+    padding: 10px 12px 18px;
+    box-shadow: none;
     transition: width 160ms ease, padding 160ms ease;
   }
 
   .mgmt-sidebar.ab-sidebar-resizable.is-resizing {
     transition: none;
-  }
-
-  .staffapp .mgmt-sidebar.staffapp-sidebar.ab-sidebar-resizable {
-    top: 80px;
-    max-height: calc(100dvh - 96px);
-    padding: 10px 12px 14px;
   }
 
   .mgmt-sidebar.ab-sidebar-resizable .mgmt-sidebar-scroll {
@@ -1019,35 +1060,35 @@ html[data-theme='dark'] .mgmt-field textarea {
 }
 
 html[data-theme='dark'] .ab-sidebar-head {
-  border-bottom-color: #26354d;
+  border-bottom-color: #31363E;
 }
 
 html[data-theme='dark'] .ab-sidebar-group-divider {
-  background: #26354d;
+  background: #31363E;
 }
 
 html[data-theme='dark'] .ab-sidebar-toggle {
   background: transparent;
   border-color: transparent;
-  color: #8b949e;
+  color: #8C9EB0;
 }
 
 html[data-theme='dark'] .ab-sidebar-toggle:hover {
-  background: rgba(88, 166, 255, 0.16);
-  border-color: rgba(88, 166, 255, 0.32);
-  color: #58a6ff;
+  background: #192B42;
+  border-color: #246EDC;
+  color: #D9E1E6;
 }
 
 html[data-theme='dark'] .ab-sidebar-toggle:active {
-  background: rgba(88, 166, 255, 0.26);
-  border-color: rgba(88, 166, 255, 0.45);
-  color: #dbeafe;
+  background: #246EDC;
+  border-color: #246EDC;
+  color: #FFFFFF;
 }
 
 html[data-theme='dark'] .ab-sidebar-toggle:focus-visible {
-  outline-color: #58a6ff;
-  background: rgba(88, 166, 255, 0.16);
-  color: #58a6ff;
+  outline-color: #246EDC;
+  background: #192B42;
+  color: #D9E1E6;
 }
 
 /* Tablet header comfort (768px - 1023px) */
@@ -1104,8 +1145,8 @@ html[data-theme='dark'] .ab-sidebar-toggle:focus-visible {
 html[data-theme='dark'] .staffapp-order.ab-history-card,
 html[data-theme='dark'] .staffapp-task-mini.ab-history-card,
 html[data-theme='dark'] .mgmt-card.ab-history-card {
-  background: #161b22 !important;
-  border-color: #30363d !important;
+  background: #161C23 !important;
+  border-color: #31363E !important;
 }
 
 /* ============================================================================
@@ -1287,32 +1328,32 @@ html[data-theme='dark'] .mgmt-card.ab-history-card {
 }
 
 html[data-theme='dark'] .ab-phone-split {
-  background: #0e1624;
-  border-color: #2b3c56;
+  background: #0D1116;
+  border-color: #31363E;
 }
 
 html[data-theme='dark'] .ab-phone-split:focus-within {
-  border-color: #58a6ff;
-  box-shadow: 0 0 0 3px rgba(88, 166, 255, 0.2);
+  border-color: #246EDC;
+  box-shadow: 0 0 0 3px rgba(36, 110, 220, 0.22);
 }
 
 html[data-theme='dark'] .ab-phone-prefix {
-  background: #162032;
-  border-right-color: #2b3c56;
-  color: #93c5fd;
+  background: #161C23;
+  border-right-color: #31363E;
+  color: #D9E1E6;
 }
 
 html[data-theme='dark'] .ab-phone-digits {
-  color: #e6edf3 !important;
+  color: #D9E1E6 !important;
 }
 
 html[data-theme='dark'] .ab-phone-hint {
-  color: #8b949e;
+  color: #8C9EB0;
 }
 
 html[data-theme='dark'] .ab-auto-fee-card {
-  background: rgba(88, 166, 255, 0.1);
-  border-color: rgba(88, 166, 255, 0.3);
+  background: #192B42;
+  border-color: #246EDC;
 }
 
 html[data-theme='dark'] .ab-auto-fee-card.is-free {
@@ -1326,30 +1367,30 @@ html[data-theme='dark'] .ab-auto-fee-card.needs-pin {
 }
 
 html[data-theme='dark'] .ab-auto-fee-title {
-  color: #e6edf3;
+  color: #D9E1E6;
 }
 
 html[data-theme='dark'] .ab-auto-fee-breakdown {
-  color: #9eb0c4;
+  color: #8C9EB0;
 }
 
 html[data-theme='dark'] .ab-switch-row {
-  background: #0e1624;
-  border-color: #2b3c56;
+  background: #20262D;
+  border-color: #31363E;
 }
 
 html[data-theme='dark'] .ab-switch-btn {
-  background: #364152;
+  background: #31363E;
 }
 
 html[data-theme='dark'] .ab-switch-btn.is-on {
-  background: #2ea043;
+  background: #246EDC;
 }
 
 html[data-theme='dark'] .ab-sidebar-resizer:hover::after,
 html[data-theme='dark'] .ab-sidebar-resizer:focus-visible::after,
 html[data-theme='dark'] .mgmt-sidebar.ab-sidebar-resizable.is-resizing .ab-sidebar-resizer::after {
-  background: #58a6ff;
+  background: #246EDC;
 }
 
 @media (prefers-reduced-motion: reduce) {

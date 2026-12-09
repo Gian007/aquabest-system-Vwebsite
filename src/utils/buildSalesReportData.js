@@ -3,21 +3,32 @@ import { getPeriodRange, filterByDateRange } from './reportDateUtils.js';
 import { getPeriodLabel, getPeriodFilename } from './dateUtils.js';
 
 const amountOf = record => {
+  const cents = record?.totalCents ?? record?.amountCents;
+  if (Number.isSafeInteger(cents)) return cents / 100;
   const amount = Number(record?.amount);
   return Number.isFinite(amount) ? amount : 0;
 };
 
 const orderItemCostOf = order => {
-  if (!Array.isArray(order?.items) || !order.items.length) return 0;
-  return order.items.reduce((sum, item) => {
+  if (!Array.isArray(order?.items) || !order.items.length) {
+    return Number.isSafeInteger(order?.totalCents) ? null : 0;
+  }
+  let cents = 0;
+  for (const item of order.items) {
     const qty = Number(item?.quantity) || 0;
-    if (qty <= 0) return sum;
-    const unitCost = getCatalogUnitCost(item.sizeId, item.ownership || order.ownership || 'own', item.arrangement || order.arrangement || 'refill');
-    return sum + qty * unitCost;
-  }, 0);
+    if (qty <= 0) continue;
+    const snapshot = item.unit_cost_snapshot_cents ?? item.unit_cost_cents;
+    if (Number.isSafeInteger(snapshot) && snapshot >= 0) {
+      cents += qty * snapshot;
+      continue;
+    }
+    if (Number.isSafeInteger(order.totalCents) || Object.hasOwn(item, 'unit_cost_snapshot_cents')) return null;
+    cents += qty * Math.round(100 * getCatalogUnitCost(item.sizeId, item.ownership || order.ownership || 'own', item.arrangement || order.arrangement || 'refill'));
+  }
+  return cents / 100;
 };
 
-const sumAmounts = records => records.reduce((sum, record) => sum + amountOf(record), 0);
+const sumAmounts = records => records.reduce((sum, record) => sum + Math.round(amountOf(record) * 100), 0) / 100;
 const isCancelled = order => String(order?.status || '').toLowerCase() === 'cancelled';
 const isCompleted = order => ['completed', 'delivered', 'picked up'].includes(String(order?.status || '').trim().toLowerCase());
 const isPaid = record => record?.paymentStatus === 'Paid';
@@ -31,8 +42,8 @@ function classifyPaymentMethod(order) {
   const value = String(order?.paymentMethod || order?.method || '').trim().toLowerCase();
   if (!value) return 'Not Specified';
   if (value === 'cash' || value.includes('cod')) return 'Cash';
-  if (value === 'bpi' || value.includes('bpi') || value.includes('bank') || value.includes('transfer')) return 'BPI';
   if (value === 'bdo' || value.includes('bdo')) return 'BDO';
+  if (value === 'bpi' || value.includes('bpi') || value.includes('bank') || value.includes('transfer')) return 'BPI';
   // Legacy standalone 'qr' / 'QR Payment' records safely normalize into GCash
   if (value === 'gcash' || value.includes('gcash') || value === 'qr' || value.includes('qr')) return 'GCash';
   return 'Not Specified';
@@ -133,6 +144,7 @@ function createAreaBreakdown(records) {
 
 function createProductBreakdown(records) {
   const quantities = Object.create(null);
+  const products = new Map(DEMO_PRODUCTS.map(product => [product.id, product]));
   let totalQuantity = 0;
 
   records.forEach(order => {
@@ -140,12 +152,16 @@ function createProductBreakdown(records) {
       const quantity = Number(item.quantity);
       if (!item.sizeId || !Number.isFinite(quantity) || quantity <= 0) return;
       const canonical = resolveProduct(item.sizeId)?.id || item.sizeId;
+      if (!products.has(canonical)) {
+        const label = item.product_name_snapshot || canonical;
+        products.set(canonical, { id: canonical, label, name: label });
+      }
       quantities[canonical] = (quantities[canonical] || 0) + quantity;
       totalQuantity += quantity;
     });
   });
 
-  const list = DEMO_PRODUCTS.map(product => {
+  const list = Array.from(products.values(), product => {
     const quantity = quantities[product.id] || 0;
     return {
       ...product,
@@ -198,11 +214,15 @@ export function buildSalesReportData({
   const unpaidExpenses = sumAmounts(unpaidExpenseRecords);
   const unrecordedStatusExpenses = sumAmounts(unclassifiedExpenseRecords);
   const collectionsAfterPaidExpenses = verifiedCollected - paidExpenses;
-  const itemCosts = completedPeriodOrders.reduce((sum, order) => sum + orderItemCostOf(order), 0);
+  const costs = completedPeriodOrders.map(orderItemCostOf);
+  const missingCostOrderCount = costs.filter(cost => cost === null).length;
+  const itemCosts = costs.reduce((sum, cost) => sum + Math.round((cost ?? 0) * 100), 0) / 100;
   // Recorded Operating Result (Demo): completed sales minus active recorded expenses
   const recordedOperatingResult = completedSales - recordedExpenses;
   // Net Profit (Sales minus item costs & active expenses)
-  const netProfit = completedSales - itemCosts - recordedExpenses;
+  const netProfit = missingCostOrderCount
+    ? null
+    : (Math.round(completedSales * 100) - Math.round(itemCosts * 100) - Math.round(recordedExpenses * 100)) / 100;
 
   const totalOrders = periodOrders.length;
   const cancelledOrdersCount = cancelledOrders.length;
@@ -268,6 +288,7 @@ export function buildSalesReportData({
     unrecordedStatusExpenses,
     collectionsAfterPaidExpenses,
     itemCosts,
+    missingCostOrderCount,
     recordedOperatingResult,
     netProfit,
     totalOrders,

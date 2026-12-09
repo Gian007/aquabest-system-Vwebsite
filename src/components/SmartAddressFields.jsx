@@ -1,5 +1,7 @@
+import { useEffect, useRef, useState } from 'react';
 import { FiBriefcase, FiHome, FiMapPin, FiTag } from 'react-icons/fi';
 import CustomerLocationPinPicker from './CustomerLocationPinPicker.jsx';
+import { addressLookupEnabled, addressLookupText, applyAddressMatch, canAutoFillReverseAddress, lookupDeliveryAddress } from '../services/addressLookupService.js';
 import {
   LOCATION_TYPE_OPTIONS,
   formatStructuredAddress
@@ -19,21 +21,64 @@ export default function SmartAddressFields({
   compactHint = 'Optional: Use GPS or pin your building on the map to auto-fill address fields.'
 }) {
   const locationType = ['milan', 'ayala', 'other'].includes(value.locationType) ? value.locationType : 'other';
+  const requestRef = useRef(null);
+  const latestAddress = useRef(value);
+  const latestChange = useRef(onChange);
+  const autofilled = useRef({});
+  useEffect(() => { latestAddress.current = value; latestChange.current = onChange; }, [value, onChange]);
+  const [lookup, setLookup] = useState(null);
+  useEffect(() => () => requestRef.current?.abort(), []);
 
   const emit = (patch) => {
-    const merged = { ...value, ...patch };
+    const current = latestAddress.current;
+    const merged = { ...current, ...patch };
     const formatted = formatStructuredAddress(merged);
-    onChange?.({
+    const next = {
       ...merged,
       ...formatted,
       // Keep user's explicit gallonLabel when already typed unless blank
       gallonLabel:
         patch.gallonLabel !== undefined
           ? patch.gallonLabel
-          : String(value.gallonLabel || '').trim()
-            ? value.gallonLabel
+          : String(current.gallonLabel || '').trim()
+            ? current.gallonLabel
             : formatted.gallonLabel
-    });
+    };
+    latestAddress.current = next;
+    latestChange.current?.(next);
+  };
+
+  const changeAddress = (patch) => {
+    requestRef.current?.abort();
+    setLookup(null);
+    emit({ ...patch, latitude: null, longitude: null });
+  };
+
+  const search = async (input, reverse = false) => {
+    if (!addressLookupEnabled) return;
+    requestRef.current?.abort();
+    const request = new AbortController();
+    requestRef.current = request;
+    setLookup({ status: 'pending', reverse });
+    try {
+      const candidates = await lookupDeliveryAddress(input, { signal: request.signal });
+      if (request.signal.aborted) return;
+      const current = latestAddress.current;
+      if (reverse && current.locationType === 'other' && canAutoFillReverseAddress(input, candidates[0])) {
+        const matched = applyAddressMatch(current, candidates[0], { reverse: true });
+        for (const field of ['street','barangay','city']) {
+          if (matched[field] && matched[field] !== current[field]) autofilled.current[field] = matched[field];
+        }
+        if (Object.keys(autofilled.current).length) {
+          emit(matched);
+          setLookup({ status: 'autofilled' });
+          return;
+        }
+      }
+      setLookup({ status: candidates.length ? 'found' : 'empty', candidates, reverse });
+    } catch {
+      if (!request.signal.aborted) setLookup({ status: 'failed', reverse });
+    }
   };
 
   const handleSelectType = (nextType) => {
@@ -43,32 +88,21 @@ export default function SmartAddressFields({
         : nextType === 'ayala'
           ? { locationType: 'ayala', barangay: 'Fairview', city: 'Quezon City' }
           : { locationType: 'other' };
-    emit(nextDefaults);
+    if (nextType === locationType) return;
+    autofilled.current = {};
+    changeAddress({ ...nextDefaults, street: '', landmark: '' });
   };
 
-  const handleGpsResolved = (resolved) => {
-    if (!resolved) return;
-    const text = `${resolved.street} ${resolved.landmark} ${resolved.displayName}`.toLowerCase();
-    const patch = {
-      latitude: resolved.latitude,
-      longitude: resolved.longitude
-    };
-    if (locationType === 'other') {
-      if (resolved.street) patch.street = resolved.street;
-      if (resolved.barangay) patch.barangay = resolved.barangay;
-      if (resolved.city) patch.city = resolved.city;
-      if (resolved.landmark && !value.landmark) patch.landmark = resolved.landmark;
-    } else {
-      if (resolved.barangay) patch.barangay = resolved.barangay;
-      if (resolved.city) patch.city = resolved.city;
-      if (locationType === 'ayala' && resolved.landmark && !value.buildingArea) {
-        patch.buildingArea = resolved.landmark;
-      }
-      if (/milan residenze/i.test(text) && locationType !== 'milan') {
-        patch.landmark = 'Milan Residenze Fairview';
-      }
+  const handlePinChange = (latitude, longitude) => {
+    requestRef.current?.abort();
+    setLookup(null);
+    const clear = {};
+    for (const [field, text] of Object.entries(autofilled.current)) {
+      if (latestAddress.current[field] === text) clear[field] = '';
     }
-    emit(patch);
+    autofilled.current = {};
+    emit({ ...clear, latitude, longitude });
+    if (latitude != null && longitude != null) search({ latitude, longitude }, true);
   };
 
   return (
@@ -109,7 +143,7 @@ export default function SmartAddressFields({
               id={`${idPrefix}-tower`}
               className="form-control"
               value={value.tower || ''}
-              onChange={(e) => emit({ tower: e.target.value })}
+              onChange={(e) => changeAddress({ tower: e.target.value })}
               placeholder="e.g. Tower 1, Tower 9"
               required
               maxLength={30}
@@ -161,7 +195,7 @@ export default function SmartAddressFields({
               id={`${idPrefix}-business`}
               className="form-control"
               value={value.businessName || ''}
-              onChange={(e) => emit({ businessName: e.target.value })}
+              onChange={(e) => changeAddress({ businessName: e.target.value })}
               placeholder="e.g. BDO Branch, Dental Clinic"
               required
               maxLength={80}
@@ -173,7 +207,7 @@ export default function SmartAddressFields({
               id={`${idPrefix}-building`}
               className="form-control"
               value={value.buildingArea || ''}
-              onChange={(e) => emit({ buildingArea: e.target.value })}
+              onChange={(e) => changeAddress({ buildingArea: e.target.value })}
               placeholder="e.g. Ayala Fairview Terraces, G/F Wing"
               required
               maxLength={80}
@@ -214,7 +248,7 @@ export default function SmartAddressFields({
               className="form-control"
               autoComplete="address-line1"
               value={value.street || ''}
-              onChange={(e) => emit({ street: e.target.value })}
+              onChange={(e) => changeAddress({ street: e.target.value })}
               placeholder="e.g. Blk 4 Lot 12 Dahlia St., Trees Residences"
               required
               maxLength={150}
@@ -226,7 +260,7 @@ export default function SmartAddressFields({
               id={`${idPrefix}-barangay`}
               className="form-control"
               value={value.barangay || ''}
-              onChange={(e) => emit({ barangay: e.target.value })}
+              onChange={(e) => changeAddress({ barangay: e.target.value })}
               placeholder="e.g. Fairview"
               required
               maxLength={80}
@@ -238,7 +272,7 @@ export default function SmartAddressFields({
               id={`${idPrefix}-city`}
               className="form-control"
               value={value.city || 'Quezon City'}
-              onChange={(e) => emit({ city: e.target.value })}
+              onChange={(e) => changeAddress({ city: e.target.value })}
               placeholder="Quezon City"
               maxLength={60}
             />
@@ -291,9 +325,27 @@ export default function SmartAddressFields({
         latitude={value.latitude}
         longitude={value.longitude}
         compactHint={compactHint}
-        onChange={(lat, lng) => onChange?.({ ...value, latitude: lat, longitude: lng })}
-        onAddressResolved={handleGpsResolved}
+        onChange={handlePinChange}
       />
+      {addressLookupEnabled && (
+        <div className="ab-address-lookup">
+          <button type="button" className="ab-pin-action-btn"
+            disabled={lookup?.status === 'pending' || addressLookupText(value).length < 4}
+            onClick={() => search({ text: addressLookupText(value) })}>Find address on map</button>
+          {lookup?.status === 'pending' && <small role="status">Searching for an address…</small>}
+          {lookup?.status === 'autofilled' && <small role="status">Address filled from the pin. Review it before saving.</small>}
+          {lookup?.status === 'empty' && <small role="status">No match. Confirm the address and position the pin manually.</small>}
+          {lookup?.status === 'failed' && <small role="status">Address lookup is unavailable. Keep the manual address and confirm the pin.</small>}
+          {lookup?.candidates?.map((match, index) => (
+            <button type="button" key={match.label + index} className="ab-pin-action-btn" onClick={() => {
+              requestRef.current?.abort();
+              emit(applyAddressMatch(value, match, { reverse: lookup.reverse, explicit: true }));
+              setLookup(null);
+            }}>Use {match.label}</button>
+          ))}
+          {import.meta.env.MODE !== 'demo' && <small>Address suggestions by <a href="https://www.geoapify.com/" target="_blank" rel="noreferrer">Geoapify</a>. For verified accounts.</small>}
+        </div>
+      )}
     </div>
   );
 }

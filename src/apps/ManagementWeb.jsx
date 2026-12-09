@@ -17,8 +17,6 @@ import {
 } from '../services/productCatalogService.js';
 import {
   AQUABEST_PRODUCTS,
-  ASSET_LIFECYCLE_STATUSES,
-  INITIAL_LENT_ASSETS,
   INITIAL_ORDERS,
   INITIAL_STOCK,
   formatMoney,
@@ -34,13 +32,19 @@ import {
   loadRolloverAlerts,
   subscribeRolloverAlerts
 } from '../services/rolloverAlertService.js';
+import { usePersonalProfile } from '../hooks/usePersonalProfile.js';
 import ManagementHeaderActions from './ManagementHeaderActions.jsx';
 import ManagementNotifications from './ManagementNotifications.jsx';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { consumeLaunchTarget, shareReceipt, syncNativeWidget, triggerHaptic } from '../services/nativeBridge.js';
 import OwnerOperations from './OwnerOperations.jsx';
+import { FinancialReviewWorkspace } from '../components/FinancialReviewWorkspace.jsx';
+import PaymentVerification from '../components/PaymentVerification.jsx';
+import { isDispenserAsset } from '../services/supabaseDataAdapter.js';
 import SalesReports from './SalesReports.jsx';
 import ManagerSimplified from './ManagerSimplified.jsx';
+import EmployeeDeliveryQuote from '../components/EmployeeDeliveryQuote.jsx';
+import { deliveryQuoteKey } from '../services/deliveryFeeService.js';
 import ManagerDeliveryVerification from './ManagerDeliveryVerification.jsx';
 import BottleIdTracker from './BottleIdTracker.jsx';
 import CustomerDirectory from './CustomerDirectory.jsx';
@@ -69,6 +73,8 @@ import { PaymentMethodIcon, formatPaymentMethodLabel } from '../components/Payme
 import ProductVisualBadge from '../components/ProductVisualBadge.jsx';
 import { WATER_TYPE_OPTIONS, computeDefaultBottlePrice, inferWaterType } from '../data/officialProductCatalog.js';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
+import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
+import { formatRoleLabel } from '../utils/portalLabels.js';
 import './managementWeb.css';
 import './desktopEnterprise.css';
 
@@ -79,7 +85,8 @@ const managerModules = [
   ['orders', 'Orders & History', FiClipboard],
   ['customers', 'Customers', FiUsers],
   ['collections', 'Trips & Pickups', FiTruck],
-  ['verification', 'Order Verification', FiCheckCircle],
+  ['verification', 'Delivery Verification', FiCheckCircle],
+  ['approvals', 'Payment Verification', FiCreditCard],
   ['remittance', 'Cash Remittance', PesoIcon],
   ['inventory', 'Inventory & Bottles', FiPackage],
   ['payments', 'Payments', FiCreditCard],
@@ -96,13 +103,13 @@ const SIDEBAR_MODULE_DESC = {
   collections: 'Trips, stops & bottle collections',
   verification: 'Verify delivery outcomes & proofs',
   remittance: 'Count & verify COD cash handovers',
-  inventory: 'Bottle IDs, stock & Ayala dispensers',
+  inventory: 'Bottle IDs, stock & bottle loans',
   payments: 'Cash, GCash, BPI & BDO balances',
   'payment-settings': 'Admin QR codes & station payment accounts',
   reports: 'Revenue, expenses, net profit & PDF',
   staff: 'Staff workload & activity',
   employees: 'Three-role team directory',
-  approvals: 'Electronic proofs & cash checks',
+  approvals: 'Review GCash and bank references',
   settings: 'Operating schedule, rules & layout',
   audit: 'Administrative & activity history',
   products: 'Verified station pricing catalog'
@@ -129,7 +136,7 @@ const getSidebarGroups = (isOwner) => [
       ['orders', 'Orders & History', FiClipboard],
       ['collections', 'Trips & Pickups', FiTruck],
       ['inventory', 'Inventory & Bottles', FiPackage],
-      ...(!isOwner ? [['verification', 'Order Verification', FiCheckCircle]] : [])
+      ...(!isOwner ? [['verification', 'Delivery Verification', FiCheckCircle]] : [])
     ]
   },
   {
@@ -139,7 +146,7 @@ const getSidebarGroups = (isOwner) => [
     items: [
       ['reports', 'Sales Reports', FiBarChart2],
       ['remittance', 'Cash Remittance', PesoIcon],
-      ...(isOwner ? [['approvals', 'Verification', FiCheckCircle]] : [])
+      ['approvals', 'Payment Verification', FiCreditCard]
     ]
   },
   {
@@ -176,6 +183,7 @@ const loadActivityNotices = (userId) =>
   readScopedArray(MGMT_ACTIVITY_NOTICES_KEY, userId).filter((notice) => notice?.recipientUserId === userId);
 
 const initialSale = () => ({
+  orderId: 'AB-' + crypto.randomUUID(),
   source: 'Walk-in',
   customer: '',
   gallonLabel: '',
@@ -196,16 +204,6 @@ const initialSale = () => ({
   reference: '',
   notes: '',
   redeliveryOfOrderId: null
-});
-
-const blankAsset = () => ({
-  assetType: 'Water Dispenser',
-  model: 'Hot & Cold Floor Dispenser',
-  customer: '',
-  gallonLabel: '',
-  quantity: 1,
-  status: 'With Customer',
-  notes: ''
 });
 
 const statusKind = (s) => (['Completed', 'Paid', 'Delivered', 'Picked Up', 'Ready', 'Available', 'Returned'].includes(s) ? 'ok' : ['Pending Confirmation', 'Unpaid', 'Waiting', 'Damaged', 'Lost', 'Low Stock', 'Cancelled', 'Pending Verification'].includes(s) ? 'warn' : '');
@@ -232,11 +230,14 @@ const Section = ({ title, action, onClick }) => (
 const Field = ({ label, children }) => <div className="mgmt-field"><label>{label}</label>{children}</div>;
 const today = () => new Date().toLocaleDateString('en-CA');
 
-export default function ManagementWeb({ role = 'manager', session, onLogout }) {
+export default function ManagementWeb({ role = 'manager', session, onSessionUpdate, onLogout }) {
   const isOwner = role === 'owner';
   const isManager = !isOwner;
   const isDemo = Boolean(managementDataAdapter.isDemo);
   const currentUserId = session?.userId || '';
+  const account = usePersonalProfile(currentUserId);
+  const displayName = account.profile?.name || session?.label || formatRoleLabel(role);
+  const cleanRoleLabel = formatRoleLabel(role);
   const initialDemo = null;
 
   const [page, setPage] = useState('dashboard');
@@ -253,7 +254,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
   const [orders, setOrders] = useState(() => (initialDemo ? initialDemo.orders : INITIAL_ORDERS));
   const [trips, setTripsState] = useState(() => (initialDemo ? initialDemo.trips : []));
   const [stock, setStock] = useState(() => (initialDemo ? initialDemo.stock : INITIAL_STOCK));
-  const [lentAssets, setLentAssets] = useState(() => (initialDemo ? initialDemo.lentAssets : INITIAL_LENT_ASSETS));
+  const [lentAssets, setLentAssets] = useState(() => (initialDemo?.lentAssets || []).filter((asset) => !isDispenserAsset(asset)));
   const [supplies, setSupplies] = useState(() => (initialDemo ? initialDemo.supplies : []));
   const [expenses, setExpenses] = useState(() => (initialDemo ? initialDemo.expenses : []));
   const [stockLog, setStockLog] = useState(() => (initialDemo ? initialDemo.stockLog : []));
@@ -271,9 +272,6 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
   const [notification, setNotification] = useState('');
   const [newStock, setNewStock] = useState({ id: 'purified_round5', type: 'IN', quantity: 1, reason: '' });
   const [stockOpen, setStockOpen] = useState(false);
-  const [assetOpen, setAssetOpen] = useState(false);
-  const [assetDraft, setAssetDraft] = useState(blankAsset);
-  const [assetError, setAssetError] = useState('');
   const [backendStatus, setBackendStatus] = useState(isDemo ? 'demo' : 'checking');
   const [backendError, setBackendError] = useState('');
   const [savingSale, setSavingSale] = useState(false);
@@ -361,7 +359,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
     setOrders(ws.orders || []);
     setExpenses(ws.expenses || []);
     if (Array.isArray(ws.stock) && ws.stock.length) setStock(ws.stock);
-    if (Array.isArray(ws.lentAssets)) setLentAssets(ws.lentAssets);
+    if (Array.isArray(ws.lentAssets)) setLentAssets(ws.lentAssets.filter((asset) => !isDispenserAsset(asset)));
     setStockLog(ws.stockLog || []);
     setContainerMovements(ws.containerMovements || []);
     if (Array.isArray(ws.trips)) setTripsState(ws.trips);
@@ -456,14 +454,12 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
     setPage(p);
     setSelected(null);
     setStockOpen(false);
-    setAssetOpen(false);
     setNotifOpen(false);
     window.scrollTo(0, 0);
   };
   const logout = () => {
     setSelected(null);
     setStockOpen(false);
-    setAssetOpen(false);
     setPage('dashboard');
     onLogout?.();
   };
@@ -543,6 +539,8 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
       customer: order.customer || '',
       phone: order.phone || '',
       address: order.address || '',
+      latitude: order.latitude ?? null,
+      longitude: order.longitude ?? null,
       gallonLabel: order.gallonLabel || '',
       ownership: order.ownership || 'own',
       deliveryFee: Number(order.deliveryFee) || 0,
@@ -559,6 +557,10 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
 
   const saveSale = async () => {
     if (!selectedQty || savingSale) return;
+    if (!isDemo && needsSaleDeliveryFields && sale.deliveryQuoteKey !== deliveryQuoteKey(sale)) {
+      setNotification('Confirm the address and get a station delivery fee before saving.');
+      return;
+    }
     if (isCounterDropoffDelivery && !String(sale.address || '').trim()) {
       setNotification('Enter a delivery address when a customer leaves containers for later delivery.');
       return;
@@ -583,6 +585,9 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
       ].filter(Boolean).join(' | ');
 
       const payload = {
+        id: sale.orderId,
+        latitude: sale.latitude,
+        longitude: sale.longitude,
         customer: sale.customer.trim() || (isWalkInSale ? 'Walk-in Customer' : 'Station Customer'),
         phone: String(sale.phone || '').trim(),
         address: isWalkInSale ? '' : String(sale.address || '').trim(),
@@ -660,7 +665,9 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
       const res = await managementDataAdapter.updateOrder(id, patch);
       if (isDemo && res.workspace) applyWorkspace(res.workspace);
       else await syncFromBackend();
+      return res;
     } catch (err) {
+      if (patch.status === 'Cancelled') throw err;
       setNotification('Failed to update order: ' + err.message);
     }
   };
@@ -703,8 +710,14 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
 
   const applyPayment = async (order = current) => {
     if (!order) return;
-    await changeOrder(order.id, { paymentStatus: 'Paid' });
-    managementDataAdapter.recordAuditEvent?.({
+    const res = await managementDataAdapter.updateOrder(order.id, {
+      paymentStatus: 'Paid',
+      expectedReference: isDigitalPaymentMethod(order.paymentMethod) ? order.reference : undefined
+    });
+    if (!res.order) throw new Error('No payment update was returned.');
+    setOrders((previous) => previous.map((item) => item.id === res.order.id ? { ...item, ...res.order } : item));
+    if (!isDemo) await syncFromBackend();
+    if (isDemo) managementDataAdapter.recordAuditEvent?.({
       category: 'Payments',
       action: 'payment_marked_paid',
       entityType: 'order',
@@ -743,45 +756,6 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
       setNewStock({ id: 'purified_round5', type: 'IN', quantity: 1, reason: '' });
     } catch (err) {
       setStockError(err.message);
-    }
-  };
-
-  const saveLentAsset = async () => {
-    if (!assetDraft.customer.trim()) {
-      setAssetError('Customer or commercial account name is required.');
-      return;
-    }
-    const qtyVal = Number(assetDraft.quantity);
-    if (!Number.isInteger(qtyVal) || qtyVal < 1) {
-      setAssetError('Quantity must be a positive whole number.');
-      return;
-    }
-    try {
-      const res = await managementDataAdapter.createLentAsset({
-        ...assetDraft,
-        customer: assetDraft.customer.trim(),
-        gallonLabel: assetDraft.gallonLabel.trim(),
-        quantity: qtyVal
-      });
-      if (isDemo && res.workspace) applyWorkspace(res.workspace);
-      else await syncFromBackend();
-      setNotification(`Tracked ${qtyVal} × ${assetDraft.assetType} for ${assetDraft.customer.trim()}.`);
-      setAssetOpen(false);
-      setAssetError('');
-      setAssetDraft(blankAsset());
-    } catch (err) {
-      setAssetError(err.message);
-    }
-  };
-
-  const updateLentAssetStatus = async (id, nextAssetStatus) => {
-    try {
-      const res = await managementDataAdapter.updateLentAsset(id, { status: nextAssetStatus });
-      if (isDemo && res.workspace) applyWorkspace(res.workspace);
-      else await syncFromBackend();
-      setNotification(`Asset ${id} status updated to ${nextAssetStatus}.`);
-    } catch (err) {
-      setNotification('Failed to update asset status: ' + err.message);
     }
   };
 
@@ -877,7 +851,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
           id: 'pay-' + o.id,
           title: `${o.paymentMethod || 'Digital'} payment to verify`,
           description: `${formatOrderTitle(o.customer, o.id)} · ${formatMoney(o.amount)}`,
-          target: isOwner ? 'approvals' : 'payments',
+          target: 'approvals',
           icon: FiCreditCard,
           recipientUserId: currentUserId,
           read: readNoticeIds.includes('pay-' + o.id)
@@ -914,7 +888,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
   }, [activityNotices, rolloverAlerts, orders, stock, readNoticeIds, isOwner, currentUserId]);
 
   const unreadAlertsCount = popupNotices.filter((n) => !n.read).length;
-  const bottomNavVisible = useSmartScrollNav(Boolean(current || stockOpen || assetOpen || notifOpen), page);
+  const bottomNavVisible = useSmartScrollNav(Boolean(current || stockOpen || notifOpen), page);
 
   return (
     <div className="mgmt">
@@ -924,13 +898,15 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
             <img src={logo} alt="AquaBest" />
             <span className="mgmt-brand-label">
               <small>Milan Residenze Station</small>
-              <strong style={{ fontSize: 12 }}>{isOwner ? 'Owner / Admin' : 'Manager'}</strong>
+              <strong style={{ fontSize: 12 }}>{cleanRoleLabel}</strong>
             </span>
           </button>
           <div className="mgmt-header-end">
             <ManagementHeaderActions
-              name={isOwner ? 'Owner / Admin' : 'Manager'}
-              roleLabel={isOwner ? 'Owner / Admin' : 'Manager'}
+              account={account}
+              name={displayName}
+              roleLabel={cleanRoleLabel}
+              onProfileUpdated={onSessionUpdate}
               unreadCount={unreadAlertsCount}
               notices={popupNotices}
               popupOpen={notifOpen}
@@ -1077,6 +1053,8 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
         <main className="mgmt-main">
           <OfflineStatusBanner
             online={backendStatus !== 'offline'}
+            degraded={!isDemo && backendStatus === 'degraded'}
+            backendError={!isDemo ? backendError : ''}
             onOnlineChange={(isOnline) => setBackendStatus(isOnline ? (isDemo ? 'demo' : 'online') : 'offline')}
             onReconnectSync={async () => {
               const res = await managementDataAdapter.flushOutbox();
@@ -1088,8 +1066,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
           {!isDemo && (backendStatus === 'offline' || backendStatus === 'degraded' || backendError) && (
             <div className="mgmt-notice" role="alert">
               <span>
-                {backendStatus === 'degraded' ? 'Supabase partial schema/RLS warning: ' : 'Supabase backend error: '}
-                {backendError || 'Could not reach AquaBest Supabase BaaS.'}
+                {formatUserFacingSupabaseError(backendError || 'Could not reach AquaBest station server.', 'management-sync')}
               </span>
               <button type="button" className="mgmt-link" onClick={syncFromBackend}>Retry</button>
             </div>
@@ -1104,6 +1081,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
               trips={trips}
               employees={employees}
               isOwner={isOwner}
+              displayName={displayName}
               onOpenOrder={openOrder}
               onChangeOrder={changeOrder}
               onFinishManagerRefill={finishManagerRefill}
@@ -1118,6 +1096,17 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
             <ManagerDeliveryVerification managerOrders={orders} onNotice={setNotification} />
           )}
 
+          {page === 'approvals' && (
+            <PaymentVerification
+              orders={orders} verifyPayment={applyPayment} openRemittance={() => go('remittance')} isDemo={isDemo}
+              reviewReference={async (order, decision, reason) => {
+                const saved = await managementDataAdapter.reviewPaymentReference(order.id, order.reference || order.paymentReference, decision, reason);
+                setOrders((previous) => previous.map((item) => item.id === saved.id ? { ...item, ...saved } : item));
+                if (!isDemo) await syncFromBackend();
+              }}
+            />
+          )}
+
           {isOwner && (
             <OwnerOperations
               page={page}
@@ -1129,6 +1118,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
               containerMovements={containerMovements}
               trips={trips}
               employees={employees}
+              displayName={displayName}
               onMessage={setNotification}
               onOpenOrder={openOrder}
               expenses={expenses}
@@ -1256,7 +1246,8 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
                       </select>
                     </Field>
                   )}
-                  {needsSaleDeliveryFields && (
+                  {needsSaleDeliveryFields && !isDemo && <EmployeeDeliveryQuote sale={sale} setSale={setSale} />}
+                  {needsSaleDeliveryFields && isDemo && (
                     <Field label="Optional Delivery Fee (₱ · Distant Subdivision)">
                       <input type="number" min="0" step="5" value={sale.deliveryFee} onChange={(e) => setSaleProp('deliveryFee', Math.max(0, Number(e.target.value) || 0))} />
                     </Field>
@@ -1361,7 +1352,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
               {(sale.ownership === 'lent' || sale.ownership === 'sold') && (
                 <div className="mgmt-notice" style={{ marginTop: 12 }}>
                   {sale.ownership === 'lent'
-                    ? 'Store-Owned Lent bottles automatically deduct available stock and create a With Customer lent asset tracker.'
+                    ? 'The order reserves store-owned bottles and records the bottle loan.'
                     : 'Store-Owned Sold bottles automatically deduct available container stock upon completion.'}
                 </div>
               )}
@@ -1622,11 +1613,11 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
 
           {page === 'inventory' && (
             <>
-              <Heading kicker="Stock & lent asset control" title="Inventory, Lent Gallons &amp; Dispensers" subtitle="Track container stock, borrowed gallons, and Ayala commercial water dispensers." />
+              <Heading kicker="Stock & lent asset control" title="Inventory &amp; Bottles" subtitle="Track container stock and store-owned bottle loans." />
               <div className="mgmt-stats">
                 <Stat label="Available Bottles" value={stock.reduce((a, s) => a + s.quantity, 0)} Icon={FiPackage} />
                 <Stat label="Low Stock Alerts" value={stock.filter((s) => s.quantity < s.minimum).length} Icon={FiAlertTriangle} />
-                <Stat label="Lent Assets Active" value={lentAssets.filter((a) => a.status === 'With Customer').reduce((n, a) => n + (Number(a.quantity) || 0), 0)} Icon={FiDroplet} />
+                <Stat label="Bottles On Loan" value={lentAssets.filter((a) => a.status === 'With Customer').reduce((n, a) => n + (Number(a.quantity) || 0), 0)} Icon={FiDroplet} />
               </div>
 
               <Section title="Station Container Stock" />
@@ -1645,12 +1636,11 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
 
               <div className="owner-actions" style={{ marginBottom: 14 }}>
                 <button type="button" className="mgmt-btn" onClick={() => { setStockError(''); setStockOpen(true); }}><FiPlus /> Record Stock IN / OUT</button>
-                <button type="button" className="mgmt-btn secondary" onClick={() => { setAssetError(''); setAssetDraft(blankAsset()); setAssetOpen(true); }}><FiPlus /> Assign Lent Gallon / Dispenser</button>
               </div>
 
-              <BottleIdTracker onNotice={setNotification} />
+              <BottleIdTracker products={liveProducts} customers={customers} onNotice={setNotification} />
 
-              <Section title="Lent Gallons &amp; Ayala Commercial Dispensers" />
+              <Section title="Order Bottle Loan Records" />
               {lentAssets.map((a) => (
                 <article className="mgmt-card mgmt-order" key={a.id}>
                   <div className="mgmt-order-head">
@@ -1666,18 +1656,6 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
                   )}
                   <p>{a.model} · Qty: <strong className="tnum">{a.quantity}</strong> · Updated {a.updatedAt || 'Today'}</p>
                   {a.notes && <p className="mgmt-sub">{a.notes}</p>}
-                  <div className="mgmt-order-actions" style={{ marginTop: 8 }}>
-                    <label className="mgmt-sub" htmlFor={`asset-status-${a.id}`}>Lifecycle Status</label>
-                    <select
-                      id={`asset-status-${a.id}`}
-                      aria-label={`Status for ${a.customer} ${a.assetType}`}
-                      value={a.status}
-                      onChange={(e) => updateLentAssetStatus(a.id, e.target.value)}
-                      style={{ maxWidth: 200 }}
-                    >
-                      {ASSET_LIFECYCLE_STATUSES.map((st) => <option key={st} value={st}>{st}</option>)}
-                    </select>
-                  </div>
                 </article>
               ))}
 
@@ -1722,13 +1700,13 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
           {page === 'payment-settings' && (
             <>
               <Heading
-                kicker="Owner / Super Admin"
+                kicker="Admin Configuration"
                 title="Payment Settings"
                 subtitle="Manage official AquaBest QR images and account details for Cash, GCash, BPI, and BDO."
               />
               <AdminPaymentSettings
                 isOwner={isOwner}
-                actorName="Owner / Super Admin"
+                actorName={displayName}
                 onNotify={setNotification}
               />
             </>
@@ -1737,6 +1715,8 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
           {page === 'payments' && (
             <>
               <Heading kicker="Multi-channel collections" title="Payments" subtitle="Track Cash, GCash, BPI, and BDO collections separately from fulfillment." />
+              <button type="button" className="mgmt-btn secondary" onClick={() => go('approvals')}>Open Payment Verification <FiArrowRight /></button>
+              <FinancialReviewWorkspace isOwner={isOwner} isDemo={isDemo} onWrite={syncFromBackend} />
               <div className="mgmt-stats">
                 <Stat label="Paid Total" value={formatMoney(revenue)} Icon={PesoIcon} />
                 <Stat label="Outstanding" value={formatMoney(unpaid)} Icon={FiClock} />
@@ -1759,7 +1739,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
                     <span>{o.source} · {formatPaymentMethodLabel(o.paymentMethod || 'Cash')} · {formatMoney(o.amount)}</span>
                   </p>
                   {o.paymentStatus !== 'Paid' && o.status !== 'Cancelled' && (
-                    <button type="button" className="mgmt-btn secondary" onClick={() => openOrder(o)}>Review Payment <FiCreditCard /></button>
+                    <button type="button" className="mgmt-btn secondary" onClick={() => openOrder(o)}>View Order <FiArrowRight /></button>
                   )}
                 </div>
               ))}
@@ -1784,7 +1764,11 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
 
           {isManager && page === 'more' && (
             <>
-              <Heading kicker="Manager access" title="More Modules" subtitle="Open another operational workspace." />
+              <Heading
+                kicker="Manager access"
+                title="More Modules"
+                subtitle="Open another operational workspace."
+              />
               <div className="mgmt-more">
                 {managerModules
                   .filter(([id]) => !['dashboard', 'pos', 'queue'].includes(id))
@@ -1792,19 +1776,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
                     <button type="button" key={id} onClick={() => go(id)}>
                       <Icon />
                       <strong>{label}</strong>
-                      <small>
-                        {({
-                          orders: 'Order queue & customer confirmations',
-                          customers: 'Customer profiles, history & borrowed bottles',
-                          verification: 'Review delivery outcomes & proofs',
-                          collections: 'Trips, stops & collected gallons',
-                          remittance: 'Verify COD cash handovers',
-                          inventory: 'Unique Bottle IDs, stock & dispensers',
-                          payments: 'Cash, GCash, BPI & BDO balances',
-                          reports: 'Sales, expenses, net profit & PDF',
-                          staff: 'Personnel workload & history'
-                        })[id]}
-                      </small>
+                      <small>{SIDEBAR_MODULE_DESC[id] || 'Open module'}</small>
                     </button>
                   ))}
                 <button type="button" onClick={logout}><FiLogOut /><strong>Log Out</strong><small>Exit business workspace</small></button>
@@ -1844,69 +1816,34 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
         ))}
       </nav>
 
-      {(stockOpen || assetOpen) && (
-        <div className="mgmt-drawer" role="presentation" onClick={() => { setStockOpen(false); setAssetOpen(false); }}>
-          <div className="mgmt-sheet" role="dialog" aria-modal="true" aria-label={stockOpen ? 'Stock movement' : 'Assign lent asset'} onClick={(e) => e.stopPropagation()}>
+      {stockOpen && (
+        <div className="mgmt-drawer" role="presentation" onClick={() => setStockOpen(false)}>
+          <div className="mgmt-sheet" role="dialog" aria-modal="true" aria-label="Stock movement" onClick={(e) => e.stopPropagation()}>
             <div className="mgmt-sheet-head">
-              <h2>{stockOpen ? 'Record Stock Movement' : 'Assign Lent Gallon / Dispenser'}</h2>
-              <button type="button" className="mgmt-icobtn" aria-label="Close" onClick={() => { setStockOpen(false); setAssetOpen(false); }}><FiX /></button>
+              <h2>Record Stock Movement</h2>
+              <button type="button" className="mgmt-icobtn" aria-label="Close" onClick={() => setStockOpen(false)}><FiX /></button>
             </div>
-            {stockOpen ? (
-              <>
-                <Field label="Container Product">
-                  <select value={newStock.id} onChange={(e) => setNewStock((p) => ({ ...p, id: e.target.value }))}>
-                    {(liveProducts.length ? liveProducts : AQUABEST_PRODUCTS).map((p) => (
-                      <option value={p.id} key={p.id}>{p.name || p.label} · {p.containerType || p.shape}</option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Movement Type">
-                  <select value={newStock.type} onChange={(e) => setNewStock((p) => ({ ...p, type: e.target.value }))}>
-                    <option value="IN">IN (Restock / Return)</option>
-                    <option value="OUT">OUT (Write-off / Issue)</option>
-                  </select>
-                </Field>
-                <Field label="Quantity">
-                  <input type="number" min="1" step="1" value={newStock.quantity} onChange={(e) => setNewStock((p) => ({ ...p, quantity: e.target.value }))} />
-                </Field>
-                <Field label="Reason (required)">
-                  <input value={newStock.reason} placeholder="Supplier restock, damaged bottle, customer return..." onChange={(e) => { setNewStock((p) => ({ ...p, reason: e.target.value })); setStockError(''); }} />
-                </Field>
-                {stockError && <div className="mgmt-notice" role="alert">{stockError}</div>}
-                <button type="button" className="mgmt-btn full" style={{ marginTop: 12 }} onClick={adjustStock}>Save Stock Movement</button>
-              </>
-            ) : (
-              <>
-                <Field label="Asset Type">
-                  <select value={assetDraft.assetType} onChange={(e) => setAssetDraft((p) => ({ ...p, assetType: e.target.value }))}>
-                    <option value="Water Dispenser">Water Dispenser (Ayala / Commercial)</option>
-                    <option value="Store-Owned Gallon">Store-Owned Gallon (Lent)</option>
-                  </select>
-                </Field>
-                <Field label="Model / Container Spec">
-                  <input value={assetDraft.model} onChange={(e) => setAssetDraft((p) => ({ ...p, model: e.target.value }))} placeholder="e.g. Hot & Cold Floor Dispenser or 5-Gallon Round" />
-                </Field>
-                <Field label="Customer / Commercial Account">
-                  <input value={assetDraft.customer} onChange={(e) => { setAssetDraft((p) => ({ ...p, customer: e.target.value })); setAssetError(''); }} placeholder="e.g. Ayala Fairview — BDO Branch" />
-                </Field>
-                <Field label="Gallon / Asset Label">
-                  <input value={assetDraft.gallonLabel} onChange={(e) => setAssetDraft((p) => ({ ...p, gallonLabel: e.target.value }))} placeholder="e.g. Ayala — BDO or T9-111" />
-                </Field>
-                <Field label="Quantity">
-                  <input type="number" min="1" step="1" value={assetDraft.quantity} onChange={(e) => setAssetDraft((p) => ({ ...p, quantity: e.target.value }))} />
-                </Field>
-                <Field label="Initial Lifecycle Status">
-                  <select value={assetDraft.status} onChange={(e) => setAssetDraft((p) => ({ ...p, status: e.target.value }))}>
-                    {ASSET_LIFECYCLE_STATUSES.map((st) => <option key={st} value={st}>{st}</option>)}
-                  </select>
-                </Field>
-                <Field label="Notes">
-                  <input value={assetDraft.notes} onChange={(e) => setAssetDraft((p) => ({ ...p, notes: e.target.value }))} placeholder="Optional deployment or condition notes" />
-                </Field>
-                {assetError && <div className="mgmt-notice" role="alert">{assetError}</div>}
-                <button type="button" className="mgmt-btn full" style={{ marginTop: 12 }} onClick={saveLentAsset}>Save Lent Asset Record</button>
-              </>
-            )}
+              <Field label="Container Product">
+                <select value={newStock.id} onChange={(e) => setNewStock((p) => ({ ...p, id: e.target.value }))}>
+                  {(liveProducts.length ? liveProducts : AQUABEST_PRODUCTS).map((p) => (
+                    <option value={p.id} key={p.id}>{p.name || p.label} · {p.containerType || p.shape}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Movement Type">
+                <select value={newStock.type} onChange={(e) => setNewStock((p) => ({ ...p, type: e.target.value }))}>
+                  <option value="IN">IN (Restock / Return)</option>
+                  <option value="OUT">OUT (Write-off / Issue)</option>
+                </select>
+              </Field>
+              <Field label="Quantity">
+                <input type="number" min="1" step="1" value={newStock.quantity} onChange={(e) => setNewStock((p) => ({ ...p, quantity: e.target.value }))} />
+              </Field>
+              <Field label="Reason (required)">
+                <input value={newStock.reason} placeholder="Supplier restock, damaged bottle, customer return..." onChange={(e) => { setNewStock((p) => ({ ...p, reason: e.target.value })); setStockError(''); }} />
+              </Field>
+              {stockError && <div className="mgmt-notice" role="alert">{stockError}</div>}
+              <button type="button" className="mgmt-btn full" style={{ marginTop: 12 }} onClick={adjustStock}>Save Stock Movement</button>
           </div>
         </div>
       )}
@@ -1916,7 +1853,13 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
         personnelOptions={['Unassigned', 'Station Counter', 'Manager', 'Super Admin', ...employees.map((e) => e.name || e.fullName).filter(Boolean)]}
         onClose={() => setSelected(null)}
         onSave={handleSaveOrderDetails}
-        onMarkPaid={applyPayment}
+        onMarkPaid={current && !isDigitalPaymentMethod(current.paymentMethod) ? async (order) => {
+          try {
+            await applyPayment(order);
+          } catch (err) {
+            setNotification(err.message);
+          }
+        } : undefined}
         onCancelOrder={async (ord, reason, note) => {
           const actorLabel = isOwner ? 'Owner / Admin' : 'Manager';
           const nowIso = new Date().toISOString();
@@ -1925,6 +1868,7 @@ export default function ManagementWeb({ role = 'manager', session, onLogout }) {
             status: 'Cancelled',
             actualCashCollected: 0,
             cancelReason: reason,
+            cancelNote: note,
             cancelledBy: actorLabel,
             cancelledAt: nowIso,
             notes: mergedNotes

@@ -8,6 +8,8 @@ import { supabaseConfigured } from '../services/supabaseClient.js';
 
 export default function OfflineStatusBanner({
   online,
+  degraded = false,
+  backendError = '',
   onOnlineChange,
   onReconnectSync,
   compact = false
@@ -113,6 +115,25 @@ export default function OfflineStatusBanner({
             <strong>Reconnected — Syncing {pendingCount || 1} offline task(s)…</strong>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  if (degraded || backendError) {
+    return (
+      <div className="ab-connectivity-banner is-offline" role="alert" aria-live="polite">
+        <div className="ab-connectivity-main">
+          <FiCloudOff aria-hidden="true" />
+          <div>
+            <strong>Sync Incomplete — Action Needed</strong>
+            {!compact && <small>Some station records could not be synchronized. Retry when the connection stabilizes.</small>}
+          </div>
+        </div>
+        {onReconnectSync && (
+          <button type="button" className="ab-sync-now-btn" onClick={() => onReconnectSync?.()}>
+            Retry
+          </button>
+        )}
       </div>
     );
   }

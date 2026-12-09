@@ -32,6 +32,7 @@ export default function StaffTripWorkspace({
   onIssue,
   onCancelOrder,
   onSubmitRemittance,
+  onRemittanceFollowup,
   onOpenMap,
   onViewReceipt,
   requestedTab = null,
@@ -42,6 +43,20 @@ export default function StaffTripWorkspace({
   const [selected, setSelected] = useState([]);
   const [tab, setTab] = useState('active');
   const [tripDetails, setTripDetails] = useState(null);
+  const [handoverNote, setHandoverNote] = useState(null);
+  const [handoverBusy, setHandoverBusy] = useState(false);
+  const [handoverError, setHandoverError] = useState('');
+  const respondToHandover = async (event, order, action) => {
+    event.preventDefault();
+    if (handoverBusy || !handoverNote?.reason.trim()) return;
+    setHandoverBusy(true);
+    setHandoverError('');
+    try {
+      await onRemittanceFollowup(order, action, handoverNote.reason);
+      setHandoverNote(null);
+    } catch (error) { setHandoverError(error.message); }
+    finally { setHandoverBusy(false); }
+  };
 
   useEffect(() => {
     if (requestedTab === 'completed' || requestedTab === 'active') {
@@ -263,7 +278,8 @@ export default function StaffTripWorkspace({
           <section className="staffapp-task-remaining">
             <h2>Completed Orders &amp; COD Remittance</h2>
             {completedOrders.map((o) => {
-              const needsRemit = o.stage === 'delivered' && Number(o.cashCollected || 0) > 0 && !['Submitted to Manager', 'Verified'].includes(o.remittance);
+              const needsRemit = o.stage === 'delivered' && Number(o.cashCollected || 0) > 0 && !o.remittanceId && !['Submitted to Manager', 'Verified'].includes(o.remittance);
+              const needsResponse = ['Correction Requested','Rejected'].includes(o.remittance);
               const isJustCompleted = Boolean(recentCompletedId && o.id === recentCompletedId);
               return (
                 <article className={'staffapp-task-mini ab-history-card' + (isJustCompleted ? ' is-just-completed' : '')} key={o.id}>
@@ -304,10 +320,27 @@ export default function StaffTripWorkspace({
                         <PesoIcon /> Submit Remittance
                       </button>
                     )}
-                    {o.remittance === 'Submitted to Manager' && (
-                      <span className="staffapp-payment-badge"><FiCheckCircle /> Remitted</span>
+                    {(o.remittance === 'Submitted to Manager' || o.remittance === 'Pending') && (
+                      <span className="staffapp-payment-badge"><FiCheckCircle /> Awaiting review</span>
+                    )}
+                    {onRemittanceFollowup && o.remittanceId && o.remittance !== 'Verified' && (
+                      <button type="button" className="staffapp-secondary" disabled={handoverBusy} onClick={() => {
+                        setHandoverError('');
+                        setHandoverNote({ id: o.id, reason: '' });
+                      }}>{needsResponse ? 'Respond to review' : 'Report discrepancy'}</button>
                     )}
                   </div>
+                  {o.remittanceReviewNote && <p className="staffapp-muted">{o.remittanceReviewNote}</p>}
+                  {handoverNote?.id === o.id && (
+                    <form className="mgmt-field" onSubmit={(event) => respondToHandover(event, o, needsResponse ? 'respond' : 'report')}>
+                      <label htmlFor="staff-remittance-response">Explain the cash discrepancy or correction</label>
+                      <textarea id="staff-remittance-response" required maxLength={500} disabled={handoverBusy}
+                        value={handoverNote.reason} onChange={(event) => setHandoverNote({ ...handoverNote, reason: event.target.value })} />
+                      {handoverError && <p role="alert">{handoverError}</p>}
+                      <button type="submit" className="staffapp-primary" disabled={handoverBusy}>Save response</button>
+                      <button type="button" className="staffapp-secondary" disabled={handoverBusy} onClick={() => setHandoverNote(null)}>Cancel</button>
+                    </form>
+                  )}
                 </article>
               );
             })}
