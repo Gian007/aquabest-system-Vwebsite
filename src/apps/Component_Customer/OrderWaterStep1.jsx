@@ -16,6 +16,7 @@ import {
   inferWaterType
 } from '../../data/officialProductCatalog.js';
 import { deduplicateCatalogProducts, getDynamicUnitPrice } from '../../services/productCatalogService.js';
+import '../../components/orderMetaBadges.css';
 
 export default function OrderWaterStep1({ draft, updateDraft, onSaveDraft, onNext, products = null }) {
   const [waterFilter, setWaterFilter] = useState('All');

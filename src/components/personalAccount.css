@@ -109,19 +109,20 @@
 .ab-account-avatar-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .ab-account-avatar-meta { flex: 1 1 200px; display: grid; gap: 6px; min-width: 0; }
 .ab-account-actions .ab-account-primary {
-  background: #244ea3;
-  border-color: #244ea3;
-  color: #fff;
+  background: #1F6DCF;
+  border-color: #1F6DCF;
+  color: #FFFFFF;
 }
-.ab-account-actions .ab-account-primary:hover:not(:disabled) { background: #1d4087; }
+.ab-account-actions .ab-account-primary:hover:not(:disabled) { background: #185BB3; }
 html[data-theme='dark'] .ab-account-dialog, html[data-theme='dark'] .ab-account-section { color-scheme: dark; }
-html[data-theme='dark'] .ab-account-avatar { background: #294268; color: #eaf2ff; }
-html[data-theme='dark'] .ab-account-identity-card { background: rgba(88, 166, 255, .08); }
-html[data-theme='dark'] .ab-account-role-badge { background: #1f3352; color: #a7d1ff; }
+html[data-theme='dark'] .ab-account-avatar { background: #192B42; color: #D9E1E6; }
+html[data-theme='dark'] .ab-account-identity-card { background: #192B42; border-color: #31363E; }
+html[data-theme='dark'] .ab-account-role-badge { background: #192B42; color: #D9E1E6; }
+html[data-theme='dark'] .ab-account-actions .ab-account-primary { background: #246EDC; border-color: #246EDC; color: #FFFFFF; }
 html[data-theme='dark'] .ab-account-feedback[role='alert'] { color: #ffaba0; }
 html[data-theme='dark'] .ab-account-feedback[role='status'] { color: #7ee7b7; }
 @media (max-width: 600px) {
   .ab-account-header { min-width: 34px; padding: 4px; }
   .ab-account-header .mgmt-role-chip-label { display: none; }
 }
-html[data-theme='dark'] .ab-account-dialog { --a-card: #141b27; --a-navy: #e8efff; --a-line: #3b4960; }
+html[data-theme='dark'] .ab-account-dialog { --a-card: #161C23; --a-navy: #D9E1E6; --a-line: #31363E; }

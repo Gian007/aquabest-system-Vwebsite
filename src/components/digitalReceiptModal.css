@@ -233,9 +233,9 @@
 }
 
 html[data-theme='dark'] .ab-receipt-modal {
-  background: #161b22;
-  color: #e6edf3;
-  border-color: #30363d;
+  background: #161C23;
+  color: #D9E1E6;
+  border-color: #31363E;
 }
 
 html[data-theme='dark'] .ab-receipt-kicker {
@@ -259,7 +259,7 @@ html[data-theme='dark'] .ab-receipt-head h2,
 html[data-theme='dark'] .ab-receipt-row strong,
 html[data-theme='dark'] .ab-receipt-item strong,
 html[data-theme='dark'] .ab-receipt-total strong {
-  color: #e6edf3;
+  color: #D9E1E6;
 }
 
 html[data-theme='dark'] .ab-receipt-head p,
@@ -267,22 +267,22 @@ html[data-theme='dark'] .ab-receipt-row span,
 html[data-theme='dark'] .ab-receipt-items-head,
 html[data-theme='dark'] .ab-receipt-item small,
 html[data-theme='dark'] .ab-receipt-offline-note {
-  color: #8b949e;
+  color: #8C9EB0;
 }
 
 html[data-theme='dark'] .ab-receipt-close {
-  background: #21262d;
-  border-color: #30363d;
-  color: #e6edf3;
+  background: #20262D;
+  border-color: #31363E;
+  color: #D9E1E6;
 }
 
 html[data-theme='dark'] .ab-receipt-paper {
-  background: #0d1117;
-  border-color: #30363d;
+  background: #0D1116;
+  border-color: #31363E;
 }
 
 html[data-theme='dark'] .ab-receipt-divider {
-  border-top-color: #30363d;
+  border-top-color: #31363E;
 }
 
 html[data-theme='dark'] .ab-receipt-status.is-cancelled {
@@ -294,7 +294,7 @@ html[data-theme='dark'] .ab-receipt-saved {
 }
 
 html[data-theme='dark'] .ab-receipt-btn.secondary {
-  background: #21262d;
-  border-color: #30363d;
-  color: #e6edf3;
+  background: #20262D;
+  border-color: #31363E;
+  color: #D9E1E6;
 }

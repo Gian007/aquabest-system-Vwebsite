@@ -1,6 +1,6 @@
 @import './desktopEnterprise.css';
 
-.staffapp{--staff-blue:#1466cc;--staff-dark:#12315e;--staff-line:#dbe6f2;min-height:100vh;background:#f5f9fe;color:var(--staff-dark);font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+.staffapp{--staff-blue:#1F6DCF;--staff-dark:#172A43;--staff-line:#EAEDF2;min-height:100vh;background:#F6FAFF;color:var(--staff-dark);font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
 .staffapp *{box-sizing:border-box}
 .staffapp button{cursor:pointer}
 .staffapp-header{height:72px;padding:12px clamp(16px,3vw,32px);display:flex;align-items:center;gap:14px;background:linear-gradient(110deg,#082d63,#0966b8);color:white}
@@ -94,7 +94,7 @@
 
 
 /* Staff-only refinements, using AquaBest management palette; no global site changes. */
-.staffapp{--staff-blue:#244ea3;--staff-dark:#1b2f63;--staff-line:#d9e2ec;background:#f8fbff}
+.staffapp{--staff-blue:#1F6DCF;--staff-dark:#172A43;--staff-line:#EAEDF2;background:#F6FAFF}
 .staffapp .mgmt-header{z-index:12}
 .staffapp-shared-header .mgmt-brand img{width:108px;height:36px}
 .staffapp-shared-header .mgmt-brand-label strong{font-size:12px;color:#1b2f63}

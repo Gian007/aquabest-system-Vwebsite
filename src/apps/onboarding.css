@@ -367,7 +367,7 @@
   margin: 0;
 }
 
-/* Flat form matching Business Login — no outer card border */
+/* Flat form matching Business Login â€” no outer card border */
 .customer-auth .onboarding-form {
   background: transparent;
   border: 0;
@@ -596,8 +596,8 @@ html[data-theme="dark"] .customer-addr-compact-summary small {
   color: #9aa6b4 !important;
 }
 html[data-theme="dark"] .customer-addr-compact-box {
-  background: #161b22;
-  border-color: #30363d;
+  background: #161C23;
+  border-color: #31363E;
 }
 html[data-theme="dark"] .customer-addr-compact-box.is-confirmed {
   background: rgba(56, 139, 253, 0.12);
@@ -605,7 +605,7 @@ html[data-theme="dark"] .customer-addr-compact-box.is-confirmed {
 }
 html[data-theme="dark"] .customer-addr-compact-label,
 html[data-theme="dark"] .customer-addr-compact-summary strong {
-  color: #e6edf3;
+  color: #D9E1E6;
 }
 html[data-theme="dark"] .customer-addr-compact-label svg {
   color: #58a6ff;
@@ -619,12 +619,12 @@ html[data-theme="dark"] .customer-addr-pin-pill.is-pinned {
   color: #7ee787;
 }
 html[data-theme="dark"] .customer-addr-trigger-btn {
-  background: #21262d;
+  background: #20262D;
   border-color: #58a6ff;
   color: #79c0ff;
 }
 html[data-theme="dark"] .customer-addr-trigger-btn:hover {
-  background: #30363d;
+  background: #31363E;
 }
 html[data-theme="dark"] .customer-signup-error-box {
   background: rgba(248, 81, 73, 0.14);
@@ -781,16 +781,16 @@ html[data-theme="dark"] .customer-signup-error-box {
   flex-shrink: 0;
 }
 html[data-theme="dark"] .customer-auth .ab-phone-split {
-  background: #0d1117;
-  border-color: #30363d;
+  background: #0D1116;
+  border-color: #31363E;
 }
 html[data-theme="dark"] .customer-auth .ab-phone-prefix {
-  background: #161b22;
-  border-right-color: #30363d;
-  color: #e6edf3;
+  background: #161C23;
+  border-right-color: #31363E;
+  color: #D9E1E6;
 }
 html[data-theme="dark"] .customer-auth .ab-phone-digits {
-  color: #e6edf3;
+  color: #D9E1E6;
 }
 
 @keyframes custStageSlideIn {
@@ -922,14 +922,14 @@ html[data-theme="dark"] .customer-auth .ab-phone-digits {
 }
 html[data-theme='dark'] .onboarding-demo-box {
   background: rgba(88, 166, 255, 0.08);
-  border-color: #30363d;
+  border-color: #31363E;
 }
 html[data-theme='dark'] .onboarding-demo-head span { color: #79b8ff; }
 html[data-theme='dark'] .onboarding-demo-head small { color: #9aa6b4; }
 html[data-theme='dark'] .onboarding-demo-btn {
-  background: #161b22;
-  border-color: #30363d;
-  color: #e6edf3;
+  background: #161C23;
+  border-color: #31363E;
+  color: #D9E1E6;
 }
 html[data-theme='dark'] .onboarding-demo-btn:hover {
   border-color: #58a6ff;

@@ -92,38 +92,53 @@
 .ab-history-filter-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   margin: 10px 0 12px;
 }
 
 .ab-history-chip {
-  border: 1px solid #cbd9ec;
-  background: #ffffff;
-  color: #24406e;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1px solid #EAEDF2;
+  background: #FFFFFF;
+  color: #172A43;
   border-radius: 999px;
-  padding: 6px 12px;
-  font-size: 12px;
+  padding: 7px 15px;
+  font-size: 12.5px;
   font-weight: 700;
-  min-height: 34px;
+  min-height: 36px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  box-shadow: 0 1px 2px rgba(23, 42, 67, 0.04);
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
 }
 
 .ab-history-chip:hover {
-  border-color: #244ea3;
+  background: #EBF5FF;
+  border-color: #1F6DCF;
+  color: #1F6DCF;
+}
+
+.ab-history-chip:focus {
+  outline: none;
+}
+
+.ab-history-chip:focus-visible {
+  outline: 2px solid #1F6DCF;
+  outline-offset: 2px;
 }
 
 .ab-history-chip.is-active {
-  background: #244ea3;
-  border-color: #244ea3;
-  color: #ffffff;
+  background: #1F6DCF;
+  border-color: #1F6DCF;
+  color: #FFFFFF;
+  box-shadow: 0 2px 8px rgba(31, 109, 207, 0.24);
 }
 
 .ab-history-chip .tnum {
-  opacity: 0.85;
+  opacity: 0.9;
   font-size: 11px;
 }
 
@@ -162,15 +177,15 @@ html[data-theme='dark'] .ab-pay-pill.is-pending {
 }
 
 html[data-theme='dark'] .ab-pay-pill.is-neutral {
-  background: #21262d;
-  color: #8b949e;
-  border-color: #30363d;
+  background: #20262D;
+  color: #8C9EB0;
+  border-color: #31363E;
 }
 
 html[data-theme='dark'] .ab-step-pill {
-  background: #21262d;
-  color: #c9d1d9;
-  border-color: #30363d;
+  background: #20262D;
+  color: #D9E1E6;
+  border-color: #31363E;
 }
 
 html[data-theme='dark'] .ab-step-pill.is-walkin {
@@ -187,19 +202,31 @@ html[data-theme='dark'] .ab-cancel-meta-line {
 }
 
 html[data-theme='dark'] .ab-history-chip {
-  background: #161b22;
-  border-color: #30363d;
-  color: #c9d1d9;
+  background: #20262D;
+  border-color: #31363E;
+  color: #D9E1E6;
+  box-shadow: none;
+}
+
+html[data-theme='dark'] .ab-history-chip:hover {
+  background: #192B42;
+  border-color: #246EDC;
+  color: #FFFFFF;
+}
+
+html[data-theme='dark'] .ab-history-chip:focus-visible {
+  outline-color: #246EDC;
 }
 
 html[data-theme='dark'] .ab-history-chip.is-active {
-  background: #244ea3;
-  border-color: #58a6ff;
-  color: #ffffff;
+  background: #246EDC;
+  border-color: #246EDC;
+  color: #FFFFFF;
+  box-shadow: 0 2px 10px rgba(36, 110, 220, 0.32);
 }
 
 html[data-theme='dark'] .ab-cancel-lock-note {
-  background: #161b22;
-  border-color: #30363d;
-  color: #8b949e;
+  background: #161C23;
+  border-color: #31363E;
+  color: #8C9EB0;
 }
