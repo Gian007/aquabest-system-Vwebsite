@@ -2,6 +2,7 @@ import { lazy, StrictMode, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import 'bootstrap/dist/css/bootstrap.min.css';
 import './index.css';
+import './apps/panelRevisionsUi.css';
 import { changeEmployeePassword, completeBusinessPasswordRecovery, getBusinessSession, loginBusinessAccount, loginDemoBusinessRole, logoutBusinessAccount, peekBusinessSession } from './services/businessAuth.js';
 import { getCustomerSession } from './services/customerAuth.js';
 import { supabase, supabaseConfigured } from './services/supabaseClient.js';

@@ -350,8 +350,22 @@ export function formatShortTimestamp(value) {
 
 export const orderSummary = items =>
   (items || [])
-    .map(({ sizeId, quantity }) => {
+    .map((entry) => {
+      if (!entry) return '';
+      const isCustom =
+        Boolean(entry.isCustomRefill || entry.is_custom_refill) ||
+        Number(entry.customCapacityLiters ?? entry.custom_capacity_liters) > 0 ||
+        String(entry.sizeId || entry.productId || '').startsWith('custom_refill_');
+      if (isCustom) {
+        const cap = Number(entry.customCapacityLiters ?? entry.custom_capacity_liters ?? 0);
+        const qty = Number(entry.quantity) || 1;
+        const totL = Number(entry.totalLiters ?? entry.total_liters) || Math.round(cap * qty * 100) / 100;
+        const title = entry.name || `${entry.waterType || 'Purified Water'} — Custom Refill`;
+        return `${qty} × ${title} (${cap} L/container · ${totL} L total)`;
+      }
+      const { sizeId, quantity } = entry;
       const item = resolveProduct(sizeId);
       return `${quantity} × ${item ? `${item.label} (${item.shape})` : sizeId}`;
     })
+    .filter(Boolean)
     .join(' • ');

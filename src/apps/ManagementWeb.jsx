@@ -98,6 +98,17 @@ import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import { formatRoleLabel } from '../utils/portalLabels.js';
 import { formatShortBottleId, generateShortOrderId } from '../utils/shortIds.js';
 import { reviewFlaggedOrderVerification } from '../services/orderVerificationService.js';
+import { applyOrderPaymentCollection } from '../utils/paymentBalance.js';
+import {
+  canOperatePos,
+  loadEmployeePermissionsMap,
+  loadLocalEmployeePermissionsMap,
+  resolveEmployeePermissions,
+  subscribeEmployeePermissions
+} from '../services/rbacPermissionsService.js';
+import SmartAddressFields from '../components/SmartAddressFields.jsx';
+import CustomRefillSelectorCard from '../components/CustomRefillSelectorCard.jsx';
+import { describeCustomRefillItem } from '../services/customRefillService.js';
 import './managementWeb.css';
 import './desktopEnterprise.css';
 
@@ -131,46 +142,57 @@ const SIDEBAR_MODULE_DESC = {
   'payment-settings': 'Admin QR codes & station payment accounts',
   reports: 'Revenue, expenses, net profit & PDF',
   staff: 'Staff workload & activity',
-  employees: 'Three-role team directory',
+  employees: 'Four-role access & team directory',
   approvals: 'Review GCash and bank references',
   settings: 'Operating schedule, rules & layout',
   audit: 'Administrative & activity history',
   products: 'Verified station pricing catalog'
 };
 
-const getSidebarGroups = (isOwner) => [
+const getSidebarGroups = (isOwner, canManagerPos = false) => [
   {
     id: 'customer-mgmt',
     label: 'Customer Management',
     icon: FiUsers,
     items: [
       ['customers', 'Customers', FiUsers],
-      ['payments', 'Payments', PesoIcon],
+      ['payments', isOwner ? 'Payment Monitoring' : 'Payments', PesoIcon],
       ...(isOwner ? [['payment-settings', 'Payment Settings', FiCreditCard]] : [])
     ]
   },
   {
     id: 'operations',
-    label: 'Operations & Fulfillment',
+    label: isOwner ? 'Operations Monitoring' : 'Operations & Fulfillment',
     icon: FiLayers,
-    items: [
-      ['pos', 'POS', FiMonitor],
-      ['queue', 'Operations Queue', FiClipboard],
-      ['orders', 'Orders & History', FiClipboard],
-      ['collections', 'Trips & Pickups', FiTruck],
-      ['inventory', 'Inventory & Bottles', FiPackage],
-      ...(!isOwner ? [['verification', 'Delivery Verification', FiCheckCircle]] : [])
-    ]
+    items: isOwner
+      ? [
+          ['orders', 'Order Monitoring', FiClipboard],
+          ['collections', 'Delivery Monitoring', FiTruck],
+          ['inventory', 'Inventory & Bottles', FiPackage]
+        ]
+      : [
+          ...(canManagerPos ? [['pos', 'POS', FiMonitor]] : []),
+          ['queue', 'Operations Queue', FiClipboard],
+          ['orders', 'Orders & History', FiClipboard],
+          ['collections', 'Trips & Pickups', FiTruck],
+          ['inventory', 'Inventory & Bottles', FiPackage],
+          ['verification', 'Delivery Verification', FiCheckCircle]
+        ]
   },
   {
     id: 'finance',
     label: 'Finance & Reporting',
     icon: FiBarChart2,
-    items: [
-      ['reports', 'Sales Reports', FiBarChart2],
-      ['remittance', 'Cash Remittance', PesoIcon],
-      ['approvals', 'Payment Verification', FiCreditCard]
-    ]
+    items: isOwner
+      ? [
+          ['reports', 'Sales Reports', FiBarChart2],
+          ['remittance', 'Remittance Monitoring', PesoIcon]
+        ]
+      : [
+          ['reports', 'Sales Reports', FiBarChart2],
+          ['remittance', 'Cash Remittance', PesoIcon],
+          ['approvals', 'Payment Verification', FiCreditCard]
+        ]
   },
   {
     id: 'administration',
@@ -180,8 +202,8 @@ const getSidebarGroups = (isOwner) => [
       ['staff', 'Staff Monitoring', FiUsers],
       ...(isOwner
         ? [
-            ['employees', 'Employees & Access', FiUsers],
-            ['products', 'Products & Services', FiPackage],
+            ['employees', 'Employees & Permissions', FiUsers],
+            ['products', 'Products & Gallon Sizes', FiPackage],
             ['settings', 'Business Settings', FiEdit3],
             ['audit', 'Audit Logs', FiActivity]
           ]
@@ -264,13 +286,39 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
   const initialDemo = null;
 
   const [page, setPage] = useState('dashboard');
+  const [permissionsMap, setPermissionsMap] = useState(() => loadLocalEmployeePermissionsMap());
+  useEffect(() => {
+    let active = true;
+    loadEmployeePermissionsMap().then((loaded) => {
+      if (active && loaded) setPermissionsMap(loaded);
+    });
+    const unsub = subscribeEmployeePermissions((nextMap) => {
+      if (active && nextMap) setPermissionsMap(nextMap);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+  const effectivePermissions = useMemo(
+    () =>
+      resolveEmployeePermissions({
+        role,
+        employeeId: session?.employeeId || '',
+        userId: currentUserId,
+        email: session?.email || account.profile?.email || '',
+        permissionsMap
+      }),
+    [role, session?.employeeId, currentUserId, session?.email, account.profile?.email, permissionsMap]
+  );
+  const canManagerPos = isManager && canOperatePos('manager', effectivePermissions);
   const [openGroups, setOpenGroups] = useState({
     'customer-mgmt': true,
     operations: true,
     finance: true,
     administration: true
   });
-  const sidebarGroups = useMemo(() => getSidebarGroups(isOwner), [isOwner]);
+  const sidebarGroups = useMemo(() => getSidebarGroups(isOwner, canManagerPos), [isOwner, canManagerPos]);
   const sidebar = useSidebarLayout('aquabest-mgmt-sidebar-v1');
   const toggleSidebarGroup = (groupId) =>
     setOpenGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
@@ -551,19 +599,28 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
   const isCounterDropoffPickup = isWalkInSource && sale.service === 'Drop-off for Later Pickup';
   const needsSaleDeliveryFields = !isWalkInSale && sale.service !== 'Drop-off for Later Pickup';
   const saleArrangement = sale.ownership === 'sold' ? 'purchase' : sale.ownership === 'lent' ? 'returnable' : 'refill';
-  const selectedQty = Object.values(sale.quantities).reduce((a, b) => a + (Number(b) || 0), 0);
+  const saleCustomRefills = sale.ownership === 'own' && Array.isArray(sale.customRefills) ? sale.customRefills : [];
+  const customSaleQty = saleCustomRefills.reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
+  const customSaleSubtotal =
+    Math.round(saleCustomRefills.reduce((sum, it) => sum + (Number(it.lineTotal) || 0) * 100, 0)) / 100;
+  const selectedQty = Object.values(sale.quantities).reduce((a, b) => a + (Number(b) || 0), 0) + customSaleQty;
   const selectedSubtotal = useMemo(
     () =>
       liveProducts.reduce(
         (s, p) => s + (Number(sale.quantities[p.id]) || 0) * getDynamicUnitPrice(p.id, sale.ownership, saleArrangement, liveProducts),
         0
-      ),
-    [sale.quantities, sale.ownership, saleArrangement, liveProducts]
+      ) + customSaleSubtotal,
+    [sale.quantities, sale.ownership, saleArrangement, liveProducts, customSaleSubtotal]
   );
   const saleDeliveryFee = !needsSaleDeliveryFields ? 0 : Math.max(0, Number(sale.deliveryFee) || 0);
   const selectedTotal = selectedSubtotal + (selectedQty > 0 ? saleDeliveryFee : 0);
 
-  const setSaleProp = (key, val) => setSale((p) => ({ ...p, [key]: val }));
+  const setSaleProp = (key, val) =>
+    setSale((p) => ({
+      ...p,
+      [key]: val,
+      ...(key === 'ownership' && val !== 'own' ? { customRefills: [] } : {})
+    }));
   const handleSaleSourceChange = (nextSource) => {
     setSale((prev) => {
       const nextService =
@@ -690,13 +747,16 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
         arrangement: saleArrangement,
         deliveryFee: saleDeliveryFee,
         date: today(),
-        items: Object.entries(sale.quantities)
-          .filter(([, q]) => q > 0)
-          .map(([sizeId, quantity]) => ({
-            sizeId,
-            quantity,
-            unitPrice: getDynamicUnitPrice(sizeId, sale.ownership, saleArrangement, liveProducts)
-          }))
+        items: [
+          ...Object.entries(sale.quantities)
+            .filter(([, q]) => q > 0)
+            .map(([sizeId, quantity]) => ({
+              sizeId,
+              quantity,
+              unitPrice: getDynamicUnitPrice(sizeId, sale.ownership, saleArrangement, liveProducts)
+            })),
+          ...saleCustomRefills
+        ]
       };
       const res = await managementDataAdapter.createOrder(payload);
       if (isDemo && res.workspace) {
@@ -709,7 +769,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
       const destLabel = isWalkInSale
         ? 'Orders (Completed Walk-in Counter)'
         : isCounterDropoffDelivery
-          ? 'Operations Queue — Pending Refill (Deliver Later)'
+          ? 'Operations Queue — Pending Preparation (Deliver Later)'
           : `Operations Queue (${sale.service})`;
 
       pushActivityNotice({
@@ -841,7 +901,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
       entityType: 'order',
       entityId: order.id,
       description: `Verified payment Paid for ${formatOrderTitle(order.customer, order.id)} (${formatMoney(order.amount)})`,
-      actorName: isOwner ? 'Owner / Super Admin' : 'Manager',
+      actorName: displayName || (isOwner ? 'Admin' : 'Manager'),
       actorRole: isOwner ? 'owner' : 'manager'
     });
     setSelected(null);
@@ -849,6 +909,31 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
       isDigital
         ? `Online payment verified for ${order.id} — order is now Confirmed for processing.`
         : `Payment marked Paid for ${order.id}.`
+    );
+  };
+
+  const handleRecordPartialPayment = async (order, collectionAmount) => {
+    if (!order) return;
+    const result = applyOrderPaymentCollection(order, collectionAmount);
+    if (!result.ok) throw new Error(result.error);
+    await changeOrder(order.id, {
+      amountPaid: result.nextAmountPaid,
+      remainingBalance: result.nextRemainingBalance,
+      paymentStatus: result.nextPaymentStatus
+    });
+    managementDataAdapter.recordAuditEvent?.({
+      category: 'Payments',
+      action: result.nextPaymentStatus === 'Paid' ? 'payment_balance_settled' : 'payment_partial_recorded',
+      entityType: 'order',
+      entityId: order.id,
+      description: `Recorded ${formatMoney(result.appliedAmount)} payment on ${formatOrderTitle(order.customer, order.id)} (Paid: ${formatMoney(result.nextAmountPaid)}, Remaining: ${formatMoney(result.nextRemainingBalance)}, Status: ${result.nextPaymentStatus})`,
+      actorName: displayName || (isOwner ? 'Admin' : 'Manager'),
+      actorRole: isOwner ? 'owner' : 'manager'
+    });
+    setNotification(
+      result.nextPaymentStatus === 'Paid'
+        ? `Final balance (${formatMoney(result.appliedAmount)}) recorded for ${getOrderRef(order)} — order is now Fully Paid.`
+        : `Partial payment of ${formatMoney(result.appliedAmount)} recorded for ${getOrderRef(order)}. Remaining balance: ${formatMoney(result.nextRemainingBalance)}.`
     );
   };
 
@@ -1286,6 +1371,19 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
           )}
 
           {page === 'approvals' && (
+            isOwner ? (
+              <section className="mgmt-card" role="status">
+                <Heading
+                  kicker="Strict Role-Based Access Control (REV-01 / REV-06)"
+                  title="Operational Payment Verification Restricted to Authorized Staff / Manager"
+                  subtitle="Admin is a monitoring and configuration role and does not act as a routine approval bottleneck. Authorized Manager and Staff accounts verify electronic payments so orders enter the operational queue automatically."
+                />
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <button type="button" className="mgmt-btn" onClick={() => go('payments')}>Monitor Payments</button>
+                  <button type="button" className="mgmt-btn secondary" onClick={() => go('employees')}>Manage Staff &amp; Manager Permissions</button>
+                </div>
+              </section>
+            ) : (
             <PaymentVerification
               orders={orders} verifyPayment={applyPayment} openRemittance={() => go('remittance')} isDemo={isDemo}
               reviewReference={async (order, decision, reason) => {
@@ -1298,8 +1396,8 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                   order,
                   decision,
                   reason,
-                  actorName: displayName || (isOwner ? 'Owner / Admin' : 'Manager'),
-                  actorRole: isOwner ? 'owner' : 'manager',
+                  actorName: displayName || 'Manager',
+                  actorRole: 'manager',
                   isDemo,
                   updateOrderFn: (id, patch) => managementDataAdapter.updateOrder(id, patch)
                 });
@@ -1309,11 +1407,12 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                 if (!isDemo) await syncFromBackend();
                 setNotification(
                   decision === 'approve'
-                    ? `Approved ${formatOrderTitle(order.customer, order.id)} for refilling & dispatch.`
+                    ? `Approved ${formatOrderTitle(order.customer, order.id)} for preparation & dispatch.`
                     : `Rejected ${formatOrderTitle(order.customer, order.id)} (${reason}).`
                 );
               }}
             />
+            )
           )}
 
           {isOwner && (
@@ -1343,20 +1442,63 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
               customers={customers}
               orders={orders}
               lentAssets={lentAssets}
-              actorName={isOwner ? 'Owner / Admin' : 'Manager'}
+              actorName={displayName || (isOwner ? 'Admin' : 'Manager')}
               onRecordBottleReturnStockIn={handleRecordBottleReturnStockIn}
               onNotice={setNotification}
             />
           )}
 
-          {page === 'pos' && (
+          {page === 'pos' && (() => {
+            if (isOwner) {
+              return (
+                <section className="mgmt-card" role="status" aria-label="Admin POS restriction notice">
+                  <Heading
+                    kicker="Strict Role-Based Access Control (REV-01 / REV-08)"
+                    title="Operational POS Is Not Available on Admin Accounts"
+                    subtitle="Admin is strictly a business monitoring, reporting, and configuration role. Admin cannot directly operate POS, prepare orders, deliver orders, or collect operational payments. If you need to perform counter POS transactions, sign in using a separate Staff or authorized Manager account."
+                  />
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    <button type="button" className="mgmt-btn" onClick={() => go('orders')}>
+                      Monitor Orders &amp; POS History
+                    </button>
+                    <button type="button" className="mgmt-btn secondary" onClick={() => go('reports')}>
+                      View Sales Reports
+                    </button>
+                    <button type="button" className="mgmt-btn secondary" onClick={() => go('employees')}>
+                      Configure Staff / Manager POS Permissions
+                    </button>
+                  </div>
+                </section>
+              );
+            }
+            if (!canManagerPos) {
+              return (
+                <section className="mgmt-card" role="status" aria-label="Manager POS permission required">
+                  <Heading
+                    kicker="Permission-Gated POS Access (REV-01 / REV-08)"
+                    title="POS Permission Not Assigned to This Manager Account"
+                    subtitle="Manager POS access requires explicit POS / Cashier Operations (can_pos) authorization assigned by an Admin in Employees & Permissions."
+                  />
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    <button type="button" className="mgmt-btn" onClick={() => go('orders')}>
+                      View Orders &amp; History
+                    </button>
+                    <button type="button" className="mgmt-btn secondary" onClick={() => go('queue')}>
+                      Open Operations Queue
+                    </button>
+                  </div>
+                </section>
+              );
+            }
+            const showPosForm = true;
+            return (
             <>
               <Heading
-                kicker="Sales & Order Encoding Module"
+                kicker="Simplified Counter &amp; Order POS (REV-08)"
                 title="New POS Sale"
-                subtitle="Instant counter sales complete immediately; counter drop-offs for later delivery and phone/Messenger orders enter the fulfillment queue."
+                subtitle="Select products, enter quantities, choose transaction type, collect payment or record a permitted balance, and complete immediately. No Admin approval or mandatory online down payment required."
               />
-              {lastPosOrder && (
+              {showPosForm && lastPosOrder && (
                 <section className="ab-pos-receipt-card" role="status" aria-live="polite" style={{ marginBottom: 14 }}>
                   <div className="ab-pos-receipt-head">
                     <div className="ab-pos-receipt-title">
@@ -1401,6 +1543,8 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                   </div>
                 </section>
               )}
+              {showPosForm && (
+              <>
               <div className="mgmt-card">
                 <Section title="1. Transaction &amp; Customer" />
                 <div className="mgmt-formgrid">
@@ -1443,9 +1587,48 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                     </Field>
                   )}
                   {needsSaleDeliveryFields && (
-                    <Field label={isCounterDropoffDelivery ? 'Delivery Address (required)' : 'Delivery Address'}>
-                      <input value={sale.address || ''} onChange={(e) => setSaleProp('address', e.target.value)} placeholder="Tower/Unit, Milan Residenze / Trees Residences / Subdivision" />
-                    </Field>
+                    <div style={{ gridColumn: '1 / -1' }}>
+                      <SmartAddressFields
+                        idPrefix="pos-delivery"
+                        showGallonLabel={false}
+                        compactHint="Uses centralized Admin tower/floor locations (Milan Residence, Ayala Commercial, or Other Location with map pin)."
+                        value={{
+                          locationType: sale.locationType || 'milan',
+                          tower: sale.tower || '',
+                          floorNo: sale.floorNo || '',
+                          unitNo: sale.unitNo || '',
+                          businessName: sale.businessName || '',
+                          buildingArea: sale.buildingArea || '',
+                          deliveryInstructions: sale.deliveryInstructions || '',
+                          street: sale.address || '',
+                          barangay: sale.barangay || 'Fairview',
+                          city: sale.city || 'Quezon City',
+                          landmark: sale.landmark || '',
+                          gallonLabel: sale.gallonLabel || '',
+                          latitude: sale.latitude ?? null,
+                          longitude: sale.longitude ?? null
+                        }}
+                        onChange={(nextAddr) => {
+                          setSale((prev) => ({
+                            ...prev,
+                            locationType: nextAddr.locationType,
+                            tower: nextAddr.tower || '',
+                            floorNo: nextAddr.floorNo || '',
+                            unitNo: nextAddr.unitNo || '',
+                            businessName: nextAddr.businessName || '',
+                            buildingArea: nextAddr.buildingArea || '',
+                            deliveryInstructions: nextAddr.deliveryInstructions || '',
+                            address: nextAddr.formattedAddress || nextAddr.street || '',
+                            barangay: nextAddr.barangay || 'Fairview',
+                            city: nextAddr.city || 'Quezon City',
+                            landmark: nextAddr.landmark || '',
+                            gallonLabel: prev.gallonLabel || nextAddr.gallonLabel || '',
+                            latitude: nextAddr.latitude ?? null,
+                            longitude: nextAddr.longitude ?? null
+                          }));
+                        }}
+                      />
+                    </div>
                   )}
                   {isCounterDropoffDelivery && (
                     <Field label="Preferred Delivery Window">
@@ -1557,6 +1740,13 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                       </div>
                     );
                   })}
+                <CustomRefillSelectorCard
+                  ownership={sale.ownership}
+                  items={saleCustomRefills}
+                  idPrefix="mgmt-pos-custom-refill"
+                  compact
+                  onChange={(nextCustom) => setSale((prev) => ({ ...prev, customRefills: nextCustom }))}
+                />
               </div>
 
               {(sale.ownership === 'lent' || sale.ownership === 'sold') && (
@@ -1610,13 +1800,26 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                   .filter((p) => (sale.quantities[p.id] || 0) > 0)
                   .map((p) => {
                     const unitPrice = getDynamicUnitPrice(p.id, sale.ownership, saleArrangement, liveProducts);
+                    const label =
+                      p.containerType && p.name.toLowerCase().includes(String(p.containerType).toLowerCase())
+                        ? p.name
+                        : `${p.name}${p.containerType ? ` · ${p.containerType}` : ''}`;
                     return (
                       <div key={p.id}>
-                        <span>{p.name} · {p.containerType || p.shape} × {sale.quantities[p.id]}</span>
+                        <span>{label} × {sale.quantities[p.id]}</span>
                         <b className="tnum">{formatMoney(sale.quantities[p.id] * unitPrice)}</b>
                       </div>
                     );
                   })}
+                {saleCustomRefills.map((item, idx) => {
+                  const desc = describeCustomRefillItem(item);
+                  return (
+                    <div key={`${item.sizeId}-${item.customCapacityLiters}-${idx}`}>
+                      <span>{desc.compactSummary}</span>
+                      <b className="tnum">{formatMoney(item.lineTotal)}</b>
+                    </div>
+                  );
+                })}
                 {saleDeliveryFee > 0 && selectedQty > 0 && (
                   <div><span>Delivery Fee (Distant Subdivision)</span><b className="tnum">{formatMoney(saleDeliveryFee)}</b></div>
                 )}
@@ -1629,8 +1832,11 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                   <FiSave /> {savingSale ? 'Saving…' : isWalkInSale ? 'Complete Walk-in Sale' : isCounterDropoffDelivery ? 'Queue Drop-off for Delivery' : 'Save & Queue Order'}
                 </button>
               </div>
+              </>
+              )}
             </>
-          )}
+            );
+          })()}
 
           {page === 'orders' && (
             <>
@@ -2018,7 +2224,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
           )}
 
           {!isOwner && page === 'reports' && (
-            <SalesReports orders={orders} expenses={expenses} setExpenses={setExpenses} onNotice={setNotification} />
+            <SalesReports orders={orders} expenses={expenses} setExpenses={setExpenses} onNotice={setNotification} onRefresh={syncFromBackend} />
           )}
 
           {page === 'notifications' && (
@@ -2042,7 +2248,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
               />
               <div className="mgmt-more">
                 {managerModules
-                  .filter(([id]) => !['dashboard', 'pos', 'queue'].includes(id))
+                  .filter(([id]) => !['dashboard', 'orders', 'queue', 'reports'].includes(id) && (id !== 'pos' || canManagerPos))
                   .map(([id, label, Icon]) => (
                     <button type="button" key={id} onClick={() => go(id)}>
                       <Icon />
@@ -2072,13 +2278,30 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
 
       <nav className={'mgmt-bottom' + (bottomNavVisible ? '' : ' is-hidden')} aria-label="Primary management navigation">
         {(isOwner
-          ? [['dashboard', 'Home', FiHome], ['reports', 'Reports', FiBarChart2], ['employees', 'Employees', FiUsers], ['more', 'More', FiMenu]]
-          : [['dashboard', 'Home', FiHome], ['pos', 'POS', FiMonitor], ['queue', 'Queue', FiClipboard], ['more', 'More', FiMenu]]
+          ? [
+              ['dashboard', 'Home', FiHome],
+              ['reports', 'Reports', FiBarChart2],
+              ['orders', 'Monitoring', FiClipboard],
+              ['more', 'More', FiMenu]
+            ]
+          : [
+              ['dashboard', 'Home', FiHome],
+              ['orders', 'Orders', FiClipboard],
+              ['queue', 'Operations', FiTruck],
+              ['reports', 'Reports', FiBarChart2],
+              ['more', 'More', FiMenu]
+            ]
         ).map(([id, label, Icon]) => (
           <button
             type="button"
             key={id}
-            className={page === id || (id === 'more' && !['dashboard', 'pos', 'queue', ...(isOwner ? ['reports', 'employees'] : [])].includes(page)) ? 'active' : ''}
+            className={
+              page === id ||
+              (id === 'more' &&
+                !(isOwner ? ['dashboard', 'reports', 'orders'] : ['dashboard', 'orders', 'queue', 'reports']).includes(page))
+                ? 'active'
+                : ''
+            }
             onClick={() => go(id)}
           >
             <Icon />
@@ -2210,25 +2433,27 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
 
       <UnifiedOrderDetailModal
         order={current}
+        readOnly={isOwner}
         personnelOptions={employeesWithAvatars
           .filter((employee) => ['staff', 'delivery'].includes(String(employee.role || employee.primaryRole || '').toLowerCase())
             && (employee.active === true || String(employee.status || '').toLowerCase() === 'active'))
           .map((employee) => employee.fullName || employee.name)
           .filter(Boolean)}
-        actorName={displayName || (isOwner ? 'Owner / Admin' : 'Manager')}
+        actorName={displayName || (isOwner ? 'Admin' : 'Manager')}
         actorRole={isOwner ? 'owner' : 'manager'}
         isDemo={isDemo}
         onClose={() => setSelected(null)}
-        onSave={handleSaveOrderDetails}
-        onMarkPaid={current && !isDigitalPaymentMethod(current.paymentMethod) ? async (order) => {
+        onSave={isOwner ? undefined : handleSaveOrderDetails}
+        onMarkPaid={!isOwner && current && !isDigitalPaymentMethod(current.paymentMethod) ? async (order) => {
           try {
             await applyPayment(order);
           } catch (err) {
             setNotification(err.message);
           }
         } : undefined}
-        onCancelOrder={async (ord, reason, note) => {
-          const actorLabel = isOwner ? 'Owner / Admin' : 'Manager';
+        onRecordPartialPayment={isOwner ? undefined : handleRecordPartialPayment}
+        onCancelOrder={isOwner ? undefined : async (ord, reason, note) => {
+          const actorLabel = displayName || 'Manager';
           const nowIso = new Date().toISOString();
           const mergedNotes = buildCancellationNote(ord.notes, reason, note, actorLabel);
           await changeOrder(ord.id, {

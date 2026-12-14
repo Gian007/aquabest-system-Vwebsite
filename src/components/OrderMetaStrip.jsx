@@ -29,10 +29,20 @@ export default function OrderMetaStrip({
   const methodLabel = formatPaymentMethodLabel(order.paymentMethod || order.method || 'Cash');
   const steps = showProcessTrail ? getOrderProcessSteps(order) : [];
   const cancelMeta = showCancelMeta ? parseCancellationMeta(order) : null;
+  const isRush = Boolean(order.isRush || order.is_rush);
 
   return (
     <div className={'ab-meta-strip' + (compact ? ' is-compact' : '')}>
       <div className="ab-meta-row">
+        {isRush && (
+          <span
+            className="ab-pay-pill is-unpaid"
+            style={{ background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca', fontWeight: 800 }}
+            title="Rush priority order"
+          >
+            RUSH
+          </span>
+        )}
         {ref && (
           <span className="ab-ref-pill tnum" title={`Order Reference ${ref}`}>
             Ref {ref}

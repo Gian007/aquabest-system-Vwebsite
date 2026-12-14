@@ -8,6 +8,14 @@ import {
 import logo from '../assets/AquaBest logo.png';
 import { usePersonalProfile } from '../hooks/usePersonalProfile.js';
 import { isWalkInOrder } from '../utils/orderOrigin.js';
+import { sortOperationalQueueWithRushFairness } from '../utils/rushQueuePriority.js';
+import {
+  canOperatePos,
+  loadEmployeePermissionsMap,
+  loadLocalEmployeePermissionsMap,
+  resolveEmployeePermissions,
+  subscribeEmployeePermissions
+} from '../services/rbacPermissionsService.js';
 import ManagementHeaderActions from './ManagementHeaderActions.jsx';
 import StaffPOS, { initialStaffSale } from './StaffPOS.jsx';
 import { deliveryQuoteKey } from '../services/deliveryFeeService.js';
@@ -215,8 +223,8 @@ const labels = {
   collectionClaimed: 'Collection Claimed',
   collectionTransit: 'Returning to Station',
   manager_review: 'Pending Manager Verification',
-  pending: 'Pending Refill',
-  refilling: 'Refill Claimed',
+  pending: 'Pending Preparation',
+  refilling: 'Preparing',
   ready: 'Ready for Delivery',
   pickup: 'Ready for Pickup',
   delivery: 'Delivery Claimed',
@@ -628,7 +636,11 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
       return;
     }
     const entries = Object.entries(sale.quantities).filter(([, q]) => Number(q) > 0);
-    if (!entries.length || savingSale) return;
+    const customItems =
+      sale.ownership === 'own' && Array.isArray(sale.customRefills)
+        ? sale.customRefills.filter((it) => Number(it?.quantity) > 0 && Number(it?.customCapacityLiters) > 0)
+        : [];
+    if ((!entries.length && !customItems.length) || savingSale) return;
 
     const isWalkInSource = sale.source === 'Walk-in';
     const isInstantWalkIn = isWalkInSource && (!sale.service || sale.service === 'Walk-in');
@@ -658,13 +670,19 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     }
 
     const arrangement = sale.ownership === 'sold' ? 'purchase' : sale.ownership === 'lent' ? 'returnable' : 'refill';
-    const itemList = entries.map(([sizeId, quantity]) => ({
-      sizeId,
-      quantity: Number(quantity),
-      unitPrice: getDynamicUnitPrice(sizeId, sale.ownership, arrangement, liveProducts)
-    }));
-    const totalQty = itemList.reduce((sum, it) => sum + it.quantity, 0);
-    const itemsSubtotal = itemList.reduce((sum, it) => sum + it.quantity * it.unitPrice, 0);
+    const itemList = [
+      ...entries.map(([sizeId, quantity]) => ({
+        sizeId,
+        quantity: Number(quantity),
+        unitPrice: getDynamicUnitPrice(sizeId, sale.ownership, arrangement, liveProducts)
+      })),
+      ...customItems
+    ];
+    const totalQty = itemList.reduce((sum, it) => sum + Number(it.quantity || 0), 0);
+    const itemsSubtotal = itemList.reduce(
+      (sum, it) => sum + (it.lineTotal != null ? Number(it.lineTotal) : Number(it.quantity) * Number(it.unitPrice)),
+      0
+    );
     const deliveryFee = isInstantWalkIn || isCounterDropoffPickup || sale.service === 'Drop-off for Later Pickup' ? 0 : Math.max(0, Number(sale.deliveryFee) || 0);
     const amount = itemsSubtotal + deliveryFee;
     const createdAtISO = new Date().toISOString();
@@ -779,10 +797,10 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
         const targetQueueLabel = collectionRequired
           ? 'Operations Queue — Pending Collection'
           : isCounterDropoffDelivery
-            ? 'Operations Queue — Pending Refill (Counter Drop-off for Delivery)'
+            ? 'Operations Queue — Pending Preparation (Counter Drop-off for Delivery)'
             : isCounterDropoffPickup
-              ? 'Operations Queue — Pending Refill (Counter Drop-off for Pickup)'
-              : 'Operations Queue — Pending Refill';
+              ? 'Operations Queue — Pending Preparation (Counter Drop-off for Pickup)'
+              : 'Operations Queue — Pending Preparation';
         setLastCompletedSale({
           id: orderId,
           customer: queuedRecord.customer,
@@ -792,7 +810,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
           headline: isCounterDropoffDelivery ? 'Counter Drop-off Queued for Delivery' : 'Order Added to Operations Queue',
           destinationLabel: targetQueueLabel,
           primaryTarget: collectionRequired ? 'queue:collection' : 'queue:refill',
-          primaryButtonLabel: collectionRequired ? 'Open Collection Queue' : 'Open Refill Queue'
+          primaryButtonLabel: collectionRequired ? 'Open Collection Queue' : 'Open Preparation Queue'
         });
         setSale(initialStaffSale());
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -972,7 +990,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
         { stage: 'pending', claimedBy: null, receivedAtStation: now(), stationReceivedQty: qtyVal, containerCondition: collectionCondition },
         syncRes?.queued
           ? `Station receipt recorded — queued for sync${syncRes.error ? ` (${syncRes.error})` : ' on reconnect'}.`
-          : 'Customer-owned containers received at station. Moved to Refill Queue.'
+          : 'Customer-owned containers received at station. Moved to Preparation Queue.'
       );
     }
     setCollectionForm(null);
@@ -986,7 +1004,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     }
     const targetOrder = orders.find((o) => o.id === id);
     if (!targetOrder || !(await acknowledgeClaim([id], 'refill'))) return;
-    update([id], { stage: 'refilling', claimedBy: currentStaffId, refillClaimedAt: now(), refillClaimedAtMS: Date.now() }, 'Refill task added to My Tasks (15m reminder active).');
+    update([id], { stage: 'refilling', claimedBy: currentStaffId, refillClaimedAt: now(), refillClaimedAtMS: Date.now() }, 'Preparation task started and added to My Tasks (15m reminder active).');
     triggerHaptic('medium');
     if (targetOrder) {
       scheduleRefillOverdueWarning(targetOrder, 15, (warnMsg) => {
@@ -1034,8 +1052,8 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
       [id],
       { stage: o.service === 'Pickup' ? 'pickup' : 'ready', claimedBy: null, refilledBy: currentStaffId, refillCompletedAt: now(), refillCompletedAtISO: new Date().toISOString() },
       res?.queued
-        ? `Refill ${id} queued for auto-merge${res.error ? ` (${res.error})` : ' on reconnect'}.`
-        : `Refill completed. Order moved to ${o.service === 'Pickup' ? 'Pickup' : 'Delivery'} queue.`
+        ? `Preparation ${id} queued for auto-merge${res.error ? ` (${res.error})` : ' on reconnect'}.`
+        : `Preparation completed. Order moved to ${o.service === 'Pickup' ? 'Pickup' : 'Delivery'} queue.`
     );
   };
   const claimDelivery = async () => {
@@ -1369,18 +1387,48 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
   const stageGroup = (o) =>
     ['collectionClaimed', 'refilling', 'delivery'].includes(o.stage) ? 'claimed' : ['collectionTransit', 'out'].includes(o.stage) ? 'progress' : 'waiting';
 
+  const [staffPermMap, setStaffPermMap] = useState(() => loadLocalEmployeePermissionsMap());
+  useEffect(() => {
+    let active = true;
+    loadEmployeePermissionsMap().then((loaded) => {
+      if (active && loaded) setStaffPermMap(loaded);
+    });
+    const unsub = subscribeEmployeePermissions((nextMap) => {
+      if (active && nextMap) setStaffPermMap(nextMap);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+  const staffPermissions = useMemo(
+    () =>
+      resolveEmployeePermissions({
+        role: 'staff',
+        employeeId: staffSession?.employeeId || '',
+        userId: currentUserId,
+        email: staffSession?.email || account.profile?.email || '',
+        permissionsMap: staffPermMap
+      }),
+    [staffSession?.employeeId, currentUserId, staffSession?.email, account.profile?.email, staffPermMap]
+  );
+  const canStaffPos = canOperatePos('staff', staffPermissions);
+
   const filtered = useMemo(
     () =>
-      list
-        .filter(
+      sortOperationalQueueWithRushFairness(
+        list.filter(
           (o) =>
             matchesOrderSearch(o, search) &&
             (page === 'history' ||
               stageFilter === 'all' ||
               (stageFilter === 'overdue' ? elapsed(o, clock).mins > 15 : stageGroup(o) === stageFilter))
-        )
-        .slice()
-        .sort((a, b) => (sortOrder === 'oldest' ? elapsed(b, clock).mins - elapsed(a, clock).mins : elapsed(a, clock).mins - elapsed(b, clock).mins)),
+        ),
+        {
+          nowMs: clock,
+          standardDirection: sortOrder === 'oldest' ? 'oldest' : 'newest'
+        }
+      ),
     [list, search, clock, sortOrder, stageFilter, page]
   );
 
@@ -1419,7 +1467,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     ) : o.stage === 'collectionTransit' ? (
       <button type="button" className="staffapp-primary" onClick={() => openCollection(o, 'station')}>Received at Station</button>
     ) : o.stage === 'refilling' ? (
-      <button type="button" className="staffapp-primary" onClick={() => completeRefill(o.id)}>Complete Refill</button>
+      <button type="button" className="staffapp-primary" onClick={() => completeRefill(o.id)}>Mark as Prepared</button>
     ) : o.stage === 'delivery' ? (
       <button type="button" className="staffapp-primary" onClick={() => startDelivery(o.id)}>Out for Delivery</button>
     ) : o.stage === 'out' ? (
@@ -1432,13 +1480,13 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     ? [
       { id: 'all', label: 'All Active', count: mine.length, icon: FiClipboard },
       { id: 'collection', label: 'Collect', count: myCollection, icon: FiPackage },
-      { id: 'refill', label: 'Refill', count: myRefill, icon: FiDroplet },
+      { id: 'refill', label: 'Preparation', count: myRefill, icon: FiDroplet },
       { id: 'delivery', label: 'Delivery', count: myDelivery, icon: FiTruck }
     ]
     : [
       { id: 'all', label: 'All', count: count.all, icon: FiClipboard },
       { id: 'collection', label: 'Collect', count: count.collection, icon: FiPackage },
-      { id: 'refill', label: 'Refill', count: count.refill, icon: FiDroplet },
+      { id: 'refill', label: 'Preparation', count: count.refill, icon: FiDroplet },
       { id: 'delivery', label: 'Delivery', count: count.delivery, icon: FiTruck },
       { id: 'pickup', label: 'Drop-off Pickup', count: count.pickup, icon: FiCheckCircle }
     ];
@@ -1748,7 +1796,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
           {page === 'home' && (
             <>
               <div className="staffapp-stats">
-                <button type="button" onClick={() => { show('queue'); setTab('refill'); }}><FiDroplet /><b className="tnum">{count.refill}</b><small>Pending Refill <FiArrowRight aria-hidden="true" /></small></button>
+                <button type="button" onClick={() => { show('queue'); setTab('refill'); }}><FiDroplet /><b className="tnum">{count.refill}</b><small>Pending Preparation <FiArrowRight aria-hidden="true" /></small></button>
                 <button type="button" onClick={() => { show('queue'); setTab('delivery'); }}><FiTruck /><b className="tnum">{count.delivery}</b><small>Ready Delivery <FiArrowRight aria-hidden="true" /></small></button>
                 <button type="button" onClick={() => { show('queue'); setTab('pickup'); }}><FiCheckCircle /><b className="tnum">{count.pickup}</b><small>Drop-off Pickup <FiArrowRight aria-hidden="true" /></small></button>
                 <button type="button" onClick={() => show('tasks')}><FiClipboard /><b className="tnum">{mine.length}</b><small>My Tasks <FiArrowRight aria-hidden="true" /></small></button>
@@ -1794,7 +1842,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                                 : nextActive.stage === 'collectionTransit'
                                   ? 'Received at Station'
                                   : nextActive.stage === 'refilling'
-                                    ? 'Complete Refill'
+                                    ? 'Mark as Prepared'
                                     : nextActive.stage === 'delivery'
                                       ? 'Out for Delivery'
                                       : 'Confirm Delivery'}
@@ -1850,7 +1898,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                                 <span className="staffapp-next-heading">
                                   <strong className="ab-order-title" title={`${o.id} · ${o.customer}`}>{formatOrderTitle(o.customer, o.id)}</strong>
                                   <span className={'staffapp-next-type staffapp-next-type-' + categoryOf(o)}>
-                                    {o.stage === 'collection' ? 'Collect' : o.stage === 'pending' ? 'Refill' : 'Delivery'}
+                                    {o.stage === 'collection' ? 'Collect' : o.stage === 'pending' ? 'Preparation' : 'Delivery'}
                                   </span>
                                 </span>
                                 {o.gallonLabel && (
@@ -1864,7 +1912,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                                 type="button"
                                 disabled={!online}
                                 title={!online ? 'Offline Mode: Shared queues are read-only' : undefined}
-                                aria-label={`Claim ${o.stage === 'collection' ? 'collection' : o.stage === 'pending' ? 'refill' : 'delivery'} for ${o.id}`}
+                                aria-label={`Claim ${o.stage === 'collection' ? 'collection' : o.stage === 'pending' ? 'preparation' : 'delivery'} for ${o.id}`}
                                 onClick={() => {
                                   if (!online) return;
                                   if (o.stage === 'collection') {
@@ -1876,11 +1924,11 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                                   }
                                 }}
                               >
-                                {!online ? 'Read-Only (Offline)' : o.stage === 'collection' ? 'Claim Collect' : o.stage === 'pending' ? 'Claim Refill' : 'Claim Delivery'}
+                                {!online ? 'Read-Only (Offline)' : o.stage === 'collection' ? 'Claim Collect' : o.stage === 'pending' ? 'Claim & Start Preparation' : 'Claim Delivery'}
                               </button>
                             </div>
                           ))}
-                        {![...collection, ...pending, ...ready].length && <p className="mgmt-sub">No unclaimed refill or delivery orders.</p>}
+                        {![...collection, ...pending, ...ready].length && <p className="mgmt-sub">No unclaimed preparation or delivery tasks.</p>}
                       </section>
                     ) : (
                       <section className="staffapp-panel staffapp-widget staffapp-widget-shift" key={w.id}>
@@ -2088,7 +2136,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                             {!online ? 'Offline (Read-Only)' : 'Confirm Order'}
                           </button>
                         )}
-                        {page === 'queue' && o.stage === 'pending' && <button type="button" className="staffapp-primary" disabled={!online} onClick={() => claimRefill(o.id)}>{!online ? 'Offline (Read-Only)' : 'Claim Refill'}</button>}
+                        {page === 'queue' && o.stage === 'pending' && <button type="button" className="staffapp-primary" disabled={!online} onClick={() => claimRefill(o.id)}>{!online ? 'Offline (Read-Only)' : 'Claim & Start Preparation'}</button>}
                         {page === 'queue' && o.stage === 'pickup' && <button type="button" className="staffapp-primary" disabled={!online} onClick={() => completePickup(o.id)}>{!online ? 'Offline (Read-Only)' : 'Confirm Pickup'}</button>}
                         {page === 'queue' && o.stage === 'ready' && (
                           <button type="button" className="staffapp-primary" disabled={!online} onClick={() => setSelected((p) => (p.includes(o.id) ? p.filter((id) => id !== o.id) : [...p, o.id]))}>
@@ -2116,25 +2164,35 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
           )}
 
           {page === 'pos' && (
-            <StaffPOS
-              sale={sale}
-              products={liveProducts}
-              onChange={setSale}
-              onSave={saveSale}
-              onClear={() => setSale(initialStaffSale())}
-              saving={savingSale}
-              online={online}
-              lastCompletedSale={lastCompletedSale}
-              onOpenDestination={jumpToPosDestination}
-              onViewReceipt={setReceiptOrder}
-              onDismissLastSale={() => setLastCompletedSale(null)}
-            />
+            canStaffPos ? (
+              <StaffPOS
+                sale={sale}
+                products={liveProducts}
+                onChange={setSale}
+                onSave={saveSale}
+                onClear={() => setSale(initialStaffSale())}
+                saving={savingSale}
+                online={online}
+                lastCompletedSale={lastCompletedSale}
+                onOpenDestination={jumpToPosDestination}
+                onViewReceipt={setReceiptOrder}
+                onDismissLastSale={() => setLastCompletedSale(null)}
+              />
+            ) : (
+              <section className="staffapp-panel" role="status">
+                <strong>POS Permission Required</strong>
+                <p className="mgmt-sub" style={{ marginTop: 6 }}>
+                  POS / Cashier Operations (<code>can_pos</code>) is not enabled for this Staff account. Ask an Admin to enable it under Employees &amp; Permissions if you operate the station counter.
+                </p>
+              </section>
+            )
           )}
 
           {page === 'customers' && <CustomerDirectory customers={customers} orders={orders} lentAssets={lentAssets} readOnly />}
 
           {page === 'more' && (
             <div className="staffapp-more">
+              <button type="button" onClick={() => show('queue')}><FiDroplet /> <span><strong>Operations Queue</strong><small>Open preparation, collection &amp; delivery tasks</small></span></button>
               <button type="button" onClick={() => show('customers')}><FiUsers /> <span><strong>Customers &amp; Borrowed Bottles</strong><small>Customer profiles, order history &amp; Bottle IDs</small></span></button>
               <button type="button" onClick={() => show('settings')}><FiSettings /> <span><strong>Customize Dashboard</strong><small>Widgets and Quick POS items</small></span></button>
               <button type="button" onClick={() => show('history')}><FiActivity /> <span><strong>Completed History</strong><small>Walk-in receipts, pickups &amp; deliveries</small></span></button>
@@ -2306,8 +2364,13 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
       </div>
 
       <nav className={'staffapp-bottom' + (bottomNavVisible ? '' : ' is-hidden')} aria-label="Staff navigation">
-        {[['home', 'Home', FiHome], ['queue', 'Queues', FiDroplet], ['tasks', 'My Tasks', FiClipboard], ['pos', 'POS', FiShoppingCart], ['more', 'More', FiMenu]].map(([id, label, Icon]) => (
-          <button type="button" key={id} className={page === id || (id === 'more' && ['settings', 'history', 'notifications', 'customers'].includes(page)) ? 'active' : ''} onClick={() => show(id)}>
+        {[
+          ['home', 'Home', FiHome],
+          ['tasks', 'My Tasks', FiClipboard],
+          ...(canStaffPos ? [['pos', 'POS', FiShoppingCart]] : [['queue', 'Queues', FiDroplet]]),
+          ['more', 'More', FiMenu]
+        ].map(([id, label, Icon]) => (
+          <button type="button" key={id} className={page === id || (id === 'more' && ['settings', 'history', 'notifications', 'customers', ...(canStaffPos ? ['queue'] : [])].includes(page)) ? 'active' : ''} onClick={() => show(id)}>
             <span className="staffapp-nav-icon">
               <Icon />
               {id === 'tasks' && mine.length > 0 && <em>{compactCount(mine.length)}</em>}

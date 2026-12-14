@@ -16,6 +16,8 @@ import {
   inferWaterType
 } from '../../data/officialProductCatalog.js';
 import { deduplicateCatalogProducts, getDynamicUnitPrice } from '../../services/productCatalogService.js';
+import CustomRefillSelectorCard from '../../components/CustomRefillSelectorCard.jsx';
+import { describeCustomRefillItem } from '../../services/customRefillService.js';
 import '../../components/orderMetaBadges.css';
 
 export default function OrderWaterStep1({ draft, updateDraft, onSaveDraft, onNext, products = null }) {
@@ -25,12 +27,17 @@ export default function OrderWaterStep1({ draft, updateDraft, onSaveDraft, onNex
     [products]
   );
   const arrangement = draft.ownership === 'sold' ? 'purchase' : draft.ownership === 'lent' ? 'returnable' : 'refill';
-  const total = countBottles(draft.quantities);
+  const customRefills = draft.ownership === 'own' && Array.isArray(draft.customRefills) ? draft.customRefills : [];
+  const customQty = customRefills.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+  const customSubtotal = Math.round(customRefills.reduce((sum, item) => sum + (Number(item.lineTotal) || 0) * 100, 0)) / 100;
+  const total = countBottles(draft.quantities) + customQty;
   const pickedItems = catalog.filter((item) => (draft.quantities[item.id] || 0) > 0);
-  const totalAmount = pickedItems.reduce(
-    (sum, item) => sum + (Number(draft.quantities[item.id]) || 0) * getDynamicUnitPrice(item.id, draft.ownership, arrangement, catalog),
-    0
-  );
+  const totalAmount =
+    pickedItems.reduce(
+      (sum, item) => sum + (Number(draft.quantities[item.id]) || 0) * getDynamicUnitPrice(item.id, draft.ownership, arrangement, catalog),
+      0
+    ) + customSubtotal;
+  const hasSelectedItems = pickedItems.length > 0 || customRefills.length > 0;
   const isPurchase = draft.ownership === 'sold';
 
   const qtyByWaterType = useMemo(() => {
@@ -70,7 +77,13 @@ export default function OrderWaterStep1({ draft, updateDraft, onSaveDraft, onNex
   const chooseOwnership = (ownership) => {
     const nextArrangement = ownership === 'sold' ? 'purchase' : ownership === 'lent' ? 'returnable' : 'refill';
     const nextService = ownership === 'own' ? 'pickup-return' : 'delivery';
-    updateDraft({ ownership, arrangement: nextArrangement, service: nextService });
+    updateDraft({
+      ownership,
+      arrangement: nextArrangement,
+      service: nextService,
+      // Switching away from Own Bottle immediately clears custom-size refill selections
+      ...(ownership !== 'own' ? { customRefills: [] } : {})
+    });
   };
 
   const availableServices = serviceOptions[draft.ownership] || serviceOptions.own;
@@ -100,6 +113,13 @@ export default function OrderWaterStep1({ draft, updateDraft, onSaveDraft, onNex
             </button>
           ))}
         </div>
+
+        <CustomRefillSelectorCard
+          ownership={draft.ownership}
+          items={customRefills}
+          idPrefix="customer-custom-refill"
+          onChange={(nextCustom) => updateDraft({ customRefills: nextCustom })}
+        />
       </div>
 
       <div className="order-panel">
@@ -197,6 +217,13 @@ export default function OrderWaterStep1({ draft, updateDraft, onSaveDraft, onNex
             );
           })}
         </div>
+
+        <CustomRefillSelectorCard
+          ownership={draft.ownership}
+          items={customRefills}
+          idPrefix="customer-custom-refill"
+          onChange={(nextCustom) => updateDraft({ customRefills: nextCustom })}
+        />
       </div>
 
       <div className="order-panel">
@@ -219,6 +246,13 @@ export default function OrderWaterStep1({ draft, updateDraft, onSaveDraft, onNex
             </button>
           ))}
         </div>
+
+        <CustomRefillSelectorCard
+          ownership={draft.ownership}
+          items={customRefills}
+          idPrefix="customer-custom-refill"
+          onChange={(nextCustom) => updateDraft({ customRefills: nextCustom })}
+        />
       </div>
 
       <div className="order-mini-summary">
@@ -237,6 +271,15 @@ export default function OrderWaterStep1({ draft, updateDraft, onSaveDraft, onNex
             </p>
           );
         })}
+        {customRefills.map((item, idx) => {
+          const desc = describeCustomRefillItem(item);
+          return (
+            <p key={`${item.sizeId}-${item.customCapacityLiters}-${idx}`}>
+              <span>{desc.compactSummary}</span>
+              <b className="tabular-money">{formatCustomerMoney(item.lineTotal)}</b>
+            </p>
+          );
+        })}
         {total > 0 ? (
           <div className="order-mini-total">
             <span>Subtotal</span>
@@ -252,13 +295,13 @@ export default function OrderWaterStep1({ draft, updateDraft, onSaveDraft, onNex
           <button
             type="button"
             className="ab-save-draft-btn"
-            disabled={total === 0 || pickedItems.length === 0}
+            disabled={total === 0 || !hasSelectedItems}
             onClick={onSaveDraft}
           >
             <FiBookmark size={15} aria-hidden="true" /> Save Draft
           </button>
         )}
-        <button type="button" disabled={total === 0 || pickedItems.length === 0} className="btn order-primary" onClick={onNext}>
+        <button type="button" disabled={total === 0 || !hasSelectedItems} className="btn order-primary" onClick={onNext}>
           Continue to Order Details <FiArrowRight />
         </button>
       </div>

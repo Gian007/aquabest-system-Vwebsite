@@ -75,9 +75,9 @@ export const CUSTOMER_PAYMENT_METHODS = Object.freeze([
     id: 'Cash',
     key: 'cash',
     labelDelivery: 'Cash on Delivery (COD)',
-    labelPickup: 'Cash at Station',
-    detailDelivery: 'Pay directly in cash to the delivery rider upon handover.',
-    detailPickup: 'Pay directly in cash at the AquaBest counter.',
+    labelPickup: 'Pay Upon Pickup (Cash)',
+    detailDelivery: 'Pay remaining balance in cash to the delivery rider upon handover.',
+    detailPickup: 'Pay directly at the AquaBest Milan Residenze counter upon pickup.',
     requiresReference: false
   },
   {

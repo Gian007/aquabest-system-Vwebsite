@@ -1,5 +1,7 @@
 import { DEMO_PRODUCTS, getCatalogUnitCost, resolveProduct } from '../data/managerDemo.js';
 import { getPeriodRange, filterByDateRange } from './reportDateUtils.js';
+import { computeOrderPaymentSummary } from './paymentBalance.js';
+import { describeCustomRefillItem, isCustomRefillItem } from '../services/customRefillService.js';
 import { getPeriodLabel, getPeriodFilename } from './dateUtils.js';
 
 const amountOf = record => {
@@ -151,6 +153,16 @@ function createProductBreakdown(records) {
     (Array.isArray(order.items) ? order.items : []).forEach(item => {
       const quantity = Number(item.quantity);
       if (!item.sizeId || !Number.isFinite(quantity) || quantity <= 0) return;
+      if (isCustomRefillItem(item)) {
+        const desc = describeCustomRefillItem(item);
+        const canonical = item.sizeId;
+        if (!products.has(canonical)) {
+          products.set(canonical, { id: canonical, label: desc.title, name: desc.title });
+        }
+        quantities[canonical] = (quantities[canonical] || 0) + quantity;
+        totalQuantity += quantity;
+        return;
+      }
       const canonical = resolveProduct(item.sizeId)?.id || item.sizeId;
       if (!products.has(canonical)) {
         const label = item.product_name_snapshot || canonical;
@@ -192,9 +204,16 @@ export function buildSalesReportData({
   const activePeriodOrders = periodOrders.filter(order => !isCancelled(order));
   const completedPeriodOrders = activePeriodOrders.filter(isCompleted);
   const cancelledOrders = periodOrders.filter(isCancelled);
-  const paidOrders = activePeriodOrders.filter(isPaid);
-  const unpaidOrders = activePeriodOrders.filter(isUnpaid);
-  const unknownPaymentOrders = activePeriodOrders.filter(order => !isPaid(order) && !isUnpaid(order));
+  const paidOrders = activePeriodOrders.filter(order => computeOrderPaymentSummary(order).isFullyPaid);
+  const partialOrders = activePeriodOrders.filter(order => computeOrderPaymentSummary(order).isPartiallyPaid);
+  const unpaidOrders = activePeriodOrders.filter(order => {
+    const s = computeOrderPaymentSummary(order);
+    return !s.isFullyPaid && !s.isPartiallyPaid && isUnpaid(order);
+  });
+  const unknownPaymentOrders = activePeriodOrders.filter(order => {
+    const s = computeOrderPaymentSummary(order);
+    return !s.isFullyPaid && !s.isPartiallyPaid && !isUnpaid(order);
+  });
 
   const activePeriodExpenses = periodExpenses.filter(expense => expense.active !== false);
   const paidExpenseRecords = activePeriodExpenses.filter(isPaid);
@@ -203,10 +222,46 @@ export function buildSalesReportData({
 
   const grossSales = sumAmounts(activePeriodOrders);
   const completedSales = sumAmounts(completedPeriodOrders);
-  const verifiedCollected = sumAmounts(paidOrders);
-  const verifiedCollectedCompleted = sumAmounts(completedPeriodOrders.filter(isPaid));
-  const unpaidCompletedSales = sumAmounts(completedPeriodOrders.filter(isUnpaid));
-  const outstandingBalance = sumAmounts(unpaidOrders);
+  const rushFeesTotal = Math.round(
+    activePeriodOrders.reduce(
+      (sum, o) => sum + Math.max(0, Number(o.rushFee ?? (o.rush_fee_cents != null ? Number(o.rush_fee_cents) / 100 : 0)) || 0) * 100,
+      0
+    )
+  ) / 100;
+  const deliveryFeesTotal = Math.round(
+    activePeriodOrders.reduce(
+      (sum, o) => sum + Math.max(0, Number(o.deliveryFee ?? (o.delivery_fee_cents != null ? Number(o.delivery_fee_cents) / 100 : 0)) || 0) * 100,
+      0
+    )
+  ) / 100;
+  const bottleDepositsTotal = Math.round(
+    activePeriodOrders.reduce(
+      (sum, o) => sum + Math.max(0, Number(o.bottleDeposit ?? (o.bottle_deposit_cents != null ? Number(o.bottle_deposit_cents) / 100 : 0)) || 0) * 100,
+      0
+    )
+  ) / 100;
+  const refundedOrders = periodOrders.filter((o) => computeOrderPaymentSummary(o).isRefunded);
+  const refundedTotal = sumAmounts(refundedOrders);
+  // Count ONLY verified paid totals (full payments + verified partial/down payments) — prevents duplicate counting
+  // Pending Verification orders are strictly excluded from verified collections!
+  const downPaymentsCollected = Math.round(
+    partialOrders.reduce((sum, o) => sum + computeOrderPaymentSummary(o).amountPaid * 100, 0)
+  ) / 100;
+  const verifiedCollected = Math.round(
+    (sumAmounts(paidOrders) + downPaymentsCollected) * 100
+  ) / 100;
+  const verifiedCollectedCompleted = Math.round(
+    completedPeriodOrders.reduce((sum, o) => sum + computeOrderPaymentSummary(o).amountPaid * 100, 0)
+  ) / 100;
+  const unpaidCompletedSales = Math.round(
+    completedPeriodOrders.reduce((sum, o) => sum + computeOrderPaymentSummary(o).remainingBalance * 100, 0)
+  ) / 100;
+  const partialRemainingBalance = Math.round(
+    partialOrders.reduce((sum, o) => sum + computeOrderPaymentSummary(o).remainingBalance * 100, 0)
+  ) / 100;
+  const outstandingBalance = Math.round(
+    (sumAmounts(unpaidOrders) + partialRemainingBalance) * 100
+  ) / 100;
   const unknownPaymentBalance = sumAmounts(unknownPaymentOrders);
 
   const recordedExpenses = sumAmounts(activePeriodExpenses);
@@ -237,18 +292,21 @@ export function buildSalesReportData({
   const productBreakdown = createProductBreakdown(activePeriodOrders);
   const areaBreakdown = createAreaBreakdown(activePeriodOrders);
 
-  const receivablesList = unpaidOrders.slice()
+  const receivablesList = [...partialOrders, ...unpaidOrders]
     .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
-    .map(order => ({
-      id: order.id || 'No Order ID',
-      customer: order.customer || 'Walk-in',
-      service: labelOf(order.service),
-      date: order.date || 'Unspecified',
-      amount: amountOf(order),
-      paid: 0,
-      balance: amountOf(order),
-      paymentStatus: 'Unpaid'
-    }));
+    .map(order => {
+      const bal = computeOrderPaymentSummary(order);
+      return {
+        id: order.id || 'No Order ID',
+        customer: order.customer || 'Walk-in',
+        service: labelOf(order.service),
+        date: order.date || 'Unspecified',
+        amount: bal.totalAmount,
+        paid: bal.amountPaid,
+        balance: bal.remainingBalance,
+        paymentStatus: bal.paymentStatus
+      };
+    });
 
   const transactionsList = periodOrders.slice()
     .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
@@ -277,7 +335,15 @@ export function buildSalesReportData({
     activePeriodExpenses,
     grossSales,
     completedSales,
+    rushFeesTotal,
+    deliveryFeesTotal,
+    bottleDepositsTotal,
+    refundedOrdersCount: refundedOrders.length,
+    refundedTotal,
     verifiedCollected,
+    downPaymentsCollected,
+    partialOrdersCount: partialOrders.length,
+    partialPaidOrderCount: partialOrders.length,
     verifiedCollectedCompleted,
     unpaidCompletedSales,
     outstandingBalance,

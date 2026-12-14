@@ -10,7 +10,7 @@ import {
 } from '../services/deliveryFeeService.js';
 import { getActiveStationLocation } from '../utils/stationMapConfig.js';
 
-export default function AdminDeliveryFeeCard({ actorName = 'Owner / Super Admin', onSaved }) {
+export default function AdminDeliveryFeeCard({ actorName = 'Admin', onSaved }) {
   const [savedConfig, setSavedConfig] = useState(() => loadLocalDeliveryFeeConfig());
   const [draft, setDraft] = useState(() => loadLocalDeliveryFeeConfig());
   const [saving, setSaving] = useState(false);
@@ -207,6 +207,120 @@ export default function AdminDeliveryFeeCard({ actorName = 'Owner / Super Admin'
             />
           </div>
         )}
+      </div>
+
+      {/* Rush Order Configuration (REV-04) */}
+      <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--a-line, #e2ebf5)' }}>
+        <div className="ab-switch-row">
+          <div>
+            <strong style={{ display: 'block', fontSize: 13.5, color: 'var(--a-navy)' }}>
+              Rush Orders Enabled ({draft.rush_order_enabled ? 'ON' : 'OFF'})
+            </strong>
+            <small className="mgmt-sub">
+              Allow customers to request priority Rush Order handling during checkout (subject to station capacity).
+            </small>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(draft.rush_order_enabled)}
+            aria-label="Toggle rush order availability"
+            className={'ab-switch-btn' + (draft.rush_order_enabled ? ' is-on' : '')}
+            onClick={() =>
+              setDraft((prev) => ({
+                ...prev,
+                rush_order_enabled: !prev.rush_order_enabled
+              }))
+            }
+          >
+            <span className="ab-switch-knob" />
+          </button>
+        </div>
+
+        {draft.rush_temporarily_paused && (
+          <div className="mgmt-notice" role="status" style={{ marginTop: 8, marginBottom: 4 }}>
+            <strong>Manager Operational Pause Active:</strong> Rush ordering is currently paused by {draft.rush_paused_by || 'Manager'} ({draft.rush_pause_reason || 'peak capacity'}). Manager can resume availability from Operations Queue.
+          </div>
+        )}
+
+        <div className="mgmt-formgrid" style={{ marginTop: 10 }}>
+          <div className="mgmt-field">
+            <label htmlFor="admin-rush-mode">Rush Fee Calculation Mode</label>
+            <select
+              id="admin-rush-mode"
+              disabled={!draft.rush_order_enabled}
+              value={draft.rush_order_fee_mode || 'percent'}
+              onChange={(e) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  rush_order_fee_mode: e.target.value
+                }))
+              }
+            >
+              <option value="percent">Percentage of Product Subtotal (Default 10%)</option>
+              <option value="fixed">Fixed Flat Surcharge (₱)</option>
+            </select>
+            <small className="mgmt-sub">Calculated on product subtotal only (excludes delivery fees and refundable bottle deposits).</small>
+          </div>
+          {(draft.rush_order_fee_mode || 'percent') === 'percent' ? (
+            <div className="mgmt-field">
+              <label htmlFor="admin-rush-percent">Rush Order Fee Percentage (%)</label>
+              <input
+                id="admin-rush-percent"
+                type="number"
+                min="0"
+                max="100"
+                step="0.5"
+                disabled={!draft.rush_order_enabled}
+                value={draft.rush_order_percent ?? 10}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    rush_order_percent: e.target.value
+                  }))
+                }
+              />
+              <small className="mgmt-sub">Initial proposed rate: 10% of product subtotal. Historical orders retain their recorded fee.</small>
+            </div>
+          ) : (
+            <div className="mgmt-field">
+              <label htmlFor="admin-rush-fee">Rush Order Flat Fee (₱)</label>
+              <input
+                id="admin-rush-fee"
+                type="number"
+                min="0"
+                max="1000"
+                step="1"
+                disabled={!draft.rush_order_enabled}
+                value={draft.rush_order_fee ?? 0}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    rush_order_fee: e.target.value
+                  }))
+                }
+              />
+              <small className="mgmt-sub">Enter an Admin-approved flat rush surcharge.</small>
+            </div>
+          )}
+          <div className="mgmt-field" style={{ gridColumn: '1 / -1' }}>
+            <label htmlFor="admin-rush-note">Rush Order Customer Notice</label>
+            <input
+              id="admin-rush-note"
+              type="text"
+              maxLength={240}
+              disabled={!draft.rush_order_enabled}
+              value={draft.rush_order_note || ''}
+              onChange={(e) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  rush_order_note: e.target.value
+                }))
+              }
+              placeholder="Priority queue handling ahead of waiting standard orders (no guaranteed delivery time)."
+            />
+          </div>
+        </div>
       </div>
 
       {/* Live Calculation Preview */}

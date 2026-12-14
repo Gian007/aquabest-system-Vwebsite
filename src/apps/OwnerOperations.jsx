@@ -34,6 +34,7 @@ import EmployeeDirectory from './EmployeeDirectory.jsx';
 import ProductCatalog from './ProductCatalog.jsx';
 import AdminStationPinEditor from '../components/AdminStationPinEditor.jsx';
 import AdminDeliveryFeeCard from '../components/AdminDeliveryFeeCard.jsx';
+import AdminLocationsConfigCard from '../components/AdminLocationsConfigCard.jsx';
 import AdminOrderVerificationCard from '../components/AdminOrderVerificationCard.jsx';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
 import SalesReports from './SalesReports.jsx';
@@ -144,7 +145,7 @@ export default function OwnerOperations({
  const record=async(description,meta={})=>{
   const entry=await managementDataAdapter.recordAuditEvent({
    description,
-   actorName:'Owner / Super Admin',
+   actorName:displayName||'Admin',
    actorRole:'owner',
    ...meta
   });
@@ -165,7 +166,7 @@ export default function OwnerOperations({
   if(savingSchedule)return;
   setSavingSchedule(true);
   try{
-   const saved=await managementDataAdapter.saveOperatingSchedule(draftSchedule,'Owner / Super Admin');
+   const saved=await managementDataAdapter.saveOperatingSchedule(draftSchedule,displayName||'Admin');
    setSchedule(saved);
    setDraftSchedule(saved);
    const refreshed=await managementDataAdapter.loadAuditLogs({orders,expenses,stockLog,employees});
@@ -854,8 +855,8 @@ export default function OwnerOperations({
   {demo}
  </div>}
 
- {page==='reports'&&<SalesReports orders={orders} expenses={expenses} setExpenses={setExpenses} onNotice={record} isOwner/>}
- {page==='employees'&&<EmployeeDirectory initialEmployees={employees} orders={orders} onEvent={record} onRefresh={onRefresh}/>}
+ {page==='reports'&&<SalesReports orders={orders} expenses={expenses} setExpenses={setExpenses} onNotice={record} onRefresh={onRefresh} isOwner/>}
+ {page==='employees'&&<EmployeeDirectory initialEmployees={employees} orders={orders} actorName={displayName||'Admin'} onEvent={record} onRefresh={onRefresh}/>}
  {page==='products'&&<ProductCatalog onEvent={record}/>}
  {page==='settings'&&<>
   <Title eyebrow="Configuration" title="Business Settings" description="Operating information, delivery fees, and Dashboard customization."/>
@@ -944,14 +945,18 @@ export default function OwnerOperations({
    <p className="mgmt-sub">Active Schedule: <strong>{scheduleSummary.fullSummary}</strong> · Low-stock threshold: {schedule.lowStock}</p>
   </div>
   <AdminDeliveryFeeCard
-    actorName="Owner / Super Admin"
+    actorName={displayName || 'Admin'}
+    onSaved={(msg) => onMessage(msg)}
+  />
+  <AdminLocationsConfigCard
+    actorName={displayName || 'Admin'}
     onSaved={(msg) => onMessage(msg)}
   />
   <AdminOrderVerificationCard
-    actorName="Owner / Super Admin"
+    actorName={displayName || 'Admin'}
     onSaved={(msg) => onMessage(msg)}
   />
-  <AdminStationPinEditor actorName="Owner / Super Admin" onSaved={(saved)=>onMessage(`Station map pin updated to ${saved.name} (${saved.latitude.toFixed(5)}, ${saved.longitude.toFixed(5)}).`)} />
+  <AdminStationPinEditor actorName={displayName || 'Admin'} onSaved={(saved)=>onMessage(`Station map pin updated to ${saved.name} (${saved.latitude.toFixed(5)}, ${saved.longitude.toFixed(5)}).`)} />
   {demo}
  </>}
  {page==='audit'&&(()=>{
@@ -1019,8 +1024,8 @@ export default function OwnerOperations({
   </>;
  })()}
  {page==='more'&&<>
-  <Title eyebrow="Admin access" title="All Modules" description="Operational views and business administration."/>
-  <div className="mgmt-more">{[[FiClipboard,'Operations Queue','queue','Operational task execution'],[FiUsers,'Customers','customers','Customer profiles, history & borrowed bottles'],[FiUsers,'Staff Monitoring','staff','Staff workload and activity'],[FiTruck,'Trips & Pickups','collections','Delivery trips and customer pickups'],[PesoIcon,'Cash Remittance','remittance','Verify COD cash handovers from staff'],[FiPackage,'Products & Services','products','Verified station pricing & catalog'],[FiClipboard,'Orders','orders','Order records and gallon label tracking'],[FiPackage,'Inventory & Bottles','inventory','Unique Bottle IDs, stock & bottle loans'],[FiCreditCard,'Payments','payments','Cash, GCash, BPI & BDO balances'],[FiSliders,'Payment Settings','payment-settings','Admin QR images & station bank accounts'],[FiUsers,'Employees & Access','employees','Three-role team directory'],[FiSettings,'Settings','settings','Business rules and dashboard customization'],[FiShield,'Audit Logs','audit','Administrative activity history'],[FiAlertTriangle,'Payment Verification','approvals','Review GCash and bank references']].map(([Icon,title,target,desc])=><button type="button" key={target} onClick={()=>go(target)}><Icon/><strong>{title}</strong><small>{desc}</small></button>)}</div>{demo}
+  <Title eyebrow="Admin monitoring &amp; configuration" title="All Admin Modules" description="Business monitoring, reports, accounts &amp; permissions, policies, and audit records. Operational POS and order execution require a separate Staff or Manager account."/>
+  <div className="mgmt-more">{[[FiBarChart2,'Sales Reports','reports','Revenue, verified collections, expenses &amp; PDF'],[FiClipboard,'Order Monitoring','orders','Read-only order records &amp; gallon tracking'],[FiTruck,'Delivery Monitoring','collections','Read-only trips, handover &amp; rider accountability'],[FiPackage,'Inventory &amp; Bottles','inventory','Bottle IDs, stock &amp; borrowed containers'],[FiUsers,'Customers','customers','Customer directory, history &amp; borrowed bottles'],[FiUsers,'Staff Monitoring','staff','Staff workload and operational activity'],[FiCreditCard,'Payment Monitoring','payments','Verified payments, down payments &amp; balances'],[PesoIcon,'Remittance Monitoring','remittance','Read-only COD cash handover logs'],[FiUsers,'Employees &amp; Permissions','employees','Four-role access &amp; granular operational permissions'],[FiPackage,'Products &amp; Gallon Sizes','products','Configurable container sizes &amp; station pricing'],[FiSliders,'Payment Settings','payment-settings','QR accounts &amp; Down Payment policy'],[FiSettings,'Business Settings','settings','Schedule, delivery fees, rush rules &amp; towers/floors'],[FiShield,'Audit Logs','audit','Complete accountability &amp; activity history']].map(([Icon,title,target,desc])=><button type="button" key={target} onClick={()=>go(target)}><Icon/><strong>{title}</strong><small>{desc}</small></button>)}</div>{demo}
  </>}
  </>;
 }

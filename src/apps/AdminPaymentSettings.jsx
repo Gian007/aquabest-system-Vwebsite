@@ -18,9 +18,16 @@ import {
   validateQrImageFile
 } from '../services/paymentConfigService.js';
 import { PaymentMethodIcon, formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
+import {
+  loadDownPaymentPolicy,
+  loadDownPaymentPolicyRemote,
+  persistDownPaymentPolicy
+} from '../utils/paymentBalance.js';
 
-export default function AdminPaymentSettings({ isOwner = false, actorName = 'Owner / Super Admin', onNotify }) {
+export default function AdminPaymentSettings({ isOwner = false, actorName = 'Admin', onNotify }) {
   const [configs, setConfigs] = useState(null);
+  const [downPaymentDraft, setDownPaymentDraft] = useState(() => loadDownPaymentPolicy());
+  const [dpFeedback, setDpFeedback] = useState('');
   const [auditLogs, setAuditLogs] = useState([]);
   const [backendWarning, setBackendWarning] = useState('');
   const [savingId, setSavingId] = useState('');
@@ -29,15 +36,18 @@ export default function AdminPaymentSettings({ isOwner = false, actorName = 'Own
 
   useEffect(() => {
     let active = true;
-    Promise.all([loadPaymentConfigsWithStatus(), loadPaymentConfigAuditLogsWithStatus()]).then(
-      ([cfgRes, logRes]) => {
-        if (!active) return;
-        setConfigs(cfgRes.configs);
-        setAuditLogs(logRes.logs);
-        const warnings = [cfgRes.error, logRes.error].filter(Boolean);
-        setBackendWarning(warnings.join(' | '));
-      }
-    );
+    Promise.all([
+      loadPaymentConfigsWithStatus(),
+      loadPaymentConfigAuditLogsWithStatus(),
+      loadDownPaymentPolicyRemote()
+    ]).then(([cfgRes, logRes, dpPolicy]) => {
+      if (!active) return;
+      setConfigs(cfgRes.configs);
+      setAuditLogs(logRes.logs);
+      if (dpPolicy) setDownPaymentDraft(dpPolicy);
+      const warnings = [cfgRes.error, logRes.error].filter(Boolean);
+      setBackendWarning(warnings.join(' | '));
+    });
     return () => {
       active = false;
     };
@@ -317,6 +327,141 @@ export default function AdminPaymentSettings({ isOwner = false, actorName = 'Own
           );
         })}
       </div>
+
+      <section className="mgmt-card" style={{ marginTop: 14, marginBottom: 14 }} aria-label="Down payment configuration">
+        <div className="ab-switch-row">
+          <div>
+            <strong style={{ display: 'block', fontSize: 15, color: 'var(--a-navy)' }}>
+              Down Payment Policy ({downPaymentDraft.enabled ? 'Enabled' : 'Disabled'})
+            </strong>
+            <small className="mgmt-sub">
+              Optional configurable down payment rule. Orders with a verified down payment remain Partially Paid until the remaining balance is collected.
+            </small>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(downPaymentDraft.enabled)}
+            aria-label="Toggle down payment policy"
+            className={'ab-switch-btn' + (downPaymentDraft.enabled ? ' is-on' : '')}
+            onClick={() => {
+              setDpFeedback('');
+              setDownPaymentDraft((prev) => ({ ...prev, enabled: !prev.enabled }));
+            }}
+          >
+            <span className="ab-switch-knob" />
+          </button>
+        </div>
+
+        <div className="mgmt-formgrid" style={{ marginTop: 12 }}>
+          <div className="mgmt-field">
+            <label htmlFor="dp-mode">Down Payment Calculation Mode</label>
+            <select
+              id="dp-mode"
+              disabled={!downPaymentDraft.enabled}
+              value={downPaymentDraft.mode}
+              onChange={(e) => setDownPaymentDraft((p) => ({ ...p, mode: e.target.value }))}
+            >
+              <option value="percent">Percentage of Order Total (%)</option>
+              <option value="fixed">Fixed Peso Amount (₱)</option>
+            </select>
+          </div>
+          <div className="mgmt-field">
+            <label htmlFor="dp-value">
+              {downPaymentDraft.mode === 'fixed' ? 'Fixed Down Payment (₱)' : 'Down Payment Percentage (%)'}
+            </label>
+            <input
+              id="dp-value"
+              type="number"
+              min="0"
+              max={downPaymentDraft.mode === 'fixed' ? '100000' : '100'}
+              step="1"
+              disabled={!downPaymentDraft.enabled}
+              value={downPaymentDraft.value}
+              onChange={(e) => setDownPaymentDraft((p) => ({ ...p, value: e.target.value }))}
+            />
+          </div>
+          <div className="mgmt-field">
+            <label htmlFor="dp-applies">Applies To</label>
+            <select
+              id="dp-applies"
+              disabled={!downPaymentDraft.enabled}
+              value={downPaymentDraft.appliesTo}
+              onChange={(e) => setDownPaymentDraft((p) => ({ ...p, appliesTo: e.target.value }))}
+            >
+              <option value="delivery">Delivery Orders</option>
+              <option value="online_payment">Online / Digital Payments Only</option>
+              <option value="all">All Orders</option>
+            </select>
+          </div>
+          <div className="mgmt-field">
+            <label htmlFor="dp-min-order">Minimum Order Amount (₱)</label>
+            <input
+              id="dp-min-order"
+              type="number"
+              min="0"
+              step="1"
+              disabled={!downPaymentDraft.enabled}
+              value={downPaymentDraft.minOrderAmount}
+              onChange={(e) => setDownPaymentDraft((p) => ({ ...p, minOrderAmount: e.target.value }))}
+            />
+          </div>
+        </div>
+
+        <div className="ab-switch-row" style={{ marginTop: 10 }}>
+          <div>
+            <strong style={{ display: 'block', fontSize: 13.5 }}>
+              Allow Zero-Down-Payment Online Delivery ({downPaymentDraft.allowZeroDownOnlineDelivery ? 'Allowed' : 'Blocked — Standard Policy'})
+            </strong>
+            <small className="mgmt-sub">
+              Keep OFF to block unpaid online delivery requests and require either full electronic payment or the configured electronic down payment (default 30%). Self-pickup and POS are never forced into delivery down payment rules.
+            </small>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(downPaymentDraft.allowZeroDownOnlineDelivery)}
+            aria-label="Toggle zero down payment online delivery"
+            className={'ab-switch-btn' + (downPaymentDraft.allowZeroDownOnlineDelivery ? ' is-on' : '')}
+            onClick={() => setDownPaymentDraft((p) => ({ ...p, allowZeroDownOnlineDelivery: !p.allowZeroDownOnlineDelivery }))}
+          >
+            <span className="ab-switch-knob" />
+          </button>
+        </div>
+
+        <div className="mgmt-field" style={{ marginTop: 10 }}>
+          <label htmlFor="dp-instructions">Customer Down Payment Instructions</label>
+          <input
+            id="dp-instructions"
+            type="text"
+            maxLength={300}
+            disabled={!downPaymentDraft.enabled}
+            value={downPaymentDraft.instructions}
+            onChange={(e) => setDownPaymentDraft((p) => ({ ...p, instructions: e.target.value }))}
+          />
+        </div>
+
+        {dpFeedback && <p className="mgmt-notice" role="status" style={{ marginTop: 10 }}>{dpFeedback}</p>}
+
+        <div className="owner-actions" style={{ marginTop: 10 }}>
+          <button
+            type="button"
+            className="mgmt-btn"
+            onClick={async () => {
+              const res = await persistDownPaymentPolicy(downPaymentDraft, { actorName });
+              const saved = res.policy;
+              setDownPaymentDraft(saved);
+              const msg = saved.enabled
+                ? `Down payment policy saved (${saved.mode === 'fixed' ? `₱${saved.value}` : `${saved.value}%`})${res.persistedToSupabase ? ' to Supabase' : ' locally'}.`
+                : 'Down payment policy disabled.';
+              setDpFeedback(msg);
+              onNotify?.(msg);
+            }}
+          >
+            <FiSave aria-hidden="true" /> Save Down Payment Policy
+          </button>
+        </div>
+      </section>
 
       <section className="mgmt-card ab-pay-audit-section">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>

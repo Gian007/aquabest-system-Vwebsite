@@ -11,6 +11,8 @@ import EmployeeDeliveryQuote from '../components/EmployeeDeliveryQuote.jsx';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
 import { generateShortOrderId } from '../utils/shortIds.js';
+import CustomRefillSelectorCard from '../components/CustomRefillSelectorCard.jsx';
+import { describeCustomRefillItem } from '../services/customRefillService.js';
 
 const Field = ({ label, children }) => (
   <div className="mgmt-field">
@@ -72,6 +74,7 @@ export const initialStaffSale = () => ({
     alkaline5: 0,
     ayala_commercial5: 0
   },
+  customRefills: [],
   paymentMethod: 'Cash',
   paymentStatus: 'Paid',
   reference: '',
@@ -151,7 +154,12 @@ export default function StaffPOS({
     });
   };
 
-  const change = (key, value) => onChange((prev) => ({ ...prev, [key]: value }));
+  const change = (key, value) =>
+    onChange((prev) => ({
+      ...prev,
+      [key]: value,
+      ...(key === 'ownership' && value !== 'own' ? { customRefills: [] } : {})
+    }));
   const quantity = (id, delta) =>
     onChange((prev) => ({
       ...prev,
@@ -164,11 +172,15 @@ export default function StaffPOS({
     }));
 
   const arrangement = sale.ownership === 'sold' ? 'purchase' : sale.ownership === 'lent' ? 'returnable' : 'refill';
-  const qty = Object.values(sale.quantities).reduce((a, b) => a + (Number(b) || 0), 0);
-  const itemsSubtotal = catalog.reduce(
-    (sum, p) => sum + (Number(sale.quantities[p.id]) || 0) * getDynamicUnitPrice(p.id, sale.ownership, arrangement, catalog),
-    0
-  );
+  const customRefills = sale.ownership === 'own' && Array.isArray(sale.customRefills) ? sale.customRefills : [];
+  const customQty = customRefills.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+  const customSubtotal = Math.round(customRefills.reduce((sum, item) => sum + (Number(item.lineTotal) || 0) * 100, 0)) / 100;
+  const qty = Object.values(sale.quantities).reduce((a, b) => a + (Number(b) || 0), 0) + customQty;
+  const itemsSubtotal =
+    catalog.reduce(
+      (sum, p) => sum + (Number(sale.quantities[p.id]) || 0) * getDynamicUnitPrice(p.id, sale.ownership, arrangement, catalog),
+      0
+    ) + customSubtotal;
   const deliveryFee = !needsDeliveryFields ? 0 : Math.max(0, Number(sale.deliveryFee) || 0);
   const total = itemsSubtotal + (qty > 0 ? deliveryFee : 0);
 
@@ -443,6 +455,13 @@ export default function StaffPOS({
               </div>
             );
           })}
+        <CustomRefillSelectorCard
+          ownership={sale.ownership}
+          items={customRefills}
+          idPrefix="staff-pos-custom-refill"
+          compact
+          onChange={(nextCustom) => onChange((prev) => ({ ...prev, customRefills: nextCustom }))}
+        />
       </div>
 
       <div className="mgmt-card" style={{ marginTop: 12 }}>
@@ -486,13 +505,26 @@ export default function StaffPOS({
           .filter((p) => (sale.quantities[p.id] || 0) > 0)
           .map((p) => {
             const unitPrice = getDynamicUnitPrice(p.id, sale.ownership, arrangement, catalog);
+            const label =
+              p.containerType && p.name.toLowerCase().includes(String(p.containerType).toLowerCase())
+                ? p.name
+                : `${p.name}${p.containerType ? ` · ${p.containerType}` : ''}`;
             return (
               <div key={p.id}>
-                <span>{p.name} · {p.containerType || p.shape} × {sale.quantities[p.id]}</span>
+                <span>{label} × {sale.quantities[p.id]}</span>
                 <b className="tnum">{formatMoney(sale.quantities[p.id] * unitPrice)}</b>
               </div>
             );
           })}
+        {customRefills.map((item, idx) => {
+          const desc = describeCustomRefillItem(item);
+          return (
+            <div key={`${item.sizeId}-${item.customCapacityLiters}-${idx}`}>
+              <span>{desc.compactSummary}</span>
+              <b className="tnum">{formatMoney(item.lineTotal)}</b>
+            </div>
+          );
+        })}
         {deliveryFee > 0 && qty > 0 && (
           <div>
             <span>Delivery Fee (Distant Subdivision)</span>

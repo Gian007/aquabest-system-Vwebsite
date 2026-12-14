@@ -4,6 +4,8 @@
 
 import { formatMoney, getCatalogUnitPrice, resolveProduct } from '../data/managerDemo.js';
 import { getPaymentMethodMeta, normalizePaymentMethodKey } from '../services/paymentConfigService.js';
+import { computeOrderPaymentSummary } from './paymentBalance.js';
+import { describeCustomRefillItem, isCustomRefillItem } from '../services/customRefillService.js';
 import {
   getOrderProcessSteps,
   getOrderProcessSummary,
@@ -35,7 +37,10 @@ function getReceiptUnitPrice(sizeId, ownership, arrangement, products) {
 
 export const STATION_RECEIPT_HEADER = Object.freeze({
   name: 'AquaBest Water Refilling Station',
-  branch: 'Milan Residenze, Fairview, Quezon City'
+  branch: 'Milan Residenze, Fairview, Quezon City',
+  unofficialBanner: 'UNOFFICIAL RECEIPT — FOR REFERENCE ONLY',
+  nonBirDisclaimer:
+    'This document is for transaction reference only and is not a BIR-registered invoice or official receipt.'
 });
 
 function escapeHtml(value = '') {
@@ -101,6 +106,26 @@ export function buildDigitalReceiptModel(order, { products = null, customerFallb
     .filter((it) => (Number(it.quantity) || 0) > 0)
     .map((it) => {
       const qty = Number(it.quantity) || 0;
+      if (isCustomRefillItem(it)) {
+        const desc = describeCustomRefillItem(it);
+        const unitPrice =
+          it.unit_price_cents != null && Number(it.unit_price_cents) > 0
+            ? Math.round(Number(it.unit_price_cents)) / 100
+            : Number(it.unitPrice) || 0;
+        const lineTotal =
+          it.line_total_cents != null && Number(it.line_total_cents) > 0
+            ? Math.round(Number(it.line_total_cents)) / 100
+            : Number(it.lineTotal) || qty * unitPrice;
+        return {
+          id: it.sizeId || it.productId || desc.title,
+          isCustomRefill: true,
+          name: desc.title,
+          customDetail: `${desc.subtitle} · ${desc.capacityLine} · ${desc.quantityLine} · ${desc.volumeLine}`,
+          quantity: qty,
+          unitPrice,
+          lineTotal
+        };
+      }
       const prod = resolveReceiptProduct(it.sizeId, products);
       const unitPrice =
         it.unit_price_cents != null && Number(it.unit_price_cents) > 0
@@ -125,6 +150,10 @@ export function buildDigitalReceiptModel(order, { products = null, customerFallb
 
   const itemsSubtotal = items.reduce((sum, it) => sum + it.lineTotal, 0);
   const deliveryFee = Math.max(0, Number(order.deliveryFee ?? (order.delivery_fee_cents != null ? Number(order.delivery_fee_cents) / 100 : 0)) || 0);
+  const isRush = Boolean(order.isRush || order.is_rush);
+  const rushFee = isRush
+    ? Math.max(0, Number(order.rushFee ?? (order.rush_fee_cents != null ? Number(order.rush_fee_cents) / 100 : 0)) || 0)
+    : 0;
   const rawDistance = order.deliveryDistanceKm ?? order.delivery_distance_km;
   const deliveryDistanceKm =
     rawDistance !== null && rawDistance !== undefined && rawDistance !== '' && Number.isFinite(Number(rawDistance))
@@ -133,7 +162,7 @@ export function buildDigitalReceiptModel(order, { products = null, customerFallb
   const deliveryFeeBreakdown = String(order.deliveryFeeBreakdown || order.delivery_fee_breakdown || '').trim();
   const explicitTotal = Number(order.totalAmount ?? order.amount);
   const totalAmount =
-    Number.isFinite(explicitTotal) && explicitTotal > 0 ? explicitTotal : itemsSubtotal + deliveryFee;
+    Number.isFinite(explicitTotal) && explicitTotal > 0 ? explicitTotal : itemsSubtotal + deliveryFee + rushFee;
 
   const status = order.status || (
     order.stage === 'delivered'
@@ -147,23 +176,32 @@ export function buildDigitalReceiptModel(order, { products = null, customerFallb
             : 'In Progress'
   );
 
-  const isPaid = String(order.paymentStatus || '').toLowerCase() === 'paid';
+  const balanceSummary = computeOrderPaymentSummary({ ...order, totalAmount });
+  const isPaid = balanceSummary.isFullyPaid;
+  const isPartiallyPaid = balanceSummary.isPartiallyPaid;
   const isCancelled = status === 'Cancelled';
-  const isPendingVerification = String(order.paymentStatus || '').toLowerCase() === 'pending verification';
+  const isPendingVerification = balanceSummary.isPendingVerification;
   const documentTitle = isCancelled
     ? 'CANCELLED ORDER RECORD'
     : isPaid
-      ? 'OFFICIAL DIGITAL RECEIPT'
-      : isPendingVerification
-        ? 'ORDER SUMMARY · PENDING VERIFICATION'
-        : 'ORDER SUMMARY · UNPAID';
+      ? 'FULL PAYMENT ACKNOWLEDGMENT (REFERENCE ONLY)'
+      : isPartiallyPaid
+        ? 'DOWN PAYMENT / PARTIAL PAYMENT ACKNOWLEDGMENT'
+        : isPendingVerification
+          ? 'ORDER SUMMARY · PENDING PAYMENT VERIFICATION'
+          : 'ORDER SUMMARY · UNPAID (NOT A PAYMENT RECEIPT)';
 
   return {
     receiptId,
     orderId,
     isPaid,
+    isPartiallyPaid,
     isCancelled,
+    isRush,
+    rushFee,
     documentTitle,
+    unofficialBanner: STATION_RECEIPT_HEADER.unofficialBanner,
+    nonBirDisclaimer: STATION_RECEIPT_HEADER.nonBirDisclaimer,
     stationName: STATION_RECEIPT_HEADER.name,
     stationBranch: STATION_RECEIPT_HEADER.branch,
     dateTime: formatReceiptDateTime(order.completed_at || order.deliveredAt || order.created_at || order.createdAt || order.date),
@@ -174,13 +212,16 @@ export function buildDigitalReceiptModel(order, { products = null, customerFallb
     service: String(order.service || 'Delivery').trim(),
     source: String(order.source || '').trim(),
     items,
-    subtotal: itemsSubtotal || Math.max(0, totalAmount - deliveryFee),
+    subtotal: itemsSubtotal || Math.max(0, totalAmount - deliveryFee - rushFee),
     deliveryFee,
     deliveryDistanceKm,
     deliveryFeeBreakdown,
     totalAmount,
+    requiredDownPayment: balanceSummary.requiredDownPayment,
+    amountPaid: balanceSummary.amountPaid,
+    remainingBalance: balanceSummary.remainingBalance,
     paymentMethod: getPaymentMethodMeta(normalizePaymentMethodKey(order.paymentMethod || order.method || 'Cash')).label,
-    paymentStatus: String(order.paymentStatus || 'Unpaid'),
+    paymentStatus: balanceSummary.paymentStatus,
     paymentReference: String(order.paymentReference || order.reference || '').trim(),
     status,
     processSteps,
@@ -196,9 +237,13 @@ export function formatDigitalReceiptText(receipt) {
   if (!receipt) return '';
   const lines = [
     '========================================',
+    receipt.unofficialBanner || STATION_RECEIPT_HEADER.unofficialBanner,
+    receipt.nonBirDisclaimer || STATION_RECEIPT_HEADER.nonBirDisclaimer,
+    '========================================',
     receipt.stationName.toUpperCase(),
     receipt.stationBranch,
-    '========================================',
+    receipt.documentTitle || 'TRANSACTION REFERENCE',
+    '----------------------------------------',
     `Receipt No : ${receipt.receiptId}`,
     `Order Ref  : ${receipt.orderId}`,
     `Date/Time  : ${receipt.dateTime}`,
@@ -217,6 +262,7 @@ export function formatDigitalReceiptText(receipt) {
   if (receipt.items.length) {
     for (const item of receipt.items) {
       lines.push(`- ${item.name}`);
+      if (item.customDetail) lines.push(`  ${item.customDetail}`);
       lines.push(`  ${item.quantity} x ${formatMoney(item.unitPrice)} = ${formatMoney(item.lineTotal)}`);
     }
   } else {
@@ -233,7 +279,16 @@ export function formatDigitalReceiptText(receipt) {
   } else if (receipt.deliveryDistanceKm != null) {
     lines.push(`Delivery Fee : Free (₱0)`);
   }
+  if (receipt.rushFee > 0) {
+    lines.push(`Rush Fee     : ${formatMoney(receipt.rushFee)}`);
+  } else if (receipt.isRush) {
+    lines.push('Priority     : RUSH ORDER');
+  }
   lines.push(`TOTAL AMOUNT : ${formatMoney(receipt.totalAmount)}`);
+  if (receipt.amountPaid > 0 || receipt.remainingBalance > 0) {
+    lines.push(`Amount Paid  : ${formatMoney(receipt.amountPaid)}`);
+    lines.push(`Balance Due  : ${formatMoney(receipt.remainingBalance)}`);
+  }
   lines.push('----------------------------------------');
   lines.push(`Payment      : ${receipt.paymentMethod} (${receipt.paymentStatus})`);
   if (receipt.paymentReference) {
@@ -243,6 +298,7 @@ export function formatDigitalReceiptText(receipt) {
     lines.push(`Cancelled  : ${receipt.cancelledBy ? `${receipt.cancelledBy} — ` : ''}${receipt.cancelReason}`);
   }
   lines.push('========================================');
+  lines.push(receipt.nonBirDisclaimer || STATION_RECEIPT_HEADER.nonBirDisclaimer);
   lines.push('Thank you for choosing AquaBest!');
   return lines.join('\n');
 }
@@ -254,7 +310,7 @@ export function formatDigitalReceiptHtml(receipt) {
         .map(
           (item) => `
           <tr>
-            <td>${escapeHtml(item.name)}<div class="sub">${escapeHtml(formatMoney(item.unitPrice))} &times; ${item.quantity}</div></td>
+            <td>${escapeHtml(item.name)}${item.customDetail ? `<div class="sub">${escapeHtml(item.customDetail)}</div>` : ''}<div class="sub">${escapeHtml(formatMoney(item.unitPrice))} &times; ${item.quantity}</div></td>
             <td class="num">${item.quantity}</td>
             <td class="num">${escapeHtml(formatMoney(item.lineTotal))}</td>
           </tr>`
@@ -272,6 +328,9 @@ export function formatDigitalReceiptHtml(receipt) {
   * { box-sizing: border-box; }
   body { margin: 0; padding: 24px 16px; background: #f4f7fb; color: #102447; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
   .sheet { max-width: 440px; margin: 0 auto; background: #fff; border: 1px solid #d6e2f2; border-radius: 14px; padding: 22px; box-shadow: 0 10px 28px rgba(16,36,71,.08); }
+  .unofficial-banner { background: #fff7ed; border: 2px solid #c2410c; border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; text-align: center; }
+  .unofficial-banner strong { display: block; font-size: 13px; font-weight: 900; letter-spacing: .04em; color: #9a3412; }
+  .unofficial-banner p { margin: 4px 0 0; font-size: 11.5px; line-height: 1.4; color: #7c2d12; font-weight: 600; }
   .head { text-align: center; border-bottom: 1px dashed #c8d7eb; padding-bottom: 14px; margin-bottom: 14px; }
   .head h1 { margin: 0; font-size: 18px; color: #1b2f63; }
   .head p { margin: 4px 0 0; font-size: 12px; color: #5c7191; }
@@ -293,9 +352,14 @@ export function formatDigitalReceiptHtml(receipt) {
 </head>
 <body>
   <article class="sheet">
+    <div class="unofficial-banner" role="note" aria-label="Unofficial receipt disclosure">
+      <strong>${escapeHtml(receipt.unofficialBanner || STATION_RECEIPT_HEADER.unofficialBanner)}</strong>
+      <p>${escapeHtml(receipt.nonBirDisclaimer || STATION_RECEIPT_HEADER.nonBirDisclaimer)}</p>
+    </div>
     <header class="head">
       <h1>${escapeHtml(receipt.stationName)}</h1>
       <p>${escapeHtml(receipt.stationBranch)}</p>
+      <p style="font-weight:700;color:#1b2f63;margin-top:6px;">${escapeHtml(receipt.documentTitle)}</p>
       <span class="badge">${escapeHtml(receipt.status)}</span>
     </header>
     <section class="meta">
@@ -319,7 +383,10 @@ export function formatDigitalReceiptHtml(receipt) {
       <div class="row"><span>Subtotal</span><strong class="num">${escapeHtml(formatMoney(receipt.subtotal))}</strong></div>
       ${receipt.deliveryDistanceKm != null ? `<div class="row"><span>Pin Distance</span><strong class="num">${escapeHtml(receipt.deliveryDistanceKm.toFixed(2))} km</strong></div>` : ''}
       ${receipt.deliveryFee > 0 ? `<div class="row"><span>Delivery Fee</span><strong class="num">${escapeHtml(formatMoney(receipt.deliveryFee))}</strong></div>` : receipt.deliveryDistanceKm != null ? `<div class="row"><span>Delivery Fee</span><strong class="num">Free (₱0)</strong></div>` : ''}
+      ${receipt.isRush ? `<div class="row"><span>Rush Priority Fee</span><strong class="num">${receipt.rushFee > 0 ? escapeHtml(formatMoney(receipt.rushFee)) : 'RUSH'}</strong></div>` : ''}
       <div class="row grand"><span>Total Amount</span><strong class="num">${escapeHtml(formatMoney(receipt.totalAmount))}</strong></div>
+      ${receipt.requiredDownPayment > 0 ? `<div class="row"><span>Required Down Payment</span><strong class="num">${escapeHtml(formatMoney(receipt.requiredDownPayment))}</strong></div>` : ''}
+      ${(receipt.amountPaid > 0 || receipt.remainingBalance > 0) ? `<div class="row"><span>Verified Amount Paid</span><strong class="num">${escapeHtml(formatMoney(receipt.amountPaid))}</strong></div><div class="row"><span>Remaining Balance</span><strong class="num">${escapeHtml(formatMoney(receipt.remainingBalance))}</strong></div>` : ''}
       <div class="row"><span>Payment Method</span><strong>${escapeHtml(receipt.paymentMethod)}</strong></div>
       <div class="row"><span>Payment Status</span><strong>${escapeHtml(receipt.paymentStatus)}</strong></div>
       ${receipt.paymentReference ? `<div class="row"><span>Reference</span><strong class="num">${escapeHtml(receipt.paymentReference)}</strong></div>` : ''}
@@ -404,7 +471,26 @@ export async function downloadDigitalReceiptPdf(receipt) {
   const margin = 32;
   const pageWidth = doc.internal.pageSize.getWidth();
   const maxWidth = pageWidth - margin * 2;
-  let y = 38;
+  let y = 26;
+
+  // Mandatory prominent top Unofficial Receipt banner (REV-13)
+  doc.setFillColor(255, 247, 237);
+  doc.setDrawColor(194, 65, 12);
+  doc.setLineWidth(1.2);
+  doc.roundedRect(margin, y, maxWidth, 44, 5, 5, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(154, 52, 18);
+  doc.text(receipt.unofficialBanner || STATION_RECEIPT_HEADER.unofficialBanner, pageWidth / 2, y + 16, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(124, 45, 18);
+  const disclaimerLines = doc.splitTextToSize(
+    receipt.nonBirDisclaimer || STATION_RECEIPT_HEADER.nonBirDisclaimer,
+    maxWidth - 16
+  );
+  doc.text(disclaimerLines, pageWidth / 2, y + 29, { align: 'center' });
+  y += 58;
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
@@ -468,7 +554,10 @@ export async function downloadDigitalReceiptPdf(receipt) {
     : [{ name: 'Water Refill Order', quantity: 1, unitPrice: receipt.totalAmount, lineTotal: receipt.totalAmount }];
 
   items.forEach((item) => {
-    addRow(`${item.name} (${item.quantity} x ${formatMoney(item.unitPrice)})`, formatMoney(item.lineTotal), true);
+    const label = item.customDetail
+      ? `${item.name} — ${item.customDetail}`
+      : `${item.name} (${item.quantity} x ${formatMoney(item.unitPrice)})`;
+    addRow(label, formatMoney(item.lineTotal), true);
   });
 
   y += 4;
@@ -480,7 +569,15 @@ export async function downloadDigitalReceiptPdf(receipt) {
     if (receipt.deliveryDistanceKm != null) addRow('Pin Distance', `${receipt.deliveryDistanceKm.toFixed(2)} km`);
     addRow('Delivery Fee', receipt.deliveryFee > 0 ? formatMoney(receipt.deliveryFee) : 'Free (PHP 0.00)');
   }
+  if (receipt.isRush) {
+    addRow('Rush Priority Fee', receipt.rushFee > 0 ? formatMoney(receipt.rushFee) : 'RUSH ORDER', true);
+  }
   addRow('TOTAL AMOUNT', formatMoney(receipt.totalAmount), true);
+  if (receipt.requiredDownPayment > 0) addRow('Required Down Payment', formatMoney(receipt.requiredDownPayment));
+  if (receipt.amountPaid > 0 || receipt.remainingBalance > 0) {
+    addRow('Verified Amount Paid', formatMoney(receipt.amountPaid), true);
+    addRow('Remaining Balance', formatMoney(receipt.remainingBalance), true);
+  }
   addRow('Payment Method', receipt.paymentMethod);
   addRow('Payment Status', receipt.paymentStatus, true);
   if (receipt.paymentReference) addRow('Reference', receipt.paymentReference);
