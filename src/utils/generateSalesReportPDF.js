@@ -120,7 +120,7 @@ export function createFinancialSummaryDoc(data, logoBase64 = null) {
   const kpis = [
     { label: 'GROSS SALES', value: formatCurrency(data.grossSales), sub: `${data.totalOrders - data.cancelledOrdersCount} active orders`, color: PDF_COLORS.navy },
     { label: 'VERIFIED COLLECTED', value: formatCurrency(data.verifiedCollected), sub: `${data.paidOrdersCount} paid orders`, color: PDF_COLORS.green },
-    { label: 'OUTSTANDING BALANCE', value: formatCurrency(data.outstandingBalance), sub: `${data.unpaidOrdersCount} unpaid orders`, color: PDF_COLORS.amber },
+    { label: 'CANCELLED ORDERS', value: String(data.cancelledOrdersCount), sub: 'In the selected period', color: PDF_COLORS.amber },
     { label: 'RECORDED EXPENSES', value: formatCurrency(data.recordedExpenses), sub: `${formatCurrency(data.paidExpenses)} paid`, color: PDF_COLORS.blue }
   ];
 

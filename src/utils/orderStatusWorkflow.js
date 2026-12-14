@@ -328,23 +328,45 @@ export function isFutureScheduledOrder(order, todayStr = '') {
 
 export function getCustomerActivityBadge(orders = [], referenceDateStr = '') {
   const validOrders = (Array.isArray(orders) ? orders : []).filter((o) => !isOrderCancelled(o));
-  const refDate = referenceDateStr ? new Date(`${referenceDateStr}T12:00:00`) : new Date();
-  const latestMs = validOrders.reduce((max, o) => {
-    const raw = o.created_at || o.createdAt || o.date || o.business_date || '';
-    const parsed = Date.parse(String(raw));
-    return Number.isFinite(parsed) && parsed > max ? parsed : max;
-  }, 0);
+  const toLocalDateKey = (raw) => {
+    const value = String(raw || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+    const timestamp = Date.parse(value);
+    if (!Number.isFinite(timestamp)) return '';
+    const date = new Date(timestamp);
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
+  const todayKey = toLocalDateKey(referenceDateStr) || toLocalDateKey(new Date().toISOString());
+  const lastOrderKey = validOrders.reduce((latest, order) => {
+    // Use the newest available date. Some imported orders have an old
+    // created_at timestamp while their business date is current.
+    const orderKey = [order.created_at, order.createdAt, order.date, order.business_date]
+      .map(toLocalDateKey)
+      .filter(Boolean)
+      .sort()
+      .at(-1) || '';
+    return orderKey > latest ? orderKey : latest;
+  }, '');
 
-  if (!validOrders.length || !latestMs) {
+  if (!validOrders.length || !lastOrderKey || !todayKey) {
     return { label: 'Inactive — No Orders', shortLabel: 'Inactive', tone: 'inactive', daysSinceLast: null };
   }
 
-  const daysSinceLast = Math.max(0, Math.floor((refDate.getTime() - latestMs) / (1000 * 60 * 60 * 24)));
-  if (daysSinceLast >= 90) {
+  const [todayYear, todayMonth, todayDay] = todayKey.split('-').map(Number);
+  const cutoffMonthIndex = todayYear * 12 + todayMonth - 1 - 3;
+  const cutoffYear = Math.floor(cutoffMonthIndex / 12);
+  const cutoffMonth = cutoffMonthIndex % 12;
+  const lastDayOfCutoffMonth = new Date(cutoffYear, cutoffMonth + 1, 0).getDate();
+  const cutoffKey = `${cutoffYear}-${String(cutoffMonth + 1).padStart(2, '0')}-${String(Math.min(todayDay, lastDayOfCutoffMonth)).padStart(2, '0')}`;
+
+  const todayMs = Date.parse(`${todayKey}T12:00:00`);
+  const lastOrderMs = Date.parse(`${lastOrderKey}T12:00:00`);
+  const daysSinceLast = Math.max(0, Math.floor((todayMs - lastOrderMs) / (1000 * 60 * 60 * 24)));
+  if (lastOrderKey <= cutoffKey) {
     return { label: 'Inactive — 3+ mos no order', shortLabel: 'Inactive (3+ mos)', tone: 'inactive', daysSinceLast };
-  }
-  if (validOrders.length >= 5) {
-    return { label: 'Loyal Customer', shortLabel: 'Loyal', tone: 'loyal', daysSinceLast };
   }
   return { label: 'Active', shortLabel: 'Active', tone: 'active', daysSinceLast };
 }

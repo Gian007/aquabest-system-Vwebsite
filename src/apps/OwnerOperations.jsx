@@ -349,8 +349,8 @@ export default function OwnerOperations({
      )}
      {m.unpaidBalance!==false&&(
       <div className="owner-finance-card pending">
-       <span className="owner-kpi-top"><span>Unpaid Completed</span><FiClock size={16} aria-hidden="true"/></span>
-       <strong>{formatMoney(dashboardData.financials.unpaidCompletedSales)}</strong>
+       <span className="owner-kpi-top"><span>Cancelled Orders</span><FiAlertTriangle size={16} aria-hidden="true"/></span>
+       <strong>{dashboardData.financials.cancelledOrdersCount}</strong>
        <small>Completed orders awaiting collection</small>
       </div>
      )}

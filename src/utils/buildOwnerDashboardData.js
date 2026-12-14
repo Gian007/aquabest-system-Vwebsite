@@ -349,6 +349,7 @@ export function buildOwnerDashboardData({
   let verifiedCollected = 0;
   let verifiedCollectedCompleted = 0;
   let unpaidCompletedSales = 0;
+  let cancelledOrdersCount = 0;
   let outstandingBalance = 0;
   let recordedExpenses = 0;
   let recordedOperatingResult = 0;
@@ -375,6 +376,7 @@ export function buildOwnerDashboardData({
     outstandingBalance = activeOrders.filter(o => o.paymentStatus === 'Unpaid').reduce((s, o) => s + (Number(o.amount) || 0), 0);
     recordedExpenses = periodExpenses.filter(e => e.active !== false).reduce((s, e) => s + (Number(e.amount) || 0), 0);
     const sharedBreak = buildSalesReportData({ orders: periodOrders, expenses: periodExpenses, period: 'All Time', anchorDate: safeAnchor });
+    cancelledOrdersCount = sharedBreak.cancelledOrdersCount;
     itemCosts = sharedBreak.itemCosts;
     missingCostOrderCount = sharedBreak.missingCostOrderCount;
     recordedOperatingResult = sharedBreak.recordedOperatingResult;
@@ -389,6 +391,7 @@ export function buildOwnerDashboardData({
     verifiedCollected = shared.verifiedCollected;
     verifiedCollectedCompleted = shared.verifiedCollectedCompleted;
     unpaidCompletedSales = shared.unpaidCompletedSales;
+    cancelledOrdersCount = shared.cancelledOrdersCount;
     outstandingBalance = shared.outstandingBalance;
     recordedExpenses = shared.recordedExpenses;
     itemCosts = shared.itemCosts;
@@ -457,6 +460,7 @@ export function buildOwnerDashboardData({
       verifiedCollected,
       verifiedCollectedCompleted,
       unpaidCompletedSales,
+      cancelledOrdersCount,
       outstandingBalance,
       recordedExpenses,
       itemCosts,

@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import {
-  FiBarChart2, FiClock, FiCreditCard, FiTrendingUp,
+  FiBarChart2, FiCreditCard, FiTrendingUp,
   FiZoomIn, FiZoomOut, FiRefreshCw,
   FiPieChart, FiShoppingBag, FiSearch, FiFileText,
   FiCheckCircle, FiChevronDown, FiChevronUp, FiInfo, FiDownload,
@@ -201,7 +201,6 @@ export default function SalesReports({
     completedSales,
     verifiedCollected,
     verifiedCollectedCompleted,
-    unpaidCompletedSales,
     outstandingBalance,
     unknownPaymentBalance,
     recordedExpenses,
@@ -515,11 +514,11 @@ export default function SalesReports({
 
         <div className="sales-kpi-card">
           <div className="sales-kpi-icon amber">
-            <FiClock />
+            <FiAlertCircle />
           </div>
           <div className="sales-kpi-content">
-            <span className="sales-kpi-label">Unpaid Completed</span>
-            <strong className="sales-kpi-amount">{formatMoney(unpaidCompletedSales)}</strong>
+            <span className="sales-kpi-label">Cancelled Orders</span>
+            <strong className="sales-kpi-amount">{cancelledOrdersCount}</strong>
           </div>
         </div>
 

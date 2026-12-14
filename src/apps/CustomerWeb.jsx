@@ -20,8 +20,7 @@ import {
 } from '../utils/orderStatusWorkflow.js';
 import {
   autoPickBottlesForOrder,
-  getOrderAssignedBottleIds,
-  saveOrderBottleAssignment
+  getOrderAssignedBottleIds
 } from '../services/bottleCustodyService.js';
 import {
   AUTO_CANCEL_ACTOR,
@@ -796,7 +795,7 @@ export default function CustomerWeb() {
           flagType: gateResult.flagType
         });
       }
-      const autoPickedBottleIds = draft.ownership === 'lent'
+      const assignedBottleIds = draft.ownership === 'lent' && isDemoCustomerMode()
         ? autoPickBottlesForOrder(
             {
               id: orderId,
@@ -809,10 +808,7 @@ export default function CustomerWeb() {
             null,
             { persist: true }
           )
-        : [];
-      if (autoPickedBottleIds.length) {
-        saveOrderBottleAssignment(orderId, autoPickedBottleIds);
-      }
+        : res?.order?.assignedBottleIds || [];
       const order = {
         id: orderId,
         createdAt: new Date().toLocaleDateString('en-CA'),
@@ -841,7 +837,7 @@ export default function CustomerWeb() {
         paymentReference: draft.paymentReference || '',
         ownership: draft.ownership,
         arrangement,
-        assignedBottleIds: autoPickedBottleIds,
+        assignedBottleIds,
         deliveryFee,
         deliveryDistanceKm,
         deliveryFeeBreakdown,

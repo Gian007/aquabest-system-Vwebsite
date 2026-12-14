@@ -349,9 +349,17 @@ export async function signUpCustomer(
         }
       }
     });
-    if (error && !isAccountExistenceResponse(error)) throw new Error(authFeedback(error, 'signup'));
+    if (error) {
+      if (isAccountExistenceResponse(error)) {
+        throw new Error('An account with this email already exists. Please sign in instead.');
+      }
+      throw new Error(authFeedback(error, 'signup'));
+    }
+    if (Array.isArray(data?.user?.identities) && data.user.identities.length === 0) {
+      throw new Error('An account with this email already exists. Please sign in instead.');
+    }
     // Keep the same public verification flow for duplicate and new addresses.
-    if (error || !data?.session) {
+    if (!data?.session) {
       return { customer: { email: cleanEmail }, requiresVerification: true, mode: 'supabase' };
     }
     const verified = Boolean(data.user?.email_confirmed_at);
@@ -419,6 +427,27 @@ export async function signInCustomer({ email, password }, { storage, forceLocal 
   if (supabaseConfigured && supabase && !forceLocal) {
     const { data, error } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
     if (error) throw new Error(authFeedback(error, 'signin'));
+    const authRole = String(data.user?.user_metadata?.role || '').trim().toLowerCase();
+    const employeeRoles = new Set(['owner', 'admin', 'manager', 'staff', 'delivery']);
+    if (employeeRoles.has(authRole)) {
+      writeLocalSession(null, storage);
+      await supabase.auth.signOut().catch(() => {});
+      throw new Error('This is an AquaBest employee account. Sign in through the Station Staff / Business Portal.');
+    }
+    const { data: accountProfile, error: profileError } = await supabase.rpc('get_my_account_profile');
+    if (profileError) {
+      writeLocalSession(null, storage);
+      await supabase.auth.signOut().catch(() => {});
+      throw new Error('We could not verify this as a customer account. Please try again or use the correct employee portal.');
+    }
+    if (String(accountProfile?.role || '').trim().toLowerCase() !== 'customer') {
+      writeLocalSession(null, storage);
+      await supabase.auth.signOut().catch(() => {});
+      if (employeeRoles.has(String(accountProfile?.role || '').trim().toLowerCase())) {
+        throw new Error('This is an AquaBest employee account. Sign in through the Station Staff / Business Portal.');
+      }
+      throw new Error('No active customer account is linked to this login. Create a customer account or contact the station administrator.');
+    }
     const meta = data.user?.user_metadata || {};
     let profile = {
       id: data.user.id,

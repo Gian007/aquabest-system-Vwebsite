@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { FiCheckCircle, FiCloudOff, FiRefreshCw, FiWifi } from 'react-icons/fi';
+import { FiCheckCircle, FiCloudOff, FiWifi } from 'react-icons/fi';
 import {
   detectEffectiveOnlineStatus,
   getPendingOutboxCount
 } from '../services/offlineOutbox.js';
-import { supabaseConfigured } from '../services/supabaseClient.js';
 
 export default function OfflineStatusBanner({
   online,
@@ -106,19 +105,6 @@ export default function OfflineStatusBanner({
     );
   }
 
-  if (syncing) {
-    return (
-      <div className="ab-connectivity-banner is-syncing" role="status" aria-live="polite">
-        <div className="ab-connectivity-main">
-          <FiRefreshCw className="ab-spin" aria-hidden="true" />
-          <div>
-            <strong>Reconnected — Syncing {pendingCount || 1} offline task(s)…</strong>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   if (degraded || backendError) {
     return (
       <div className="ab-connectivity-banner is-offline" role="alert" aria-live="polite">
@@ -138,14 +124,18 @@ export default function OfflineStatusBanner({
     );
   }
 
+  // A healthy connection is the normal state, so keep the workspace clear.
+  // Show queued tasks or the completion message outside of active sync.
+  if (syncing || (!lastSyncNote && pendingCount === 0)) return null;
+
   return (
     <div className="ab-connectivity-banner is-online" role="status" aria-live="polite">
       <div className="ab-connectivity-main">
         {lastSyncNote ? <FiCheckCircle aria-hidden="true" /> : <FiWifi aria-hidden="true" />}
         <strong>
           {lastSyncNote
-            ? `Online · ${lastSyncNote}`
-            : `Online · Synced (${supabaseConfigured ? 'Supabase BaaS' : 'Local Demo Mode'})`}
+            ? lastSyncNote
+            : `${pendingCount} offline task(s) waiting to sync`}
         </strong>
       </div>
       {pendingCount > 0 && (

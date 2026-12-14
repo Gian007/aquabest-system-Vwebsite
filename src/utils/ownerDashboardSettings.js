@@ -5,7 +5,7 @@ export const DASHBOARD_SETTINGS_KEY = 'aquabest-super-admin-dashboard-settings-v
 export const DASHBOARD_SETTINGS_VERSION = 2;
 
 export const DASHBOARD_SECTIONS = Object.freeze([
-  { id: 'summary', label: 'Business Performance Summary', description: 'Recorded sales, total orders, verified collections, and unpaid balances.' },
+  { id: 'summary', label: 'Business Performance Summary', description: 'Recorded sales, total orders, verified collections, and cancelled orders.' },
   { id: 'attention', label: 'Needs Attention', description: 'Actionable alerts for operational issues, low stock, and pending verifications.' },
   { id: 'salesChart', label: 'Sales Performance', description: 'Revenue and order-count trends across the selected date range.' },
   { id: 'gallonActivity', label: 'Gallon & Container Activity', description: 'Period refills, new container sales, borrowed/returned gallons, and stock.' },
@@ -17,7 +17,7 @@ export const DASHBOARD_METRIC_OPTIONS = Object.freeze([
   { id: 'recordedSales', group: 'Business Performance', label: 'Recorded Sales', description: 'Total non-cancelled billed orders in period (distinct from collected cash).' },
   { id: 'totalOrders', group: 'Business Performance', label: 'Total Orders', description: 'Count of active orders in the selected date range.' },
   { id: 'verifiedCollected', group: 'Business Performance', label: 'Verified Collected', description: 'Orders explicitly marked Paid.' },
-  { id: 'unpaidBalance', group: 'Business Performance', label: 'Unpaid / Unverified', description: 'Outstanding balances not yet collected.' },
+  { id: 'unpaidBalance', group: 'Business Performance', label: 'Cancelled Orders', description: 'Number of cancelled orders in the selected period.' },
   { id: 'gallonsRefilled', group: 'Gallon & Container Activity', label: 'Gallons Refilled', description: 'Completed refill quantities in period.' },
   { id: 'newGallonsSold', group: 'Gallon & Container Activity', label: 'New Gallons Sold', description: 'New store containers sold (separate from refills).' },
   { id: 'gallonsBorrowed', group: 'Gallon & Container Activity', label: 'Gallons Issued / Borrowed', description: 'Returnable containers issued to customers.' },

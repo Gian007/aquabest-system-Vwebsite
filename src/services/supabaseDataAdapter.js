@@ -863,6 +863,14 @@ export const supabaseDataAdapter = {
     });
     if (error) throw new Error(formatSupabaseError(error, 'record_order_v2'));
     if (!data?.order || !Array.isArray(data.items)) throw new Error('The server did not acknowledge this order.');
+    if (ownership === 'lent') {
+      // Bottle IDs are assigned by a deferred trigger after the RPC builds its response.
+      const { data: savedOrder } = await supabase.from('orders')
+        .select('assigned_bottle_ids')
+        .eq('id', data.order.id)
+        .maybeSingle();
+      if (savedOrder) data.order.assigned_bottle_ids = savedOrder.assigned_bottle_ids;
+    }
     return { order: mapOrderRowToUi(data.order, new Map([[data.order.id, data.items]])) };
   },
 

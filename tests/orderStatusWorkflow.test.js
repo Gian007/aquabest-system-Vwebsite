@@ -359,7 +359,7 @@ test('isFutureScheduledOrder separates future preferred dates from today active 
   assert.equal(isFutureScheduledOrder(rescheduledOrder, '2026-12-06'), true);
 });
 
-test('getCustomerActivityBadge classifies Active, Loyal, and Inactive (3+ mos no order)', () => {
+test('getCustomerActivityBadge classifies Active and Inactive (3+ mos no order)', () => {
   const inactive = getCustomerActivityBadge([{ date: '2026-08-01', status: 'Delivered' }], '2026-12-06');
   assert.equal(inactive.tone, 'inactive');
   assert.match(inactive.label, /3\+ mos/i);
@@ -367,11 +367,11 @@ test('getCustomerActivityBadge classifies Active, Loyal, and Inactive (3+ mos no
   const active = getCustomerActivityBadge([{ date: '2026-12-01', status: 'Delivered' }], '2026-12-06');
   assert.equal(active.tone, 'active');
 
-  const loyal = getCustomerActivityBadge(
+  const repeatCustomer = getCustomerActivityBadge(
     [1, 2, 3, 4, 5].map((d) => ({ date: `2026-12-0${d}`, status: 'Delivered' })),
     '2026-12-06'
   );
-  assert.equal(loyal.tone, 'loyal');
+  assert.equal(repeatCustomer.tone, 'active');
 });
 
 test('buildDailyRiderTally computes per-rider delivery counts and gallons filtered by date', () => {
