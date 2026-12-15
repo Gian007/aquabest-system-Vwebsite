@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { FiBell, FiClipboard, FiDroplet, FiPackage, FiCheck, FiCheckCircle, FiArrowRight, FiInbox } from 'react-icons/fi';
+import { FiBell, FiClipboard, FiDroplet, FiPackage, FiCheck, FiCheckCircle, FiArrowRight, FiInbox, FiMessageSquare } from 'react-icons/fi';
 import { formatOrderTitle, resolveProduct } from '../data/managerDemo.js';
 
 export default function ManagementNotifications({
@@ -9,6 +9,8 @@ export default function ManagementNotifications({
   orders = [],
   stock = [],
   rolloverAlerts = [],
+  chatNotifications = [],
+  onMarkNotificationRead,
   onNavigate
 }) {
   const [readIds, setReadIds] = useState([]);
@@ -97,12 +99,28 @@ export default function ManagementNotifications({
         });
       });
 
-    return list.map((notice) => ({ ...notice, recipientUserId: currentUserId })).filter((notice) => notice.recipientUserId === currentUserId);
-  }, [isStaff, isOwner, currentUserId, orders, stock, rolloverAlerts]);
+    (Array.isArray(chatNotifications) ? chatNotifications : []).forEach((notice) => {
+      list.push({
+        id: notice.id,
+        category: 'Customer Messages',
+        title: notice.title || 'Customer sent a message',
+        description: notice.message || '',
+        target: 'orders',
+        icon: FiMessageSquare,
+        serverRead: Boolean(notice.read)
+      });
+    });
 
-  const unread = notices.filter((n) => !readIds.includes(n.id)).length;
-  const visible = filter === 'unread' ? notices.filter((n) => !readIds.includes(n.id)) : notices;
-  const read = (id) => setReadIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    return list.map((notice) => ({ ...notice, recipientUserId: currentUserId })).filter((notice) => notice.recipientUserId === currentUserId);
+  }, [isStaff, isOwner, currentUserId, orders, stock, rolloverAlerts, chatNotifications]);
+
+  const isRead = (notice) => notice.serverRead || readIds.includes(notice.id);
+  const unread = notices.filter((n) => !isRead(n)).length;
+  const visible = filter === 'unread' ? notices.filter((n) => !isRead(n)) : notices;
+  const read = (id) => {
+    setReadIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    onMarkNotificationRead?.(id);
+  };
 
   return (
     <section className="mgmt-notification-page">
@@ -124,7 +142,7 @@ export default function ManagementNotifications({
           type="button"
           className="mgmt-notification-markall"
           disabled={!unread}
-          onClick={() => setReadIds((old) => [...new Set([...old, ...notices.map((n) => n.id)])])}
+          onClick={() => notices.filter((n) => !isRead(n)).forEach((n) => read(n.id))}
         >
           <FiCheckCircle /> Mark all read
         </button>
@@ -139,7 +157,7 @@ export default function ManagementNotifications({
         <div className="mgmt-notification-list">
           {visible.map((n) => {
             const Icon = n.icon;
-            const seen = readIds.includes(n.id);
+            const seen = isRead(n);
             return (
               <article className={'mgmt-notification-card ' + (seen ? 'is-read' : '')} key={n.id}>
                 <div className="mgmt-notification-icon"><Icon /></div>

@@ -215,7 +215,7 @@ export async function requestPersonalEmailChange(email, business) {
     throw new Error('Enter a valid email address.');
   }
   if (isDemoProfileMode()) {
-    throw new Error('Sign-in email changes require a connected Supabase Auth environment (demo emails are read-only).');
+    throw new Error('Sign-in email changes are unavailable in this environment. Contact the system administrator.');
   }
   const url = new URL(import.meta.env.BASE_URL, window.location.origin);
   if (business) url.searchParams.set('view', 'business');

@@ -24,6 +24,7 @@ import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
 import DigitalReceiptModal from '../components/DigitalReceiptModal.jsx';
 import ChangeBottleModal from '../components/ChangeBottleModal.jsx';
 import OrderChatDrawer from '../components/OrderChatDrawer.jsx';
+import CustomerCancellationRequests from '../components/CustomerCancellationRequests.jsx';
 import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
 import CustomerDirectory from './CustomerDirectory.jsx';
 import { saveLocalProof, getLocalProof } from './staffProofStorage.js';
@@ -38,6 +39,7 @@ import {
 import { STAFF_DEMO_KEYS, loadStaffDemo, saveStaffDemo } from '../services/staffDemoAdapter.js';
 import { isDispenserAsset } from '../services/supabaseDataAdapter.js';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
+import { acknowledgeStaffCustomerMessageNotifications, fetchStaffCustomerMessageNotifications } from '../services/orderChatService.js';
 import { useSmartScrollNav } from '../hooks/useSmartScrollNav.js';
 import { useSidebarLayout } from '../hooks/useSidebarLayout.js';
 import {
@@ -68,6 +70,7 @@ import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
 import OfflineStatusBanner from '../components/OfflineStatusBanner.jsx';
 import { makeClientEventId } from '../services/offlineOutbox.js';
 import { normalizePhonePH } from '../services/customerAuth.js';
+import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import {
   CANCEL_DELIVERY_REASONS,
   DEFAULT_CANCEL_REASON,
@@ -236,6 +239,12 @@ const labels = {
 };
 const now = () => new Date().toLocaleString('en-PH');
 const localToday = () => new Date().toLocaleDateString('en-CA');
+const completedDateOf = (order) => {
+  const value = order.completedAtISO || order.completed_at || order.cancelledAt || order.createdAtISO || order.created_at || order.date || '';
+  if (!value) return '';
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? String(value).slice(0, 10) : parsed.toLocaleDateString('en-CA');
+};
 
 export default function StaffOperations({ onLogout, onSessionUpdate, staffSession }) {
   const currentStaffId = staffSession?.username || 'staff';
@@ -271,6 +280,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
   const [tab, setTab] = useState('all');
   const [taskFilter, setTaskFilter] = useState('all');
   const [historyFilter, setHistoryFilter] = useState('All');
+  const [historyDate, setHistoryDate] = useState('');
   const [search, setSearch] = useState('');
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -297,6 +307,9 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
   const [changeBottleState, setChangeBottleState] = useState(null); // { order, currentBottleId }
   const [bottleSyncTick, setBottleSyncTick] = useState(0);
   const [liveProducts, setLiveProducts] = useState(() => getCachedProducts({ activeOnly: true }));
+  const remoteMessageNotificationIds = useRef(new Set());
+  const remoteMessageNotificationSnapshotReady = useRef(false);
+  const notifiedCancellationRequests = useRef(new Set());
 
   useEffect(() => {
     let active = true;
@@ -367,16 +380,16 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
           const shared = await managementDataAdapter.loadCashRemittances();
           remittanceByOrder = new Map(shared.map(row => [row.order_id, row]));
         } catch (error) {
-          setNotice(prev => prev || error.message);
+          setNotice(prev => prev || formatUserFacingSupabaseError(error, 'staff-remittance-load'));
         }
         if (ws?.backendError) {
-          setNotice((prev) => prev || `Supabase sync notice: ${ws.backendError}`);
+          setNotice((prev) => prev || formatUserFacingSupabaseError(ws.backendError, 'staff-workspace-sync'));
         }
         if (Array.isArray(ws?.customers)) setCustomers(ws.customers);
         if (Array.isArray(ws?.lentAssets)) setLentAssets(ws.lentAssets.filter((asset) => !isDispenserAsset(asset)));
         if (Array.isArray(ws?.trips)) {
           const myTrips = staffSession?.employeeId
-            ? ws.trips.filter((trip) => trip.assignedEmployeeId === staffSession.employeeId)
+            ? ws.trips.filter((trip) => String(trip.assignedEmployeeId || '') === String(staffSession.employeeId))
             : [];
           setTrips(myTrips);
         }
@@ -399,7 +412,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
             else if (o.status === 'Picked Up') stage = 'picked';
             else if (o.status === 'Completed') stage = isPickup ? 'picked' : 'delivered';
             else if (o.status === 'Out for Delivery') stage = 'out';
-            else if (o.status === 'Ready') stage = isPickup ? 'pickup' : o.staffTaskKind === 'delivery' ? 'delivery' : 'ready';
+            else if (o.status === 'Ready') stage = isPickup ? 'pickup' : (o.staffTaskKind === 'delivery' || o.assignedEmployeeId || o.assignedUserId) ? 'delivery' : 'ready';
             else if (o.status === 'Preparing') stage = 'refilling';
             else if (o.staffTaskKind === 'collection') stage = Number(o.actualEmptiesCollected) > 0 ? 'collectionTransit' : 'collectionClaimed';
             else if (collectionRequired && ['Pending Confirmation', 'Confirmed'].includes(o.status) && !(Number(o.actualEmptiesCollected) > 0)) stage = 'collection';
@@ -407,15 +420,17 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
 
             const resolvedStage = stage;
             const assignedStaff = o.assigned && !['Unassigned', 'Station Counter'].includes(o.assigned) ? o.assigned : null;
-            const resolvedClaimedBy = ['refilling', 'out', 'collectionClaimed', 'collectionTransit', 'delivery'].includes(stage)
-              ? (o.assignedEmployeeId === staffSession?.employeeId ? currentStaffId : assignedStaff)
-              : null;
+            const assignmentMatchesCurrentStaff = Boolean(
+              (staffSession?.employeeId && String(o.assignedEmployeeId || '') === String(staffSession.employeeId)) ||
+              (currentUserId && o.assignedUserId === currentUserId) ||
+              (!isApiMode && assignedStaff && assignedStaff.toLowerCase() === currentStaffId.toLowerCase())
+            );
+            const resolvedClaimedBy = assignmentMatchesCurrentStaff
+              ? currentStaffId
+              : (['refilling', 'out', 'collectionClaimed', 'collectionTransit', 'delivery'].includes(stage) ? assignedStaff : null);
 
             const isAssignedToMe =
-              assignedStaff &&
-              (o.assignedUserId
-                ? o.assignedUserId === currentUserId
-                : (!isApiMode && assignedStaff.toLowerCase() === currentStaffId.toLowerCase())) &&
+              assignmentMatchesCurrentStaff &&
               !['walkin_completed', 'delivered', 'picked', 'failed'].includes(resolvedStage);
             const assignKey = `${o.id}:${assignedStaff}:${resolvedStage}`;
             if (isAssignedToMe && !seenAssignmentsRef.current.has(assignKey)) {
@@ -442,7 +457,9 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
               address: o.address || o.notes || '',
               latitude: o.latitude ?? existing?.latitude ?? null,
               longitude: o.longitude ?? existing?.longitude ?? null,
+              tripId: o.tripId || existing?.tripId || null,
               assignedUserId: o.assignedUserId || null,
+              assignedEmployeeId: o.assignedEmployeeId || null,
               customerUserId: o.customerUserId || null,
               notes: o.notes || '',
               status: cancelled ? 'Cancelled' : o.status,
@@ -455,12 +472,20 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
               cancelReason: o.cancelReason || existing?.cancelReason || '',
               cancelledBy: o.cancelledBy || existing?.cancelledBy || '',
               cancelledAt: o.cancelledAt || existing?.cancelledAt || null,
+              cancellationRequestStatus: o.cancellationRequestStatus || '',
+              cancellationRequestReason: o.cancellationRequestReason || '',
+              cancellationRequestNote: o.cancellationRequestNote || '',
+              cancellationRequestedAt: o.cancellationRequestedAt || null,
+              cancellationReviewedBy: o.cancellationReviewedBy || '',
+              cancellationReviewedAt: o.cancellationReviewedAt || null,
+              cancellationReviewNote: o.cancellationReviewNote || '',
               preferredDeliveryDate: o.preferredDeliveryDate || '',
               rescheduleRequestedDate: o.rescheduleRequestedDate || '',
               paymentMethod: o.paymentMethod || 'Cash',
               paymentStatus: o.paymentStatus || 'Unpaid',
               reference: o.reference || '',
               createdAtISO: o.created_at || `${o.date}T09:00:00+08:00`,
+              completedAtISO: o.completed_at || o.cancelledAt || existing?.completedAtISO || '',
               createdAt: formatShortTimestamp(o.created_at || o.date),
               stage: resolvedStage,
               cashCollected: o.actualCashCollected ?? existing?.cashCollected,
@@ -518,7 +543,60 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     setNotifications((prev) => [event, ...prev].slice(0, 60));
     if (notificationPrefs[type] !== false) setToast(event);
   };
-  const markNotificationsRead = (ids) => setNotifications((prev) => prev.map((n) => (ids.includes(n.id) ? { ...n, read: true } : n)));
+
+  useEffect(() => {
+    for (const order of orders) {
+      if (order.cancellationRequestStatus !== 'Pending') continue;
+      const requestKey = `${order.id}:${order.cancellationRequestedAt || ''}`;
+      if (notifiedCancellationRequests.current.has(requestKey)) continue;
+      notifiedCancellationRequests.current.add(requestKey);
+      notify(`Customer requested cancellation: ${order.customer || 'Customer'} · ${order.id}`);
+    }
+  }, [orders]);
+
+  useEffect(() => {
+    if (!isApiMode || !currentUserId) return undefined;
+    let active = true;
+    const poll = async () => {
+      try {
+        const remoteNotifications = await fetchStaffCustomerMessageNotifications();
+        if (!active) return;
+        const unseen = remoteNotifications.filter((item) => !remoteMessageNotificationIds.current.has(item.id));
+        for (const item of remoteNotifications) remoteMessageNotificationIds.current.add(item.id);
+        if (remoteMessageNotificationSnapshotReady.current && unseen.length) {
+          const newest = unseen.find((item) => !item.read);
+          if (newest && notificationPrefs.orders !== false) setToast(newest);
+        }
+        remoteMessageNotificationSnapshotReady.current = true;
+        setNotifications((current) => {
+          const merged = new Map(remoteNotifications.map((item) => [item.id, item]));
+          for (const item of current) if (!merged.has(item.id)) merged.set(item.id, item);
+          return [...merged.values()].sort((a, b) => Date.parse(b.createdAt || b.time || 0) - Date.parse(a.createdAt || a.time || 0)).slice(0, 60);
+        });
+      } catch (error) {
+        console.error('[staff-customer-chat-notifications] Could not load saved staff notifications:', error);
+      }
+    };
+    poll();
+    const timer = window.setInterval(poll, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [isApiMode, currentUserId, notificationPrefs.orders]);
+
+  const reviewCustomerCancellation = async (order, decision) => {
+    const { order: reviewed } = await managementDataAdapter.reviewCustomerCancellation(order.id, decision);
+    setOrders((current) => current.map((item) => item.id === order.id ? { ...item, ...reviewed } : item));
+    const resultText = decision === 'approve' ? 'approved and cancelled' : 'declined';
+    setNotice(`Customer cancellation request for ${order.id} was ${resultText}.`);
+    notify(`Customer cancellation request ${resultText}: ${order.customer || 'Customer'} · ${order.id}`);
+  };
+  const markNotificationsRead = (ids) => {
+    setNotifications((prev) => prev.map((n) => (ids.includes(n.id) ? { ...n, read: true } : n)));
+    const remoteIds = ids.filter((id) => remoteMessageNotificationIds.current.has(id));
+    if (remoteIds.length) acknowledgeStaffCustomerMessageNotifications(remoteIds).catch((error) => {
+      console.error('[staff-customer-chat-notifications] Could not mark saved notifications read:', error);
+      setNotice('The notification could not be marked read on the server. Check your connection and retry.');
+    });
+  };
   const deleteNotification = (id) => setNotifications((prev) => prev.filter((n) => n.id !== id));
   const notificationUnread = notifications.filter((n) => !n.read).length;
   const openNotificationPage = (view = 'list') => {
@@ -820,7 +898,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
         notify(msg);
       }
     } catch (err) {
-      setNotice(`Could not save POS sale: ${err?.message || 'Unexpected error'}`);
+      setNotice(`Could not save POS sale: ${formatUserFacingSupabaseError(err, 'staff-pos-sale')}`);
     } finally {
       setSavingSale(false);
     }
@@ -843,7 +921,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     [orders, currentStaffId, staffSession?.label]
   );
   const mine = orders.filter(
-    (o) => !isOrderCancelled(o) && o.claimedBy === currentStaffId && ['collectionClaimed', 'collectionTransit', 'refilling', 'delivery', 'out'].includes(o.stage)
+    (o) => !isOrderCancelled(o) && o.claimedBy === currentStaffId && ['collectionClaimed', 'collectionTransit', 'refilling', 'delivery', 'out', 'ready', 'pickup'].includes(o.stage)
   );
   const heldForManager = orders.filter((o) => !isOrderCancelled(o) && (o.stage === 'manager_review' || isOrderPendingManagerVerification(o)));
   const collection = orders.filter((o) => !isOrderCancelled(o) && !isOrderPendingManagerVerification(o) && o.stage === 'collection');
@@ -926,7 +1004,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
       await managementDataAdapter.claimOrderTasks(ids, kind);
       return true;
     } catch (err) {
-      setNotice(err?.message || 'Could not claim the selected tasks.');
+      setNotice(formatUserFacingSupabaseError(err, 'staff-claim-tasks'));
       return false;
     }
   };
@@ -1031,7 +1109,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
         : item));
       setNotice(`Order ${formatOrderTitle(order.customer, order.id)} confirmed and queued for staff processing.`);
     } catch (error) {
-      setNotice(error?.message || 'Could not confirm this customer order.');
+      setNotice(formatUserFacingSupabaseError(error, 'staff-confirm-order'));
     }
   };
   const completeRefill = async (id) => {
@@ -1077,7 +1155,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
           client_event_id: makeClientEventId('pickup', id), type: 'pickup_complete', orderId: id, requireOnline: true
         });
       } catch (error) {
-        setNotice(error.message);
+        setNotice(formatUserFacingSupabaseError(error, 'staff-confirm-pickup'));
         return;
       }
     }
@@ -1105,7 +1183,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
         else setTrips((prev) => [...prev, { id: tripId, orderIds: valid, startedAt: new Date().toISOString(), status: 'active' }]);
       }
     } catch (err) {
-      setNotice(err?.message || 'Could not save the delivery trip to Supabase. Orders were not dispatched.');
+      setNotice(formatUserFacingSupabaseError(err, 'staff-delivery-dispatch') + ' Orders were not dispatched.');
       return;
     } finally {
       tripMutationRef.current = false;
@@ -1121,7 +1199,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
         patch: { status: 'Out for Delivery', assigned: currentStaffId }
       }).then((res) => {
         if (res?.queued && res?.error) {
-          setNotice(`Dispatch ${oid} queued for sync (${res.error}).`);
+          setNotice(`Dispatch ${oid} is queued to sync. ${formatUserFacingSupabaseError(res.error, 'staff-dispatch-sync')}`);
         }
       });
     });
@@ -1144,7 +1222,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
       });
       update([id], { stage: 'failed', issueReason: reason.trim(), failedAt: now() }, result?.queued ? `${message} It will sync when online.` : message);
     } catch (err) {
-      setNotice(err?.message || `Could not record delivery issue for ${id}.`);
+      setNotice(`${formatUserFacingSupabaseError(err, 'staff-delivery-issue')} Order: ${id}.`);
     }
   };
   const openCancelOrder = (id) => {
@@ -1213,7 +1291,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
       setCancelTargetId(null);
       setCancelNote('');
     } catch (err) {
-      setNotice(err?.message || `Could not cancel order ${cancelTargetId}.`);
+      setNotice(`${formatUserFacingSupabaseError(err, 'staff-cancel-order')} Order: ${cancelTargetId}.`);
     } finally {
       setCancellingOrder(false);
     }
@@ -1238,7 +1316,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
         setTrips((prev) => prev.map((t) => (t.id === id ? { ...t, status: 'closed', endedAt: new Date().toISOString() } : t)));
       }
     } catch (err) {
-      setNotice(err?.message || 'Could not close the delivery trip in Supabase.');
+      setNotice(formatUserFacingSupabaseError(err, 'staff-trip-close'));
       return;
     } finally {
       tripMutationRef.current = false;
@@ -1313,7 +1391,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
       setCameraOrder(null);
       setPhoto(null);
     } catch (err) {
-      setProofError(err?.message || 'Could not save proof locally.');
+      setProofError(formatUserFacingSupabaseError(err, 'staff-delivery-confirmation'));
     } finally {
       setProofSaving(false);
     }
@@ -1328,7 +1406,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
         setNotice('Cash remittance saved for supervisor review.');
         return;
       } catch (error) {
-        setNotice(error.message);
+        setNotice(formatUserFacingSupabaseError(error, 'staff-cash-remittance'));
         return;
       }
     }
@@ -1344,7 +1422,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
       }
       setProofPreview(URL.createObjectURL(record.file));
     } catch (err) {
-      setNotice(err?.message || 'Could not open local proof.');
+      setNotice(formatUserFacingSupabaseError(err, 'staff-open-proof'));
     }
   };
 
@@ -1371,7 +1449,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
               : ['delivery', 'out'].includes(o.stage)
       )
       : page === 'history'
-        ? historyConsolidated.filter((o) => matchesHistoryProcessFilter(o, historyFilter))
+        ? historyConsolidated.filter((o) => matchesHistoryProcessFilter(o, historyFilter) && (!historyDate || completedDateOf(o) === historyDate))
         : page === 'queue'
           ? tab === 'all'
             ? [...collection, ...pending, ...ready, ...pickup]
@@ -1415,20 +1493,22 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
   const canStaffPos = canOperatePos('staff', staffPermissions);
 
   const filtered = useMemo(
-    () =>
-      sortOperationalQueueWithRushFairness(
-        list.filter(
+    () => {
+      const matches = list.filter(
           (o) =>
             matchesOrderSearch(o, search) &&
             (page === 'history' ||
               stageFilter === 'all' ||
               (stageFilter === 'overdue' ? elapsed(o, clock).mins > 15 : stageGroup(o) === stageFilter))
-        ),
-        {
-          nowMs: clock,
-          standardDirection: sortOrder === 'oldest' ? 'oldest' : 'newest'
-        }
-      ),
+        );
+      if (page === 'history') {
+        return matches;
+      }
+      return sortOperationalQueueWithRushFairness(matches, {
+        nowMs: clock,
+        standardDirection: sortOrder === 'oldest' ? 'oldest' : 'newest'
+      });
+    },
     [list, search, clock, sortOrder, stageFilter, page]
   );
 
@@ -1950,6 +2030,9 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
 
           {(page === 'queue' || page === 'tasks' || page === 'history') && (
             <>
+              {page === 'queue' && (
+                <CustomerCancellationRequests orders={orders} onReview={reviewCustomerCancellation} />
+              )}
               {page === 'queue' && heldForManager.length > 0 && (
                 <div
                   className="staffapp-sheet-info"
@@ -2003,9 +2086,9 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                 <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search Order Ref (e.g. AB-411086), customer, gallon label or address" aria-label="Search orders" />
               </label>
               {page === 'history' && (
-                <div className="ab-history-filter-bar" role="group" aria-label="Filter completed history by process">
+                <div className="ab-history-filter-bar" role="group" aria-label="Filter completed history by process and completion date">
                   {HISTORY_PROCESS_FILTERS.map((chip) => {
-                    const count = historyConsolidated.filter((o) => matchesHistoryProcessFilter(o, chip)).length;
+                    const count = historyConsolidated.filter((o) => matchesHistoryProcessFilter(o, chip) && (!historyDate || completedDateOf(o) === historyDate)).length;
                     return (
                       <button
                         key={chip}
@@ -2017,6 +2100,11 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                       </button>
                     );
                   })}
+                  <label className="ab-history-date-filter">
+                    <span>Completed date</span>
+                    <input type="date" value={historyDate} onChange={(event) => setHistoryDate(event.target.value)} aria-label="Show completed history for date" />
+                  </label>
+                  {historyDate && <button type="button" className="ab-history-chip" onClick={() => setHistoryDate('')}>All dates</button>}
                 </div>
               )}
               {page === 'tasks' && (

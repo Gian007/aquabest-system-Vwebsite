@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { isDemoCustomerMode } from '../../services/customerAuth.js';
-import { supabase } from '../../services/supabaseClient.js';
+import { formatUserFacingSupabaseError, supabase } from '../../services/supabaseClient.js';
 import { OperationalStateCard, SyncStatusBadge } from '../../components/ui/RoleUiPrimitives.jsx';
 
 const DEMO_COLLECTION_KEY = 'aquabest-demo-customer-collection-v1';
@@ -99,7 +99,7 @@ export default function CustomerCollectionPanel({ customerId }) {
       setRecords(old => old?.customerId === customerId ? {
         ...old, reminders: old.reminders.map(item => item.id === data.id ? { ...item, status: data.status } : item)
       } : old);
-    } catch (failure) { setError(failure.message); }
+    } catch (failure) { setError(formatUserFacingSupabaseError(failure, 'customer-bottle-collection')); }
     finally { setSaving(null); }
   }
 

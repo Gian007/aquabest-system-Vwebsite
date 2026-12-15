@@ -13,7 +13,6 @@ import CustomerCustodyModal from './Component_Customer/CustomerCustodyModal.jsx'
 import { useCustomerBottleCustody } from '../hooks/useCustomerBottleCustody.js';
 import { isDelivery } from './Component_Customer/orderData.js';
 import {
-  buildCancellationNote,
   canCustomerSelfCancel,
   getCustomerCancelLockReason,
   isActiveOperationalOrder
@@ -45,7 +44,7 @@ import { clearCustomerSession, canCustomerPlaceOrder, formatPhoneE164PH, getCust
 import { buildWelcomeGreeting } from '../utils/portalLabels.js';
 import { computeAutoDeliveryFee, loadLocalDeliveryFeeConfig } from '../services/deliveryFeeService.js';
 import DeliveryAddressDialog from '../components/DeliveryAddressDialog.jsx';
-import { supabase, supabaseConfigured } from '../services/supabaseClient.js';
+import { formatUserFacingSupabaseError, supabase, supabaseConfigured } from '../services/supabaseClient.js';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
@@ -501,7 +500,7 @@ export default function CustomerWeb() {
         }
       } catch (err) {
         if (!managementDataAdapter.isDemo && err?.message) {
-          setNotice((prev) => prev || `Live order sync error: ${err.message}`);
+          setNotice((prev) => prev || formatUserFacingSupabaseError(err, 'customer-order-sync'));
         }
       }
     };
@@ -881,7 +880,7 @@ export default function CustomerWeb() {
       triggerHaptic('success');
       goOrders();
     } catch (err) {
-      setNotice(`Could not submit order: ${err?.message || 'Please try again.'}`);
+      setNotice(`Could not submit order: ${formatUserFacingSupabaseError(err, 'customer-place-order')}`);
     } finally {
       setSubmitting(false);
     }
@@ -997,35 +996,17 @@ export default function CustomerWeb() {
       throw new Error(msg);
     }
     const cleanReason = String(reason || 'Changed mind / Ordered by mistake').trim();
-    const nowIso = new Date().toISOString();
-    const mergedNotes = buildCancellationNote(order.notes, cleanReason, note, 'Customer');
+    const result = await managementDataAdapter.cancelCustomerOrder(order.id, { reason: cleanReason, note });
+    const requested = result?.order || {
+      ...order,
+      cancellationRequestStatus: 'Pending',
+      cancellationRequestReason: cleanReason,
+      cancellationRequestNote: note,
+      cancellationRequestedAt: new Date().toISOString()
+    };
 
-    if (!managementDataAdapter.isDemo) {
-      await managementDataAdapter.cancelCustomerOrder(order.id, {
-        reason: cleanReason,
-        note,
-        existingNotes: order.notes || ''
-      });
-    } else {
-      await managementDataAdapter.cancelCustomerOrder(order.id, { reason: cleanReason, note });
-    }
-
-    setOrders((current) =>
-      current.map((o) =>
-        o.id === order.id
-          ? {
-              ...o,
-              status: 'Cancelled',
-              cancelReason: cleanReason,
-              cancelledBy: 'Customer',
-              cancelledAt: nowIso,
-              notes: mergedNotes,
-              processSteps: [...new Set([...(o.processSteps || []), 'Cancelled'])]
-            }
-          : o
-      )
-    );
-    setNotice(`Order ${order.id} was cancelled and moved to Order History.`);
+    setOrders((current) => current.map((o) => o.id === order.id ? { ...o, ...requested } : o));
+    setNotice(`Cancellation request for order ${order.id} was sent. Staff or a manager must approve it before the order is cancelled.`);
   };
 
   const handleSaveAccount = async (profile) => {

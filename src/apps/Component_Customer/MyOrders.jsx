@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { formatUserFacingSupabaseError } from '../../services/supabaseClient.js';
 import { createPortal } from 'react-dom';
 import {
   FiAlertTriangle, FiArrowLeft, FiArrowRight, FiBookmark, FiCheckCircle, FiClock, FiFileText,
@@ -81,7 +82,7 @@ function PaymentReferenceBar({ order, onSave }) {
       await onSave(order, reference.trim());
       setEditing(false);
     } catch (err) {
-      setError(err?.message || 'Could not save your payment reference.');
+      setError(formatUserFacingSupabaseError(err, 'customer-payment-reference'));
     } finally {
       setSaving(false);
     }
@@ -365,7 +366,8 @@ export default function MyOrders({
         const autoCancelled = cancelled && isAutoCancelledPastCutoff(order);
         const pendingManagerReview = !cancelled && isOrderPendingManagerVerification(order);
         const verificationReasons = pendingManagerReview ? extractVerificationReasons(order) : [];
-        const canSelfCancel = tab === 'ongoing' && canCustomerSelfCancel(order);
+        const cancellationPending = order.cancellationRequestStatus === 'Pending';
+        const canSelfCancel = tab === 'ongoing' && !cancellationPending && canCustomerSelfCancel(order);
         const isTrackingOpen = expanded === order.id;
         const assignedBottleIds = Array.isArray(order.assignedBottleIds)
           ? order.assignedBottleIds
@@ -517,7 +519,11 @@ export default function MyOrders({
               <div className="ab-shopee-foot-bottom">
                 <p className="ab-shopee-helper">
                   {tab === 'ongoing' ? (
-                    canSelfCancel ? (
+                    cancellationPending ? (
+                      'Cancellation request sent. The order will be cancelled after staff or manager approval.'
+                    ) : order.cancellationRequestStatus === 'Rejected' ? (
+                      `Cancellation request declined${order.cancellationReviewNote ? `: ${order.cancellationReviewNote}` : '.'}`
+                    ) : canSelfCancel ? (
                       'You can self-cancel while order is still Pending or Confirmed.'
                     ) : (
                       <>

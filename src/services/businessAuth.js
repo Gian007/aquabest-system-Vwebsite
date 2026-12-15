@@ -134,7 +134,7 @@ async function resolveEmployeeSession(user) {
   const session = toBusinessSession(user, employee);
   if (!session) {
     await supabase.auth.signOut().catch(() => {});
-    throw new Error('This Supabase account is not linked to an active AquaBest employee. Ask the owner to set up your employee record.');
+    throw new Error('This account is not linked to an active AquaBest employee. Ask the owner to set up your employee record.');
   }
   return session;
 }
@@ -150,7 +150,7 @@ export async function loginBusinessAccount(email, password) {
     return loginDemoBusinessRole(match.role);
   }
   if (!supabaseConfigured || !supabase) {
-    throw new Error('Business sign-in is unavailable because Supabase is not configured.');
+    throw new Error('Employee sign-in is temporarily unavailable. Contact the system administrator.');
   }
   if (!cleanEmail.includes('@')) throw new Error('Enter your employee email address.');
 
@@ -173,7 +173,7 @@ export async function requestBusinessPasswordReset(email) {
     return { sent: true, email: cleanEmail, mode: 'demo' };
   }
   if (!supabaseConfigured || !supabase) {
-    throw new Error('Password recovery email is unavailable because Supabase is not configured.');
+    throw new Error('Password recovery is temporarily unavailable. Contact the system administrator.');
   }
   const redirectTo =
     typeof window !== 'undefined'
@@ -189,7 +189,7 @@ export async function requestBusinessPasswordReset(email) {
 
 export async function completeBusinessPasswordRecovery(password) {
   if (!supabaseConfigured || !supabase) {
-    throw new Error('Password recovery is unavailable because Supabase is not configured.');
+    throw new Error('Password recovery is temporarily unavailable. Contact the system administrator.');
   }
   const { error } = await supabase.auth.updateUser({ password });
   if (error) {
@@ -236,7 +236,7 @@ export async function logoutBusinessAccount() {
 }
 
 export async function changeEmployeePassword(password) {
-  if (!supabaseConfigured || !supabase) throw new Error('Password changes are unavailable because Supabase is not configured.');
+  if (!supabaseConfigured || !supabase) throw new Error('Password changes are temporarily unavailable. Contact the system administrator.');
   const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
   if (sessionError) throw new Error(formatSupabaseError(sessionError, 'business-auth'));
   const email = sessionData.session?.user?.email;

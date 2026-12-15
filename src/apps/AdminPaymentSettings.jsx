@@ -18,6 +18,7 @@ import {
   validateQrImageFile
 } from '../services/paymentConfigService.js';
 import { PaymentMethodIcon, formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
+import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import {
   loadDownPaymentPolicy,
   loadDownPaymentPolicyRemote,
@@ -158,7 +159,7 @@ export default function AdminPaymentSettings({ isOwner = false, actorName = 'Adm
       {backendWarning && (
         <div className="mgmt-notice" role="alert" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <FiAlertTriangle aria-hidden="true" />
-          <span>Supabase payment config sync error: {backendWarning}</span>
+          <span>{formatUserFacingSupabaseError(backendWarning, 'payment-settings-sync')}</span>
         </div>
       )}
 

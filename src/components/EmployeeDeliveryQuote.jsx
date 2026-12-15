@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import CustomerLocationPinPicker from './CustomerLocationPinPicker.jsx';
 import { formatMoney } from '../data/managerDemo.js';
-import { supabase } from '../services/supabaseClient.js';
+import { formatUserFacingSupabaseError, supabase } from '../services/supabaseClient.js';
 
 import { deliveryQuoteKey } from '../services/deliveryFeeService.js';
 
@@ -22,7 +22,7 @@ export default function EmployeeDeliveryQuote({ sale, setSale }) {
     }
     if (!supabase) {
       setLoading(false);
-      setError('Supabase delivery quoting is not configured.');
+      setError('Delivery fee calculation is unavailable right now. Please contact the station administrator.');
       return () => { active = false; };
     }
 
@@ -43,7 +43,7 @@ export default function EmployeeDeliveryQuote({ sale, setSale }) {
             : current);
         }
       } catch (quoteError) {
-        if (active) setError(quoteError?.message || 'Could not calculate the delivery fee.');
+        if (active) setError(formatUserFacingSupabaseError(quoteError, 'delivery-quote'));
       } finally {
         if (active) setLoading(false);
       }

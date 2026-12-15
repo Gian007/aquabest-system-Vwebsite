@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { isDemoCustomerMode } from '../services/customerAuth.js';
-import { supabase } from '../services/supabaseClient.js';
+import { formatUserFacingSupabaseError, supabase } from '../services/supabaseClient.js';
 import { BOTTLE_UPDATED_EVENT, loadLocalBottleEvents, loadLocalBottleUnits } from '../services/bottleCustodyService.js';
 
 const DEMO_COLLECTION_KEY = 'aquabest-demo-customer-collection-v1';
@@ -191,7 +191,7 @@ export function useCustomerBottleCustody(customerId) {
             : old
         );
       } catch (failure) {
-        setError(failure?.message || 'Could not confirm bottle return pickup.');
+        setError(formatUserFacingSupabaseError(failure, 'customer-bottle-return'));
         throw failure;
       } finally {
         setSaving(null);

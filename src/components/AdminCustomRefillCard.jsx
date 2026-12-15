@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { FiDroplet, FiSave } from 'react-icons/fi';
 import { WATER_TYPE_OPTIONS } from '../data/officialProductCatalog.js';
 import { formatMoney } from '../data/managerDemo.js';
+import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import {
   calculateCustomRefillPricing,
   formatLiters,
@@ -68,7 +69,7 @@ export default function AdminCustomRefillCard({ actorName = 'Admin', onSaved }) 
       setFeedback(msg);
       onSaved?.(msg, res.config);
     } catch (err) {
-      setError(err?.message || 'Could not save custom refill pricing configuration.');
+      setError(formatUserFacingSupabaseError(err, 'custom-refill-settings'));
     } finally {
       setSaving(false);
     }

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import { FiEye, FiEyeOff } from 'react-icons/fi';
 import logo from '../assets/AquaBest logo.png';
 import ThemeToggle from '../components/ThemeToggle.jsx';
@@ -22,7 +23,7 @@ export default function EmployeePasswordReset({ session, isRecoveryMode = false,
     try {
       await onPasswordChanged(password);
     } catch (changeError) {
-      setError(changeError?.message || 'Could not update your password. Please try again.');
+      setError(formatUserFacingSupabaseError(changeError, 'employee-password-change'));
     } finally {
       setBusy(false);
     }

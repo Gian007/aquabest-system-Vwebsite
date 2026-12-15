@@ -79,6 +79,13 @@ function mapOrderRowToUi(row, itemsByOrderId = new Map()) {
     cancelReason: row.cancel_reason || '',
     cancelledBy: row.cancelled_by || '',
     cancelledAt: row.cancelled_at || null,
+    cancellationRequestStatus: row.cancellation_request_status || '',
+    cancellationRequestReason: row.customer_cancel_reason || '',
+    cancellationRequestNote: row.customer_cancel_note || '',
+    cancellationRequestedAt: row.customer_cancel_requested_at || null,
+    cancellationReviewedBy: row.customer_cancel_reviewed_by || '',
+    cancellationReviewedAt: row.customer_cancel_reviewed_at || null,
+    cancellationReviewNote: row.customer_cancel_review_note || '',
     processSteps: Array.isArray(row.process_steps) ? row.process_steps : [],
     preferredDeliveryDate: row.preferred_delivery_date || '',
     rescheduleRequestedDate: row.reschedule_requested_date || '',
@@ -152,7 +159,7 @@ function dataUrlToBlob(dataUrl) {
 
 async function resolveAuthenticatedCustomerId(explicitId = null, { requireOwn = false } = {}) {
   if (!supabase) {
-    if (requireOwn) throw new Error('A signed-in Supabase customer account is required to place this order.');
+    if (requireOwn) throw new Error('Sign in to your customer account before placing this order.');
     return isUuid(explicitId) ? explicitId : null;
   }
   const { data: sessionData } = await supabase.auth.getSession();
@@ -193,27 +200,34 @@ export const supabaseDataAdapter = {
   isConfigured: supabaseConfigured,
 
   async inviteEmployee(employee) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     const { data, error } = await supabase.functions.invoke('invite-employee', { body: employee });
     if (error) {
       const context = error.context;
       if (error.name === 'FunctionsFetchError') {
-        const cause = context?.message ? ` Browser detail: ${context.message}` : '';
-        throw new Error(`[invite-employee] Could not reach the Supabase Edge Function.${cause} Check that it is deployed to this project and that its OPTIONS response allows the Supabase request headers.`);
+        console.error('[AquaBest:invite-employee] Invitation service request failed', context || error);
+        throw new Error('Could not reach the employee invitation service. Check your connection and try again.');
       }
       if (context instanceof Response) {
         const body = await context.clone().json().catch(() => null);
         const detail = body?.message || body?.error || body?.msg || '';
-        throw new Error(`[invite-employee] HTTP ${context.status}${detail ? `: ${detail}` : ''}`);
+        console.error('[AquaBest:invite-employee] Invitation service rejected the request', {
+          status: context.status,
+          detail: detail || body
+        });
+        throw new Error('The employee invitation could not be sent. Check the employee details and try again.');
       }
       throw new Error(formatSupabaseError(error, 'invite-employee'));
     }
-    if (data?.error) throw new Error(data.error);
+    if (data?.error) {
+      console.error('[AquaBest:invite-employee] Invitation service returned an error', data.error);
+      throw new Error('The employee invitation could not be sent. Check the employee details and try again.');
+    }
     return data;
   },
 
   async updateEmployee(id, patch) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     const dbPatch = { updated_at: new Date().toISOString() };
     if (patch.fullName !== undefined) dbPatch.full_name = String(patch.fullName).trim();
     if (patch.email !== undefined) dbPatch.email = String(patch.email).trim().toLowerCase();
@@ -233,7 +247,7 @@ export const supabaseDataAdapter = {
   },
 
   async saveProduct(product) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     const price = Number(product.price);
     const purchasePrice = product.purchasePrice === '' || product.purchasePrice == null ? 0 : Number(product.purchasePrice);
     const bottlePrice =
@@ -329,7 +343,7 @@ export const supabaseDataAdapter = {
   },
 
   async updateProduct(id, patch) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     const row = { updated_at: new Date().toISOString() };
     if (patch.name !== undefined) row.name = String(patch.name).trim();
     if (patch.waterType !== undefined) row.water_type = String(patch.waterType).trim();
@@ -373,7 +387,7 @@ export const supabaseDataAdapter = {
   },
 
   async loadProducts({ activeOnly = false } = {}) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     let query = supabase.from('products').select('*').order('name');
     if (activeOnly) query = query.eq('active', true);
     const { data, error } = await query;
@@ -403,7 +417,7 @@ export const supabaseDataAdapter = {
 
   async loadWorkspace() {
     if (!supabaseConfigured || !supabase) {
-      throw new Error('Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in .env.');
+      throw new Error('Shared station data is unavailable on this device. Contact the system administrator. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in .env.');
     }
 
     // Never query the protected employee roster as `anon`.
@@ -507,6 +521,10 @@ export const supabaseDataAdapter = {
     const employeesByName = new Map((employeesRes.data || []).map((employee) => [String(employee.full_name || '').trim().toLowerCase(), employee]));
     const employeesById = new Map((employeesRes.data || []).map((employee) => [employee.id, employee]));
     const customersById = new Map((customersRes.data || []).map((customer) => [customer.id, customer]));
+    const tripIdByOrder = new Map();
+    for (const stop of tripStopsRes.data || []) {
+      if (stop.order_id && !tripIdByOrder.has(stop.order_id)) tripIdByOrder.set(stop.order_id, stop.trip_id);
+    }
     const orders = (ordersRes.data || []).map((row) => {
       const mapped = mapOrderRowToUi(row, itemsByOrder);
       const assignedEmployee = employeesById.get(row.assigned_employee_id)
@@ -514,6 +532,7 @@ export const supabaseDataAdapter = {
       const customer = customersById.get(row.customer_id);
       return {
         ...mapped,
+        tripId: tripIdByOrder.get(row.id) || null,
         assignedUserId: assignedEmployee?.auth_user_id || null,
         assignedAvatarUrl: assignedEmployee?.auth_user_id ? (teamAvatarUrls.get(assignedEmployee.auth_user_id) || '') : '',
         customerUserId: customer?.auth_user_id || null,
@@ -665,12 +684,12 @@ export const supabaseDataAdapter = {
   },
 
   async dispatchDeliveryOrders(orderIds) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     const ids = [...new Set((orderIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
     if (!ids.length) throw new Error('Select at least one delivery order for this trip.');
     const { data, error } = await supabase.rpc('dispatch_delivery_orders', { p_order_ids: ids });
     if (error) throw new Error(formatSupabaseError(error, 'delivery_trips'));
-    if (!data?.id) throw new Error('Supabase did not return the saved delivery trip.');
+    if (!data?.id) throw new Error('The delivery trip was not saved. Refresh and try again.');
     return {
       id: data.id,
       orderId: data.id,
@@ -695,10 +714,10 @@ export const supabaseDataAdapter = {
   },
 
   async closeDeliveryTrip(tripId) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     const { data, error } = await supabase.rpc('close_delivery_trip', { p_trip_id: String(tripId || '') });
     if (error) throw new Error(formatSupabaseError(error, 'delivery_trips'));
-    if (!data?.id) throw new Error('Supabase did not return the closed delivery trip.');
+    if (!data?.id) throw new Error('The delivery trip could not be closed. Refresh and try again.');
     return {
       id: data.id,
       orderId: data.id,
@@ -724,7 +743,7 @@ export const supabaseDataAdapter = {
 
   async loadCustomerOrders() {
     if (!supabaseConfigured || !supabase) {
-      throw new Error('Supabase is not configured.');
+      throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     }
     const customerId = await resolveAuthenticatedCustomerId();
     if (!customerId) return [];
@@ -754,7 +773,7 @@ export const supabaseDataAdapter = {
   },
 
   async createOrder(payload) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
 
     const nowIso = new Date().toISOString();
     const id = payload.id || generateShortOrderId();
@@ -875,7 +894,7 @@ export const supabaseDataAdapter = {
   },
 
   async loadCashRemittances() {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     const { data, error } = await supabase.from('cash_remittances').select('*').not('order_id', 'is', null)
       .order('created_at', { ascending: false }).limit(200);
     if (error) throw new Error(formatSupabaseError(error, 'cash_remittances'));
@@ -905,7 +924,7 @@ export const supabaseDataAdapter = {
   },
 
   async claimOrderTasks(ids, kind) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     const { data, error } = await supabase.rpc('claim_order_tasks', { p_ids: ids, p_kind: kind });
     if (error) {
       if (/selected order is not ready for this task/i.test(String(error.message || ''))) {
@@ -918,7 +937,7 @@ export const supabaseDataAdapter = {
   },
 
   async confirmCustomerOrder(id) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     const { data, error } = await supabase.rpc('confirm_customer_order_v2', { p_order_id: id });
     if (error) throw new Error(formatSupabaseError(error, 'confirm_customer_order_v2'));
     if (data?.id !== id) throw new Error('The server did not acknowledge the order confirmation.');
@@ -926,7 +945,7 @@ export const supabaseDataAdapter = {
   },
 
   async reviewPaymentReference(id, reference, decision, reason) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     const { data, error } = await supabase.rpc('review_order_payment_reference', {
       p_order_id: id, p_expected_reference: reference, p_decision: decision, p_reason: reason
     });
@@ -936,7 +955,7 @@ export const supabaseDataAdapter = {
   },
 
   async submitPaymentReference(id, reference) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     const { data, error } = await supabase.rpc('submit_order_payment_reference', {
       p_order_id: id, p_reference: reference
     });
@@ -946,7 +965,7 @@ export const supabaseDataAdapter = {
   },
 
   async updateOrder(id, patch) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     if (patch.status === 'Cancelled') {
       const { data, error } = await supabase.rpc('cancel_unpaid_order_as_supervisor', {
         p_order_id: id,
@@ -1061,7 +1080,7 @@ export const supabaseDataAdapter = {
   },
 
   async cancelCustomerOrder(orderId, { reason = 'Changed mind / Ordered by mistake', note = '' } = {}) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     const { data, error } = await supabase.rpc('cancel_my_order', {
       p_order_id: orderId,
       p_reason: reason.trim(),
@@ -1069,6 +1088,18 @@ export const supabaseDataAdapter = {
     });
     if (error) throw new Error(formatSupabaseError(error, 'cancel_my_order'));
     if (!data?.id) throw new Error('The server did not acknowledge cancellation.');
+    return { order: mapOrderRowToUi(data) };
+  },
+
+  async reviewCustomerCancellation(orderId, decision, note = '') {
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
+    const { data, error } = await supabase.rpc('review_customer_order_cancellation', {
+      p_order_id: orderId,
+      p_decision: decision,
+      p_note: String(note || '').trim()
+    });
+    if (error) throw new Error(formatSupabaseError(error, 'review_customer_order_cancellation'));
+    if (!data?.id) throw new Error('The cancellation review was not saved. Refresh the order and try again.');
     return { order: mapOrderRowToUi(data) };
   },
 
@@ -1085,7 +1116,7 @@ export const supabaseDataAdapter = {
   },
 
   async syncOfflineTaskCompletion(event) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
 
     if (event.type === 'delivery_complete' || event.type === 'delivery_issue') {
       const { data: session, error: userError } = await supabase.auth.getUser();
@@ -1144,7 +1175,7 @@ export const supabaseDataAdapter = {
     rackLabel = '',
     requestKey = crypto.randomUUID()
   }) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     const cleanQty = Number(quantity);
     const cleanReason = String(reason || '').trim();
     const isSecondHandIn = type === 'IN' && String(stockOrigin).toLowerCase() === 'second_hand';
@@ -1200,7 +1231,7 @@ export const supabaseDataAdapter = {
   },
 
   async createExpense(payload) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     const id = `EXP-${Date.now()}`;
     const methodKey = normalizePaymentMethodKey(payload.paymentMethod || 'cash');
     const row = {
@@ -1221,7 +1252,7 @@ export const supabaseDataAdapter = {
   },
 
   async updateExpense(id, patch) {
-    if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
     const dbPatch = { updated_at: new Date().toISOString() };
     if (patch.paymentStatus !== undefined) dbPatch.payment_status = patch.paymentStatus;
     if (patch.paymentMethod !== undefined) dbPatch.payment_method = normalizePaymentMethodKey(patch.paymentMethod);

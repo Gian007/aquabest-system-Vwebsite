@@ -11,22 +11,28 @@ export default function OfflineStatusBanner({
   backendError = '',
   onOnlineChange,
   onReconnectSync,
-  compact = false
+  compact = false,
+  outboxEnabled = true
 }) {
-  const [pendingCount, setPendingCount] = useState(() => getPendingOutboxCount());
+  const [pendingCount, setPendingCount] = useState(() => outboxEnabled ? getPendingOutboxCount() : 0);
   const [syncing, setSyncing] = useState(false);
   const [lastSyncNote, setLastSyncNote] = useState('');
   const prevOnlineRef = useRef(online);
+  const syncInFlightRef = useRef(false);
+  const onReconnectSyncRef = useRef(onReconnectSync);
+  useEffect(() => {
+    onReconnectSyncRef.current = onReconnectSync;
+  }, [onReconnectSync]);
 
   useEffect(() => {
-    const syncOutboxCount = () => setPendingCount(getPendingOutboxCount());
+    const syncOutboxCount = () => setPendingCount(outboxEnabled ? getPendingOutboxCount() : 0);
     window.addEventListener('aquabest-outbox-updated', syncOutboxCount);
     window.addEventListener('storage', syncOutboxCount);
     return () => {
       window.removeEventListener('aquabest-outbox-updated', syncOutboxCount);
       window.removeEventListener('storage', syncOutboxCount);
     };
-  }, []);
+  }, [outboxEnabled]);
 
   useEffect(() => {
     let active = true;
@@ -59,29 +65,32 @@ export default function OfflineStatusBanner({
   useEffect(() => {
     const wasOffline = prevOnlineRef.current === false;
     prevOnlineRef.current = online;
-    const pending = getPendingOutboxCount();
-    if (online && (wasOffline || pending > 0) && onReconnectSync && !syncing) {
-      let cancelled = false;
+    const pending = outboxEnabled ? getPendingOutboxCount() : 0;
+    if (online && outboxEnabled && (wasOffline || pending > 0) && onReconnectSyncRef.current && !syncInFlightRef.current) {
+      syncInFlightRef.current = true;
       setSyncing(true);
-      Promise.resolve(onReconnectSync())
+      Promise.resolve().then(() => onReconnectSyncRef.current?.())
         .then((result) => {
-          if (cancelled) return;
-          setPendingCount(getPendingOutboxCount());
+          setPendingCount(outboxEnabled ? getPendingOutboxCount() : 0);
+          if (result?.failedCount > 0) {
+            setLastSyncNote(`${result.failedCount} task(s) could not sync. Check the staff sign-in and task assignment, then retry.`);
+          }
           if (result && result.syncedCount > 0) {
             setLastSyncNote(`Auto-merged ${result.syncedCount} offline task(s)`);
             setTimeout(() => setLastSyncNote(''), 6000);
           }
         })
-        .catch(() => {})
+        .catch(() => {
+          setPendingCount(outboxEnabled ? getPendingOutboxCount() : 0);
+          setLastSyncNote('Some offline tasks could not sync. Check the staff sign-in and retry.');
+        })
         .finally(() => {
-          if (!cancelled) setSyncing(false);
+          syncInFlightRef.current = false;
+          setSyncing(false);
         });
-      return () => {
-        cancelled = true;
-      };
     }
     return undefined;
-  }, [online, onReconnectSync, syncing]);
+  }, [online, outboxEnabled]);
 
   if (!online) {
     return (
@@ -89,18 +98,19 @@ export default function OfflineStatusBanner({
         <div className="ab-connectivity-main">
           <FiCloudOff aria-hidden="true" />
           <div>
-            <strong>Offline Mode — My Tasks Only</strong>
+            <strong>{outboxEnabled ? 'Offline Mode — My Tasks Only' : 'Connection unavailable'}</strong>
             {!compact && (
               <small>
-                Shared Queues are read-only to prevent double-claims. Complete your claimed My Tasks —{' '}
-                {pendingCount > 0
-                  ? `${pendingCount} completion(s) queued for auto-merge on reconnect.`
-                  : 'updates will auto-sync on reconnect.'}
+                {outboxEnabled
+                  ? <>Shared Queues are read-only to prevent double-claims. Complete your claimed My Tasks — {pendingCount > 0
+                    ? `${pendingCount} completion(s) queued for auto-merge on reconnect.`
+                    : 'updates will auto-sync on reconnect.'}</>
+                  : 'Shared workspace updates will resume when the connection returns.'}
               </small>
             )}
           </div>
         </div>
-        {pendingCount > 0 && <span className="ab-outbox-badge">{pendingCount} queued</span>}
+        {outboxEnabled && pendingCount > 0 && <span className="ab-outbox-badge">{pendingCount} queued</span>}
       </div>
     );
   }

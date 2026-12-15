@@ -2,6 +2,7 @@
 // explicit `mode: 'demo'` is retained for offline verification and unit test suites.
 import bundledDemoDataset from '../data/demo/aquabest-demo-2026.json' with { type: 'json' };
 import { supabaseDataAdapter } from './supabaseDataAdapter.js';
+import { formatUserFacingSupabaseError } from './supabaseClient.js';
 import {
   enqueueOfflineTaskEvent,
   flushOfflineOutbox,
@@ -168,17 +169,31 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
         const nowIso = new Date().toISOString();
         ws.orders = (ws.orders || []).map((o) => {
           if (o.id !== id) return o;
-          const tag = note ? `Cancelled by Customer (${reason}): ${note}` : `Cancelled by Customer (${reason})`;
+          const nowIso = new Date().toISOString();
           updated = {
             ...o,
-            status: 'Cancelled',
-            cancelReason: reason,
-            cancelledBy: 'Customer',
-            cancelledAt: nowIso,
-            notes: o.notes ? `${o.notes} | ${tag}` : tag
+            cancellationRequestStatus: 'Pending',
+            cancellationRequestReason: reason,
+            cancellationRequestNote: note,
+            cancellationRequestedAt: nowIso
           };
           return updated;
         });
+        saveDemoWorkspace(ws, storage);
+        return { order: updated };
+      },
+      reviewCustomerCancellation: async (id, decision, note = '') => {
+        const ws = loadDemoWorkspace(storage);
+        let updated = null;
+        ws.orders = (ws.orders || []).map((o) => {
+          if (o.id !== id || o.cancellationRequestStatus !== 'Pending') return o;
+          const nowIso = new Date().toISOString();
+          updated = decision === 'approve'
+            ? { ...o, status: 'Cancelled', cancelReason: o.cancellationRequestReason || 'Customer requested cancellation', cancelledBy: 'Staff', cancelledAt: nowIso, cancellationRequestStatus: 'Approved', cancellationReviewedAt: nowIso, cancellationReviewNote: note }
+            : { ...o, cancellationRequestStatus: 'Rejected', cancellationReviewedAt: nowIso, cancellationReviewNote: note };
+          return updated;
+        });
+        if (!updated) throw new Error('This order has no pending cancellation request. Refresh and try again.');
         saveDemoWorkspace(ws, storage);
         return { order: updated };
       },
@@ -289,6 +304,7 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
     dispatchDeliveryOrders: (orderIds) => supabaseDataAdapter.dispatchDeliveryOrders(orderIds),
     closeDeliveryTrip: (tripId) => supabaseDataAdapter.closeDeliveryTrip(tripId),
     cancelCustomerOrder: (id, opts) => supabaseDataAdapter.cancelCustomerOrder(id, opts),
+    reviewCustomerCancellation: (id, decision, note) => supabaseDataAdapter.reviewCustomerCancellation(id, decision, note),
     autoCancelOverdueOrdersPast8pm: () => supabaseDataAdapter.autoCancelOverdueOrdersPast8pm(),
     recordInventoryMovement: (input) => supabaseDataAdapter.recordInventoryMovement(input),
     createExpense: (payload) => supabaseDataAdapter.createExpense(payload),
@@ -304,7 +320,15 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
           await supabaseDataAdapter.syncOfflineTaskCompletion(event);
           return { synced: true, queued: false, error: '' };
         } catch (error) {
-          const message = error?.message || 'Supabase sync failed.';
+          const rawMessage = String(error?.message || error || '');
+          const transientNetworkFailure = typeof navigator !== 'undefined' && navigator.onLine === false
+            || /failed to fetch|network|timeout|timed out|abort|connection reset|fetch failed|load failed/i.test(rawMessage);
+          if (!transientNetworkFailure) {
+            // Server rejections (assignment, permissions, validation) need a visible
+            // correction; queueing them as if offline only creates endless retries.
+            throw new Error(formatUserFacingSupabaseError(error, 'staff-task-sync'));
+          }
+          const message = formatUserFacingSupabaseError(error, 'staff-task-sync');
           if (event.requireOnline) throw new Error(message);
           enqueueOfflineTaskEvent({ ...event, lastError: message });
           return { synced: false, queued: true, pendingCount: getPendingOutboxCount(), error: message };
@@ -315,7 +339,14 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
     },
 
     flushOutbox() {
-      return flushOfflineOutbox((event) => supabaseDataAdapter.syncOfflineTaskCompletion(event));
+      return flushOfflineOutbox(async (event) => {
+        try {
+          return await supabaseDataAdapter.syncOfflineTaskCompletion(event);
+        } catch (error) {
+          formatUserFacingSupabaseError(error, 'staff-offline-task-sync');
+          throw error;
+        }
+      });
     },
     loadAuditLogs: (context) => loadAuditHistory(context),
     recordAuditEvent: (payload) => recordAuditEvent(payload),

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { formatMoney } from '../data/managerDemo.js';
+import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import { decideFinancialReview, loadFinancialReviews, requestFinancialReview } from '../services/financialReviewService.js';
 import './financialReview.css';
 
@@ -17,7 +18,7 @@ export function RequestFinancialReview({ order, supervisor = false, onSaved }) {
     setStatusMsg('');
     setBusy(true);
     try { setResults(await loadFinancialReviews(orderId)); }
-    catch (err) { setError(err.message); }
+    catch (err) { setError(formatUserFacingSupabaseError(err, 'financial-review-load')); }
     finally { setBusy(false); }
   };
 
@@ -40,7 +41,7 @@ export function RequestFinancialReview({ order, supervisor = false, onSaved }) {
       setStatusMsg('Review request submitted. Paid cancellations and refunds are reviewed manually by the station Owner and do not automatically reverse inventory or transfer money.');
       form.reset();
       onSaved?.(result);
-    } catch (err) { setError(err.message); }
+    } catch (err) { setError(formatUserFacingSupabaseError(err, 'financial-review-request')); }
     finally { setBusy(false); }
   };
 
@@ -120,7 +121,7 @@ export function FinancialReviewWorkspace({ isOwner, isDemo = false, onWrite }) {
   useEffect(() => {
     let active = true;
     loadFinancialReviews().then((rows) => { if (active) setReviews(rows); })
-      .catch((err) => { if (active) setError(err.message); });
+      .catch((err) => { if (active) setError(formatUserFacingSupabaseError(err, 'financial-review-load')); });
     return () => { active = false; };
   }, []);
 
@@ -158,7 +159,7 @@ export function FinancialReviewWorkspace({ isOwner, isDemo = false, onWrite }) {
       update(saved);
       setStatusMsg(record ? `Recorded Owner credit of ${formatMoney(cents / 100)} for ${row.order_id}. Original receipt preserved; inventory unchanged.` : `Declined financial review for ${row.order_id}.`);
       await onWrite?.();
-    } catch (err) { setError(err.message); }
+    } catch (err) { setError(formatUserFacingSupabaseError(err, 'financial-review-decision')); }
     finally { setBusy(''); }
   };
 

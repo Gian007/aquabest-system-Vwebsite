@@ -190,6 +190,7 @@ export default function ManagerSimplified({
   employees = [],
   onOpenOrder,
   onChangeOrder,
+  onVerifyDigitalPayment,
   onFinishManagerRefill,
   onAcknowledgeRemittance,
   onRecordBottleReturnStockIn,
@@ -1991,6 +1992,10 @@ export default function ManagerSimplified({
         onClose={() => setStaffTask('')}
         onSave={saveTaskDetails}
         onMarkPaid={isApiMode ? undefined : markStaffTaskPaid}
+        onVerifyDigitalPayment={onVerifyDigitalPayment ? async (order) => {
+          await onVerifyDigitalPayment(order);
+          setStaffTask('');
+        } : undefined}
         onCancelOrder={cancelQueueOrder}
         onOpenMap={setMapOrder}
         onBottleChanged={(ord, res) => {

@@ -13,6 +13,7 @@ import {
 } from 'react-icons/fi';
 import { formatMoney, formatOrderTitle, orderSummary } from '../data/managerDemo.js';
 import { formatPaymentMethodLabel } from './PaymentMethodIcons.jsx';
+import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import OrderMetaStrip from './OrderMetaStrip.jsx';
 import ChangeBottleModal from './ChangeBottleModal.jsx';
 import {
@@ -56,6 +57,7 @@ export default function UnifiedOrderDetailModal({
   onClose,
   onSave,
   onMarkPaid,
+  onVerifyDigitalPayment,
   onRecordPartialPayment,
   onCancelOrder,
   onOpenMap,
@@ -85,6 +87,8 @@ export default function UnifiedOrderDetailModal({
   const [verifyNote, setVerifyNote] = useState('');
   const [verifyBusy, setVerifyBusy] = useState('');
   const [verifyError, setVerifyError] = useState('');
+  const [digitalVerifyBusy, setDigitalVerifyBusy] = useState(false);
+  const [digitalVerifyError, setDigitalVerifyError] = useState('');
   const [partialAmount, setPartialAmount] = useState('');
   const [partialBusy, setPartialBusy] = useState(false);
   const [partialError, setPartialError] = useState('');
@@ -149,6 +153,7 @@ export default function UnifiedOrderDetailModal({
 
   const paymentSummary = computeOrderPaymentSummary(order);
   const paymentStatus = order.paymentStatus || paymentSummary.paymentStatus || 'Unpaid';
+  const pendingDigitalVerification = paymentStatus === 'Pending Verification' && isDigitalPaymentMethod(order.paymentMethod);
   const paymentPillClass =
     paymentStatus === 'Paid'
       ? 'ok'
@@ -451,7 +456,36 @@ export default function UnifiedOrderDetailModal({
                   <span>Payment ({formatPaymentMethodLabel(order.paymentMethod || 'Cash')})</span>
                   <span className={'mgmt-pill ' + paymentPillClass}>{paymentStatus}</span>
                 </div>
-                {!readOnly && !cancelled && !paymentSummary.isFullyPaid && onRecordPartialPayment && (
+                {!cancelled && pendingDigitalVerification && onVerifyDigitalPayment && (
+                  <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed var(--a-line, rgba(16,42,92,0.14))', display: 'grid', gap: 8 }}>
+                    <p className="mgmt-sub" style={{ margin: 0 }}>
+                      Approving records the full order amount of <strong className="tnum">{formatMoney(order.amount)}</strong> as paid. No amount entry is needed.
+                    </p>
+                    {!order.reference && !order.paymentReference && (
+                      <small role="status" className="mgmt-sub">Waiting for the customer’s GCash reference before approval.</small>
+                    )}
+                    {digitalVerifyError && <small role="alert" style={{ color: '#b42318', fontWeight: 600 }}>{digitalVerifyError}</small>}
+                    <button
+                      type="button"
+                      className="mgmt-btn full"
+                      disabled={digitalVerifyBusy || !(order.reference || order.paymentReference)}
+                      onClick={async () => {
+                        setDigitalVerifyBusy(true);
+                        setDigitalVerifyError('');
+                        try {
+                          await onVerifyDigitalPayment(order);
+                        } catch (error) {
+                          setDigitalVerifyError(formatUserFacingSupabaseError(error, 'digital-payment-approve'));
+                        } finally {
+                          setDigitalVerifyBusy(false);
+                        }
+                      }}
+                    >
+                      <FiCheckCircle /> {digitalVerifyBusy ? 'Approving…' : `Approve ${formatPaymentMethodLabel(order.paymentMethod)} Payment · ${formatMoney(order.amount)}`}
+                    </button>
+                  </div>
+                )}
+                {!readOnly && !cancelled && !pendingDigitalVerification && !paymentSummary.isFullyPaid && onRecordPartialPayment && (
                   <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed var(--a-line, rgba(16,42,92,0.14))', display: 'grid', gap: 6 }}>
                     <label htmlFor="unified-partial-amount" style={{ fontSize: 12, fontWeight: 700 }}>
                       Record Down Payment / Balance Collection (Max {formatMoney(paymentSummary.remainingBalance)})

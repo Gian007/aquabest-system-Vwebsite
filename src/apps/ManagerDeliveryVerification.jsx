@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FiAlertTriangle, FiCheckCircle, FiCamera, FiSearch, FiX } from 'react-icons/fi';
 import { STAFF_DEMO_KEYS } from '../services/staffDemoAdapter.js';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
-import { supabase } from '../services/supabaseClient.js';
+import { formatUserFacingSupabaseError, supabase } from '../services/supabaseClient.js';
 import { getLocalProof } from './staffProofStorage.js';
 import { formatMoney, formatOrderTitle, formatShortTimestamp } from '../data/managerDemo.js';
 import './managerControl.css';
@@ -292,7 +292,7 @@ export default function ManagerDeliveryVerification({ managerOrders = [], onNoti
         close();
         onNotice?.('Shared delivery review saved.');
       } catch (error) {
-        setError(error.message);
+        setError(formatUserFacingSupabaseError(error, 'delivery-review-save'));
       } finally {
         setSaving(false);
       }

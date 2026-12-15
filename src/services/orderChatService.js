@@ -105,6 +105,32 @@ export async function fetchOrderMessages(orderId, { storage } = {}) {
   }
 }
 
+export async function fetchStaffCustomerMessageNotifications() {
+  if (!supabaseConfigured || !supabase) return [];
+  const { data, error } = await supabase.rpc('list_my_staff_notifications');
+  if (error) throw error;
+  return (Array.isArray(data) ? data : []).map((row) => ({
+    id: String(row.id),
+    orderId: String(row.order_id || ''),
+    title: String(row.title || 'Customer message'),
+    message: String(row.body || row.title || 'New customer message'),
+    read: Boolean(row.read_at),
+    time: row.created_at ? new Date(row.created_at).toLocaleString('en-PH') : '',
+    createdAt: row.created_at || '',
+    recipientUserId: String(row.recipient_auth_user_id || ''),
+    type: 'orders',
+    isServerNotification: true
+  }));
+}
+
+export async function acknowledgeStaffCustomerMessageNotifications(ids = []) {
+  if (!supabaseConfigured || !supabase) return;
+  const validIds = [...new Set((Array.isArray(ids) ? ids : []).filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(id))))];
+  if (!validIds.length) return;
+  const { error } = await supabase.rpc('mark_my_staff_notifications_read', { p_ids: validIds });
+  if (error) throw error;
+}
+
 export async function sendOrderMessage(
   { orderId, senderRole = 'customer', senderName = 'Customer', message = '', presetKey = '', requestedDate = '', requestId = crypto.randomUUID() },
   { storage } = {}

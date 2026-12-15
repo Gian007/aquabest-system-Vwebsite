@@ -4,6 +4,7 @@ import { formatMoney, formatOrderTitle } from '../data/managerDemo.js';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
 import { isOrderCancelled } from '../utils/orderStatusWorkflow.js';
 import { formatPaymentMethodLabel } from './PaymentMethodIcons.jsx';
+import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import {
   extractVerificationReasons,
   isOrderPendingManagerVerification
@@ -14,7 +15,7 @@ const needsDigitalPaymentReview = (order) =>
 
 const getOrderReference = (order) => String(order?.reference || order?.paymentReference || '').trim();
 
-export default function PaymentVerification({ orders, verifyPayment, reviewReference, reviewFlaggedOrder, openRemittance, isDemo }) {
+export default function PaymentVerification({ orders, verifyPayment, reviewReference, reviewFlaggedOrder, openRemittance, isDemo, isOwner = false }) {
   const [date, setDate] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -37,7 +38,7 @@ export default function PaymentVerification({ orders, verifyPayment, reviewRefer
           : 'Payment reference rejected and recorded.'
       );
     } catch (err) {
-      setError(err?.message || 'Could not save this review.');
+      setError(formatUserFacingSupabaseError(err, 'payment-review-save'));
     } finally {
       setBusy('');
     }
@@ -53,7 +54,7 @@ export default function PaymentVerification({ orders, verifyPayment, reviewRefer
       await verifyPayment(order);
       setStatus(`Verified online payment for ${formatOrderTitle(order.customer, order.id)}.`);
     } catch (err) {
-      setError(err?.message || 'Could not verify this payment.');
+      setError(formatUserFacingSupabaseError(err, 'payment-verify'));
     } finally {
       setBusy('');
     }
@@ -77,7 +78,7 @@ export default function PaymentVerification({ orders, verifyPayment, reviewRefer
           : `Rejected ${formatOrderTitle(order.customer, order.id)} and logged reason in audit logs.`
       );
     } catch (err) {
-      setError(err?.message || 'Could not save manager verification decision.');
+      setError(formatUserFacingSupabaseError(err, 'manager-verification-decision'));
     } finally {
       setBusy('');
     }
@@ -93,7 +94,9 @@ export default function PaymentVerification({ orders, verifyPayment, reviewRefer
       <header className="mgmt-heading">
         <div className="overline">Digital Payment &amp; High-Value Review</div>
         <h1 id="payment-verification-title">Payment &amp; Order Verification</h1>
-        <p>Approve high-value or anti-spam flagged orders before refilling/dispatch, and verify online payments (GCash, BPI, or BDO) so orders proceed immediately to processing.</p>
+        <p>{isOwner
+          ? 'Verify submitted GCash, BPI, and BDO payments against the customer reference. Admin approval records the full order amount; cash collection and operational changes remain restricted.'
+          : 'Approve high-value or anti-spam flagged orders before refilling/dispatch, and verify online payments (GCash, BPI, or BDO) so orders proceed immediately to processing.'}</p>
         {isDemo && <p className="mgmt-sub">Demo mode uses synthetic verification records.</p>}
       </header>
       <div className="mgmt-card payment-verification-toolbar">

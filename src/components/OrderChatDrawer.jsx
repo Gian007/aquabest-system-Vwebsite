@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FiAlertCircle, FiMessageSquare, FiSend, FiX } from 'react-icons/fi';
 import { formatShortTimestamp } from '../data/managerDemo.js';
+import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import {
   BUSINESS_CHAT_PRESETS,
   CUSTOMER_CHAT_PRESETS,
@@ -95,7 +96,7 @@ export default function OrderChatDrawer({
         onRequestRedelivery(order);
       }
     } catch (err) {
-      setError(err?.message || 'Could not send message.');
+      setError(formatUserFacingSupabaseError(err, 'order-chat-send'));
     } finally {
       setSending(false);
     }

@@ -4,6 +4,7 @@ import { formatMoney } from '../data/managerDemo.js';
 import { getTodayLocalStr } from '../utils/dateUtils.js';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
+import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 
 const categories = [
   'Rent',
@@ -90,7 +91,7 @@ export default function ExpenseReport({ expenses = [], setExpenses, onEvent = ()
         setExpenses(old => old.map(x => (x.id === editing ? res.expense : x)));
         onEvent(managementDataAdapter.isDemo ? `Updated demo expense in this browser: ${form.description}` : `Updated expense in Supabase: ${form.description}`);
       } catch (err) {
-        onEvent(`Failed to update expense: ${err?.message || 'Supabase error'}`);
+        onEvent(`Could not update expense: ${formatUserFacingSupabaseError(err, 'expense-update')}`);
         return;
       }
     } else {
@@ -99,7 +100,7 @@ export default function ExpenseReport({ expenses = [], setExpenses, onEvent = ()
         setExpenses(old => [res.expense, ...old]);
         onEvent(managementDataAdapter.isDemo ? `Recorded demo expense in this browser: ${form.description} (${formatMoney(amount)})` : `Recorded expense in Supabase: ${form.description} (${formatMoney(amount)})`);
       } catch (err) {
-        onEvent(`Failed to save expense: ${err?.message || 'Supabase error'}`);
+        onEvent(`Could not save expense: ${formatUserFacingSupabaseError(err, 'expense-create')}`);
         return;
       }
     }
@@ -123,7 +124,7 @@ export default function ExpenseReport({ expenses = [], setExpenses, onEvent = ()
       setExpenses(old => old.map(x => (x.id === e.id ? { ...x, active: false } : x)));
       onEvent(managementDataAdapter.isDemo ? `Voided demo expense in this browser: ${e.description}` : `Voided expense in Supabase: ${e.description}`);
     } catch (err) {
-      onEvent(`Failed to void expense: ${err?.message || 'Supabase error'}`);
+      onEvent(`Could not void expense: ${formatUserFacingSupabaseError(err, 'expense-void')}`);
     }
     setVoidConfirmId(null);
   };

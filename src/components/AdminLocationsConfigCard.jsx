@@ -11,6 +11,7 @@ export default function AdminLocationsConfigCard({ actorName = 'Admin', onSaved 
   const [draft, setDraft] = useState(() => loadLocalDeliveryLocationsConfig());
   const [newTowerName, setNewTowerName] = useState('');
   const [newTowerMaxFloor, setNewTowerMaxFloor] = useState('12');
+  const [newFloorLabels, setNewFloorLabels] = useState({});
   const [newBuildingName, setNewBuildingName] = useState('');
   const [newBuildingFloors, setNewBuildingFloors] = useState('Lower Ground Floor (LGF), Ground Floor (GF), 2nd Floor (2F), 3rd Floor (3F)');
   const [saving, setSaving] = useState(false);
@@ -46,17 +47,85 @@ export default function AdminLocationsConfigCard({ actorName = 'Admin', onSaved 
     setFeedback('');
   };
 
-  const handleUpdateTowerFloors = (towerId, rawCsv) => {
-    const parsed = rawCsv
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+  const updateLocationFloors = (collection, locationId, update) => {
     setDraft((prev) => ({
       ...prev,
-      milanTowers: prev.milanTowers.map((t) =>
-        t.id === towerId ? { ...t, floors: parsed.length ? parsed : ['Ground Floor (GF)'] } : t
+      [collection]: prev[collection].map((location) =>
+        location.id === locationId
+          ? { ...location, floors: update(location.floors) }
+          : location
       )
     }));
+  };
+
+  const handleAddFloor = (collection, location) => {
+    const labelKey = `${collection}:${location.id}`;
+    const floor = String(newFloorLabels[labelKey] || '').trim();
+    if (!floor) return;
+    if (location.floors.some((item) => item.toLowerCase() === floor.toLowerCase())) {
+      setFeedback(`"${floor}" is already in ${location.name}.`);
+      return;
+    }
+    updateLocationFloors(collection, location.id, (floors) => [...floors, floor]);
+    setNewFloorLabels((prev) => ({ ...prev, [labelKey]: '' }));
+    setFeedback('');
+  };
+
+  const handleRemoveFloor = (collection, location, floor) => {
+    if (location.floors.length <= 1) {
+      setFeedback(`${location.name} must keep at least one floor option.`);
+      return;
+    }
+    updateLocationFloors(collection, location.id, (floors) => floors.filter((item) => item !== floor));
+    setFeedback('');
+  };
+
+  const renderFloorEditor = (collection, location) => {
+    const labelKey = `${collection}:${location.id}`;
+    return (
+      <div className="mgmt-field" style={{ margin: 0 }}>
+        <label style={{ fontSize: 11.5 }}>Floor options shown when customer selects {location.name}</label>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {location.floors.map((floor) => (
+            <span
+              key={floor}
+              className="mgmt-pill"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              {floor}
+              <button
+                type="button"
+                aria-label={`Remove ${floor} from ${location.name}`}
+                title={`Remove ${floor}`}
+                onClick={() => handleRemoveFloor(collection, location, floor)}
+                disabled={location.floors.length <= 1}
+                style={{ border: 0, background: 'transparent', color: 'inherit', cursor: location.floors.length <= 1 ? 'not-allowed' : 'pointer', padding: 0, fontWeight: 800 }}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+        <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+          <input
+            aria-label={`New floor option for ${location.name}`}
+            value={newFloorLabels[labelKey] || ''}
+            onChange={(e) => setNewFloorLabels((prev) => ({ ...prev, [labelKey]: e.target.value }))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleAddFloor(collection, location);
+              }
+            }}
+            placeholder="e.g. 75th Floor (75F)"
+            maxLength={48}
+          />
+          <button type="button" className="ab-table-btn" onClick={() => handleAddFloor(collection, location)}>
+            <FiPlus size={13} aria-hidden="true" /> Add Floor
+          </button>
+        </div>
+      </div>
+    );
   };
 
   const handleToggleTower = (towerId) => {
@@ -166,16 +235,7 @@ export default function AdminLocationsConfigCard({ actorName = 'Admin', onSaved 
                   {tower.active ? 'Deactivate' : 'Activate'}
                 </button>
               </div>
-              <div className="mgmt-field" style={{ margin: 0 }}>
-                <label htmlFor={`tower-floors-${tower.id}`} style={{ fontSize: 11.5 }}>
-                  Supported Floors (comma-separated, shown when customer selects {tower.name})
-                </label>
-                <input
-                  id={`tower-floors-${tower.id}`}
-                  value={tower.floors.join(', ')}
-                  onChange={(e) => handleUpdateTowerFloors(tower.id, e.target.value)}
-                />
-              </div>
+              {renderFloorEditor('milanTowers', tower)}
             </div>
           ))}
         </div>
@@ -226,10 +286,10 @@ export default function AdminLocationsConfigCard({ actorName = 'Admin', onSaved 
                 gap: 8
               }}
             >
-              <div>
+              <div style={{ display: 'grid', gap: 8, flex: '1 1 420px' }}>
                 <strong>{bldg.name}</strong>{' '}
                 <span className={'mgmt-pill ' + (bldg.active ? 'ok' : 'warn')}>{bldg.active ? 'Active' : 'Inactive'}</span>
-                <small className="mgmt-sub" style={{ display: 'block' }}>Floors: {bldg.floors.join(', ')}</small>
+                {renderFloorEditor('ayalaBuildings', bldg)}
               </div>
               <button
                 type="button"

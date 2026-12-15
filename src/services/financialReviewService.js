@@ -43,7 +43,7 @@ function writeDemoReviews(rows) {
 }
 
 async function send(command, fields) {
-  if (!supabase) throw new Error('Connect to Supabase to submit financial reviews.');
+  if (!supabase) throw new Error('Financial reviews are unavailable right now. Please try again later.');
   const { data, error } = await supabase.rpc(command, fields);
   if (error || !data?.id) throw new Error(error?.message || 'The financial review was not acknowledged.');
   return data;

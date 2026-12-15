@@ -44,7 +44,7 @@ export const DEMO_CUSTOMER_PROFILE = Object.freeze({
 function requireSupabaseEmailAuth(forceLocal) {
   if (forceLocal || isDemoCustomerMode()) return;
   if (!supabaseConfigured || !supabase) {
-    throw new Error('AquaBest accounts require a connected Supabase environment. Open the staging preview or contact your administrator.');
+    throw new Error('Account registration is unavailable on this site right now. Please try again later or contact the system administrator.');
   }
 }
 

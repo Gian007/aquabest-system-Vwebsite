@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FiCamera, FiCheckCircle, FiClipboard, FiFileText, FiMapPin, FiTruck, FiWifiOff, FiXCircle } from 'react-icons/fi';
+import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import PesoIcon from '../components/PesoIcon.jsx';
 import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
 import { formatMoney, formatOrderTitle } from '../data/managerDemo.js';
@@ -17,6 +18,12 @@ const stageLabel = (o) =>
         : o.stage === 'refilling'
           ? 'Preparing'
           : 'Ready to collect';
+const completedDateOf = (order) => {
+  const value = order.completedAtISO || order.completed_at || order.cancelledAt || order.createdAtISO || order.created_at || order.date || '';
+  if (!value) return '';
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? String(value).slice(0, 10) : parsed.toLocaleDateString('en-CA');
+};
 
 export default function StaffTripWorkspace({
   assigned,
@@ -42,6 +49,7 @@ export default function StaffTripWorkspace({
 }) {
   const [selected, setSelected] = useState([]);
   const [tab, setTab] = useState('active');
+  const [completedDate, setCompletedDate] = useState('');
   const [tripDetails, setTripDetails] = useState(null);
   const [handoverNote, setHandoverNote] = useState(null);
   const [handoverBusy, setHandoverBusy] = useState(false);
@@ -54,7 +62,7 @@ export default function StaffTripWorkspace({
     try {
       await onRemittanceFollowup(order, action, handoverNote.reason);
       setHandoverNote(null);
-    } catch (error) { setHandoverError(error.message); }
+    } catch (error) { setHandoverError(formatUserFacingSupabaseError(error, 'staff-trip-handover')); }
     finally { setHandoverBusy(false); }
   };
 
@@ -66,7 +74,15 @@ export default function StaffTripWorkspace({
   }, [requestedTab, onViewedCompleted]);
   const allActiveTrips = trips.filter((t) => t.status !== 'closed');
   const activeTrip = allActiveTrips[0];
-  const tripOrders = activeTrip ? [...assigned, ...completed].filter((o) => o.tripId === activeTrip.id) : [];
+  const staffOrders = [...assigned, ...completed];
+  const matchedTripOrders = activeTrip
+    ? staffOrders.filter((o) => o.tripId === activeTrip.id || (activeTrip.orderIds || []).includes(o.id))
+    : [];
+  // If trip_stops is temporarily unavailable, keep the staff member's active
+  // out-for-delivery work visible instead of rendering an empty 0/0 trip card.
+  const tripOrders = activeTrip
+    ? (matchedTripOrders.length ? matchedTripOrders : assigned.filter((o) => o.stage === 'out'))
+    : [];
   const delivered = tripOrders.filter((o) => o.stage === 'delivered');
   const waiting = tripOrders.filter((o) => o.stage === 'out');
   const failed = tripOrders.filter((o) => o.stage === 'failed');
@@ -77,8 +93,8 @@ export default function StaffTripWorkspace({
     () =>
       consolidateOrderHistory(
         completed.filter((o) => ['delivered', 'picked', 'walkin_completed', 'failed'].includes(o.stage) || isOrderCancelled(o))
-      ),
-    [completed]
+      ).filter((order) => !completedDate || completedDateOf(order) === completedDate),
+    [completed, completedDate]
   );
   const visibleTrips = useMemo(() => trips.slice().reverse(), [trips]);
   const availableKeys = available.map((o) => o.id).join('|');
@@ -276,7 +292,14 @@ export default function StaffTripWorkspace({
       ) : (
         <>
           <section className="staffapp-task-remaining">
-            <h2>Completed Orders &amp; COD Remittance</h2>
+            <div className="staffapp-completed-heading">
+              <h2>Completed Orders &amp; COD Remittance</h2>
+              <label>
+                <span>Completed date</span>
+                <input type="date" value={completedDate} onChange={(event) => setCompletedDate(event.target.value)} aria-label="Show completed tasks for date" />
+              </label>
+              {completedDate && <button type="button" className="staffapp-secondary" onClick={() => setCompletedDate('')}>All dates</button>}
+            </div>
             {completedOrders.map((o) => {
               const needsRemit = o.stage === 'delivered' && Number(o.cashCollected || 0) > 0 && !o.remittanceId && !['Submitted to Manager', 'Verified'].includes(o.remittance);
               const needsResponse = ['Correction Requested','Rejected'].includes(o.remittance);

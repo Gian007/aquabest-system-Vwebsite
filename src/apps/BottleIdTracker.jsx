@@ -6,7 +6,7 @@ import {
   formatShortTimestamp
 } from '../data/managerDemo.js';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
-import { supabase } from '../services/supabaseClient.js';
+import { formatUserFacingSupabaseError, supabase } from '../services/supabaseClient.js';
 import { triggerHaptic } from '../services/nativeBridge.js';
 import { formatShortBottleId } from '../utils/shortIds.js';
 import {
@@ -151,7 +151,7 @@ export default function BottleIdTracker({ onNotice, customers = [] }) {
         if (error || !data?.id) throw new Error(error?.message || 'Unable to acknowledge bottle status.');
         setUnits((list) => list.map((item) => (item.id === id ? mapUnit(data) : item)));
       } catch (error) {
-        onNotice?.(error.message);
+        onNotice?.(formatUserFacingSupabaseError(error, 'bottle-status-update'));
       } finally {
         setSaving(false);
       }
@@ -189,7 +189,7 @@ export default function BottleIdTracker({ onNotice, customers = [] }) {
         if (data?.id) setUnits((list) => list.map((item) => (item.id === id ? mapUnit(data) : item)));
         onNotice?.(`Bottle ${id} condition set to ${cleanCondition}.`);
       } catch (error) {
-        onNotice?.(error.message);
+        onNotice?.(formatUserFacingSupabaseError(error, 'bottle-condition-update'));
       } finally {
         setSaving(false);
       }
@@ -238,7 +238,7 @@ export default function BottleIdTracker({ onNotice, customers = [] }) {
       setAssignment(null);
       onNotice?.('Bottle handover saved.');
     } catch (error) {
-      onNotice?.(error.message);
+      onNotice?.(formatUserFacingSupabaseError(error, 'bottle-custody-update'));
     } finally {
       setSaving(false);
     }
@@ -295,7 +295,7 @@ export default function BottleIdTracker({ onNotice, customers = [] }) {
         });
         onNotice?.(`Bottle ID ${result.data.id} registered (${cleanOrigin === 'second_hand' ? 'Second-Hand' : 'New'} · ${cleanCondition}).`);
       } catch (error) {
-        onNotice?.(error.message);
+        onNotice?.(formatUserFacingSupabaseError(error, 'bottle-registration'));
       } finally {
         setSaving(false);
       }

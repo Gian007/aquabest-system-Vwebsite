@@ -1,4 +1,5 @@
 import { useResendCooldown } from '../hooks/useResendCooldown.js';
+import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import { useState } from 'react';
 import { FiCheckCircle, FiEye, FiEyeOff, FiMail } from 'react-icons/fi';
 import logo from '../assets/AquaBest logo.png';
@@ -36,7 +37,7 @@ export default function BusinessLogin({ onLogin, onDemoLogin, notice = '' }) {
       const accepted = await onLogin(identity, password);
       if (!accepted) setError('Invalid email or password');
     } catch (err) {
-      setError(err?.message || 'Could not sign in. Check your details and try again.');
+      setError(formatUserFacingSupabaseError(err, 'business-sign-in'));
       setPassword('');
     } finally {
       setSubmitting(false);
@@ -59,7 +60,7 @@ export default function BusinessLogin({ onLogin, onDemoLogin, notice = '' }) {
       startCooldown();
       setRecoverySent('If an account exists for this email, password reset instructions will be sent. Check your inbox and spam folder.');
     } catch (err) {
-      setError(err?.message || 'Could not send reset email right now.');
+      setError(formatUserFacingSupabaseError(err, 'business-password-reset'));
     } finally {
       setSubmitting(false);
     }

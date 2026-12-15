@@ -1,4 +1,5 @@
 import { useResendCooldown } from '../../hooks/useResendCooldown.js';
+import { formatUserFacingSupabaseError } from '../../services/supabaseClient.js';
 import { useEffect, useRef, useState } from 'react';
 import {
   FiArrowLeft, FiArrowRight, FiCheckCircle, FiEdit2, FiEye, FiEyeOff, FiLock,
@@ -156,7 +157,7 @@ export default function CustomerOnboarding({
         setStatusMsg(`Verification email dispatched to ${email}. Confirm your email to place delivery orders.`);
       })
       .catch((err) => {
-        setError(err?.message || 'Could not send a verification code.');
+        setError(formatUserFacingSupabaseError(err, 'customer-verification-code'));
       })
       .finally(() => {
         setBusy(false);
@@ -205,7 +206,7 @@ export default function CustomerOnboarding({
         onComplete(res.customer);
       }
     } catch (err) {
-      setError(err?.message || 'Sign in failed. Check your email and password.');
+      setError(formatUserFacingSupabaseError(err, 'customer-sign-in'));
       setLoginPassword('');
     } finally {
       setBusy(false);
@@ -308,7 +309,7 @@ export default function CustomerOnboarding({
       setResetCooldownMs(PASSWORD_RESET_COOLDOWN_MS);
       setStatusMsg('If an account exists for this email, password reset instructions will be sent. Check your inbox and spam folder.');
     } catch (err) {
-      setError(err?.message || 'Could not send password reset email.');
+      setError(formatUserFacingSupabaseError(err, 'customer-password-reset'));
     } finally {
       setBusy(false);
     }
@@ -363,7 +364,7 @@ export default function CustomerOnboarding({
       const res = await verifyCustomerEmail({ email: verifyEmailAddr, code: verifyCode });
       onComplete(res.customer);
     } catch (err) {
-      setError(err?.message || 'Verification failed.');
+      setError(formatUserFacingSupabaseError(err, 'customer-verification'));
     } finally {
       setBusy(false);
     }
@@ -379,7 +380,7 @@ export default function CustomerOnboarding({
       startVerifyCooldown();
       setStatusMsg('Check your inbox and spam folder for a verification link or code.');
     } catch (err) {
-      setError(err?.message || 'Could not resend verification email.');
+      setError(formatUserFacingSupabaseError(err, 'customer-resend-verification'));
     } finally {
       setBusy(false);
     }

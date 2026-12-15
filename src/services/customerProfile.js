@@ -37,7 +37,7 @@ export async function loadMyCustomer() {
 }
 
 export async function createMyCustomer({ firstName = '', lastName = '', suffix = '', fullName, phone, address, gallonLabel = '' }) {
-  if (!supabaseConfigured || !supabase) throw new Error('Supabase is not configured.');
+  if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
   const { data: sessionData } = await supabase.auth.getSession();
   const user = sessionData.session?.user;
   if (!user) throw new Error('You are not logged in.');

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import { FiPlus, FiEdit2, FiCheck, FiX, FiTrash2, FiRefreshCw, FiRotateCcw } from 'react-icons/fi';
 import ProductVisualBadge from '../components/ProductVisualBadge.jsx';
 import AdminCustomRefillCard from '../components/AdminCustomRefillCard.jsx';
@@ -85,7 +86,7 @@ export default function ProductCatalog({ onEvent }) {
       const rows = await fetchLiveProducts({ activeOnly: false });
       setProducts(rows);
     } catch (err) {
-      setError(err?.message || 'Could not refresh products from backend.');
+      setError(formatUserFacingSupabaseError(err, 'product-catalog-refresh'));
     } finally {
       setLoading(false);
     }

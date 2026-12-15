@@ -15,7 +15,7 @@ import {
   resolvePhysicalContainerType
 } from '../services/bottleCustodyService.js';
 import { formatShortBottleId, formatShortOrderId } from '../utils/shortIds.js';
-import { supabase, supabaseConfigured } from '../services/supabaseClient.js';
+import { formatUserFacingSupabaseError, supabase, supabaseConfigured } from '../services/supabaseClient.js';
 
 export default function ChangeBottleModal({
   open,
@@ -148,7 +148,7 @@ export default function ChangeBottleModal({
       onChanged?.(result);
       onClose?.();
     } catch (err) {
-      setError(err?.message || 'Could not update the bottle assignment.');
+      setError(formatUserFacingSupabaseError(err, 'bottle-assignment'));
     } finally {
       setSaving(false);
     }

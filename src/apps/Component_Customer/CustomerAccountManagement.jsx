@@ -3,6 +3,7 @@ import { FiArrowLeft, FiMapPin, FiSave } from 'react-icons/fi';
 import PersonalAccountSettings from '../../components/PersonalAccountSettings.jsx';
 import PhonePHInput from '../../components/PhonePHInput.jsx';
 import { formatPhoneE164PH } from '../../services/customerAuth.js';
+import { formatUserFacingSupabaseError } from '../../services/supabaseClient.js';
 
 const profileFields = (customer) => ({
   firstName: customer?.firstName || '',
@@ -33,7 +34,7 @@ export default function CustomerAccountManagement({ customer, account, onSave, o
       await onSave(form);
       setSuccess('Your account details have been saved.');
     } catch (saveError) {
-      setError(saveError?.message || 'Could not save your account details.');
+      setError(formatUserFacingSupabaseError(saveError, 'customer-account-save'));
     } finally {
       setSaving(false);
     }

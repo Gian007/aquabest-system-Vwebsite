@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { FiCheck, FiMapPin, FiX } from 'react-icons/fi';
 import SmartAddressFields from './SmartAddressFields.jsx';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js';
+import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import {
   formatStructuredAddress,
   validateStructuredAddress
@@ -90,7 +91,7 @@ function DeliveryAddressDialogContent({
         gallonLabel: String(draft.gallonLabel || '').trim() || formatted.gallonLabel
       });
     } catch (err) {
-      setError(err?.message || 'Could not save the delivery address.');
+      setError(formatUserFacingSupabaseError(err, 'delivery-address-save'));
       window.requestAnimationFrame(() => errorRef.current?.focus());
     } finally {
       savingRef.current = false;

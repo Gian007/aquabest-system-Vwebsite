@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import { FiUserPlus, FiUser, FiCheckCircle, FiActivity, FiBriefcase, FiEdit2, FiKey, FiMail, FiPhone, FiShield, FiX } from 'react-icons/fi';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import ProfileAvatar from '../components/ProfileAvatar.jsx';
@@ -74,7 +75,7 @@ export default function EmployeeDirectory({ initialEmployees = [], orders = [], 
       await refresh();
       if (created?.employee?.id) setSelected(created.employee.id);
     } catch (err) {
-      setError(err?.message || 'Could not create the employee account.');
+      setError(formatUserFacingSupabaseError(err, 'employee-create'));
     } finally {
       setBusy(false);
     }
@@ -89,7 +90,7 @@ export default function EmployeeDirectory({ initialEmployees = [], orders = [], 
       onEvent?.(description);
       await refresh();
     } catch (err) {
-      setError(err?.message || 'Could not update this employee.');
+      setError(formatUserFacingSupabaseError(err, 'employee-update'));
     } finally {
       setBusy(false);
     }
@@ -110,7 +111,7 @@ export default function EmployeeDirectory({ initialEmployees = [], orders = [], 
       setResetModalOpen(false);
       setResetEmail(picked.email || '');
     } catch (err) {
-      setError(err?.message || 'Could not send a temporary password to this employee.');
+      setError(formatUserFacingSupabaseError(err, 'employee-password-reset'));
     } finally {
       setBusy(false);
     }
@@ -290,7 +291,7 @@ export default function EmployeeDirectory({ initialEmployees = [], orders = [], 
                               setPermFeedback(msg);
                               onEvent?.(msg);
                             } catch (err) {
-                              setError(err?.message || 'Could not update operational permission.');
+                              setError(formatUserFacingSupabaseError(err, 'employee-permissions'));
                             } finally {
                               setBusy(false);
                             }

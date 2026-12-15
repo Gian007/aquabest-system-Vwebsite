@@ -58,6 +58,8 @@ import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
 import UnifiedOrderDetailModal from '../components/UnifiedOrderDetailModal.jsx';
 import PhonePHInput from '../components/PhonePHInput.jsx';
 import OrderChatDrawer from '../components/OrderChatDrawer.jsx';
+import CustomerCancellationRequests from '../components/CustomerCancellationRequests.jsx';
+import { acknowledgeStaffCustomerMessageNotifications, fetchStaffCustomerMessageNotifications } from '../services/orderChatService.js';
 import ChangeBottleModal from '../components/ChangeBottleModal.jsx';
 import {
   BOTTLE_CONDITION_OPTIONS,
@@ -362,6 +364,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
   const [notifOpen, setNotifOpen] = useState(false);
   const [readNoticeIds, setReadNoticeIds] = useState(() => readScopedArray(`${MGMT_ACTIVITY_NOTICES_KEY}:read`, currentUserId));
   const [activityNotices, setActivityNotices] = useState(() => loadActivityNotices(currentUserId));
+  const [serverMessageNotifications, setServerMessageNotifications] = useState([]);
   const [rolloverAlerts, setRolloverAlerts] = useState(() => loadRolloverAlerts());
 
   useEffect(() => {
@@ -475,7 +478,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
       return nextStatus === 'online';
     } catch (err) {
       setBackendStatus('offline');
-      setBackendError(err?.message || 'Supabase request failed.');
+      setBackendError(formatUserFacingSupabaseError(err, 'management-workspace-load'));
       return false;
     }
   };
@@ -801,7 +804,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
       setSale(initialSale());
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      setNotification('Failed to save order: ' + err.message);
+      setNotification('Could not save order: ' + formatUserFacingSupabaseError(err, 'management-save-order'));
     } finally {
       setSavingSale(false);
     }
@@ -815,7 +818,19 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
       return res;
     } catch (err) {
       if (patch.status === 'Cancelled') throw err;
-      setNotification('Failed to update order: ' + err.message);
+      setNotification('Could not update order: ' + formatUserFacingSupabaseError(err, 'management-update-order'));
+    }
+  };
+
+  const reviewCustomerCancellation = async (order, decision) => {
+    try {
+      const { order: reviewed } = await managementDataAdapter.reviewCustomerCancellation(order.id, decision);
+      if (isDemo) setOrders((currentOrders) => currentOrders.map((item) => item.id === order.id ? { ...item, ...reviewed } : item));
+      else await syncFromBackend();
+      setNotification(`Customer cancellation request for ${order.id} was ${decision === 'approve' ? 'approved' : 'declined'}.`);
+    } catch (err) {
+      setNotification('Could not review cancellation request: ' + formatUserFacingSupabaseError(err, 'cancellation-review'));
+      throw err;
     }
   };
 
@@ -1029,7 +1044,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
         reason: ''
       });
     } catch (err) {
-      setStockError(err.message);
+      setStockError(formatUserFacingSupabaseError(err, 'management-stock-update'));
     }
   };
 
@@ -1089,6 +1104,17 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
         recipientUserId: a.recipientUserId,
         read: readNoticeIds.includes(a.id)
       }));
+    serverMessageNotifications.forEach((notice) => {
+      list.push({
+        id: notice.id,
+        title: notice.title,
+        description: notice.message,
+        target: 'orders',
+        icon: FiMessageSquare,
+        recipientUserId: currentUserId,
+        read: notice.read || readNoticeIds.includes(notice.id)
+      });
+    });
     if (!isOwner) {
       rolloverAlerts
         .filter((a) => a.alertStatus === 'notified_pending_queue')
@@ -1159,7 +1185,39 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
         });
       });
     return list.filter((notice) => notice.recipientUserId === currentUserId);
-  }, [activityNotices, rolloverAlerts, orders, stock, readNoticeIds, isOwner, currentUserId]);
+  }, [activityNotices, rolloverAlerts, orders, stock, readNoticeIds, serverMessageNotifications, isOwner, currentUserId]);
+
+  useEffect(() => {
+    if (isDemo) return undefined;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const rows = await fetchStaffCustomerMessageNotifications();
+        if (active) setServerMessageNotifications(rows);
+      } catch (error) {
+        console.error('[management-customer-chat-notifications] Could not load saved alerts:', error);
+      }
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [isDemo, currentUserId]);
+
+  const markManagementNotificationRead = (id) => {
+    setReadNoticeIds((previous) => previous.includes(id) ? previous : [...previous, id]);
+    if (serverMessageNotifications.some((notice) => notice.id === id && !notice.read)) {
+      acknowledgeStaffCustomerMessageNotifications([id]).catch((error) => {
+        console.error('[management-customer-chat-notifications] Could not mark alert read:', error);
+      });
+    }
+  };
+  const markAllManagementNotificationsRead = () => {
+    const unreadRemote = serverMessageNotifications.filter((notice) => !notice.read).map((notice) => notice.id);
+    if (unreadRemote.length) acknowledgeStaffCustomerMessageNotifications(unreadRemote).catch((error) => {
+      console.error('[management-customer-chat-notifications] Could not mark alerts read:', error);
+    });
+    setReadNoticeIds((previous) => [...new Set([...previous, ...popupNotices.map((notice) => notice.id)])]);
+  };
 
   const unreadAlertsCount = popupNotices.filter((n) => !n.read).length;
   const bottomNavVisible = useSmartScrollNav(Boolean(current || stockOpen || notifOpen), page);
@@ -1187,8 +1245,8 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
               onTogglePopup={() => setNotifOpen((v) => !v)}
               onClosePopup={() => setNotifOpen(false)}
               onNavigate={go}
-              onMarkRead={(id) => setReadNoticeIds((prev) => (prev.includes(id) ? prev : [...prev, id]))}
-              onMarkAllRead={() => setReadNoticeIds((prev) => [...new Set([...prev, ...popupNotices.map((n) => n.id)])])}
+              onMarkRead={markManagementNotificationRead}
+              onMarkAllRead={markAllManagementNotificationsRead}
               onOpenAll={() => go('notifications')}
             />
             <button type="button" className="mgmt-header-logout" onClick={logout} aria-label="Log out of business workspace" title="Log out of business workspace">
@@ -1330,11 +1388,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
             degraded={!isDemo && backendStatus === 'degraded'}
             backendError={!isDemo ? backendError : ''}
             onOnlineChange={(isOnline) => setBackendStatus(isOnline ? (isDemo ? 'demo' : 'online') : 'offline')}
-            onReconnectSync={async () => {
-              const res = await managementDataAdapter.flushOutbox();
-              await syncFromBackend();
-              return res;
-            }}
+            outboxEnabled={false}
             compact
           />
           {!isDemo && (backendStatus === 'offline' || backendStatus === 'degraded' || backendError) && (
@@ -1358,6 +1412,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
               displayName={displayName}
               onOpenOrder={openOrder}
               onChangeOrder={changeOrder}
+              onVerifyDigitalPayment={applyPayment}
               onFinishManagerRefill={finishManagerRefill}
               onAcknowledgeRemittance={handleAcknowledgeRemittance}
               onRecordBottleReturnStockIn={handleRecordBottleReturnStockIn}
@@ -1371,27 +1426,14 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
           )}
 
           {page === 'approvals' && (
-            isOwner ? (
-              <section className="mgmt-card" role="status">
-                <Heading
-                  kicker="Strict Role-Based Access Control (REV-01 / REV-06)"
-                  title="Operational Payment Verification Restricted to Authorized Staff / Manager"
-                  subtitle="Admin is a monitoring and configuration role and does not act as a routine approval bottleneck. Authorized Manager and Staff accounts verify electronic payments so orders enter the operational queue automatically."
-                />
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  <button type="button" className="mgmt-btn" onClick={() => go('payments')}>Monitor Payments</button>
-                  <button type="button" className="mgmt-btn secondary" onClick={() => go('employees')}>Manage Staff &amp; Manager Permissions</button>
-                </div>
-              </section>
-            ) : (
             <PaymentVerification
-              orders={orders} verifyPayment={applyPayment} openRemittance={() => go('remittance')} isDemo={isDemo}
-              reviewReference={async (order, decision, reason) => {
+              orders={orders} verifyPayment={applyPayment} openRemittance={() => go('remittance')} isDemo={isDemo} isOwner={isOwner}
+              reviewReference={!isOwner ? async (order, decision, reason) => {
                 const saved = await managementDataAdapter.reviewPaymentReference(order.id, order.reference || order.paymentReference, decision, reason);
                 setOrders((previous) => previous.map((item) => item.id === saved.id ? { ...item, ...saved } : item));
                 if (!isDemo) await syncFromBackend();
-              }}
-              reviewFlaggedOrder={async (order, decision, reason) => {
+              } : undefined}
+              reviewFlaggedOrder={!isOwner ? async (order, decision, reason) => {
                 const res = await reviewFlaggedOrderVerification({
                   order,
                   decision,
@@ -1410,9 +1452,8 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                     ? `Approved ${formatOrderTitle(order.customer, order.id)} for preparation & dispatch.`
                     : `Rejected ${formatOrderTitle(order.customer, order.id)} (${reason}).`
                 );
-              }}
+              } : undefined}
             />
-            )
           )}
 
           {isOwner && (
@@ -1841,6 +1882,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
           {page === 'orders' && (
             <>
               <Heading kicker="Centralized order register" title="Orders &amp; History" subtitle="Compact order register with date, status, and process filters. Open any row to view full details, delivery map, and offline digital receipt." />
+              <CustomerCancellationRequests orders={orders} onReview={reviewCustomerCancellation} />
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 10 }}>
                 <label className="staffapp-search" style={{ margin: 0, flex: '1 1 280px' }}>
                   <FiSearch aria-hidden="true" />
@@ -2235,6 +2277,8 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
               orders={orders}
               stock={stock}
               rolloverAlerts={rolloverAlerts}
+              chatNotifications={serverMessageNotifications}
+              onMarkNotificationRead={markManagementNotificationRead}
               onNavigate={go}
             />
           )}
@@ -2448,9 +2492,10 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
           try {
             await applyPayment(order);
           } catch (err) {
-            setNotification(err.message);
+            setNotification(formatUserFacingSupabaseError(err, 'management-action'));
           }
         } : undefined}
+        onVerifyDigitalPayment={applyPayment}
         onRecordPartialPayment={isOwner ? undefined : handleRecordPartialPayment}
         onCancelOrder={isOwner ? undefined : async (ord, reason, note) => {
           const actorLabel = displayName || 'Manager';
