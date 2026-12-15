@@ -40,7 +40,7 @@ export const STATION_RECEIPT_HEADER = Object.freeze({
   branch: 'Milan Residenze, Fairview, Quezon City',
   unofficialBanner: 'UNOFFICIAL RECEIPT — FOR REFERENCE ONLY',
   nonBirDisclaimer:
-    'This document is for transaction reference only and is not a BIR-registered invoice or official receipt.'
+    'This document is a transaction reference only and is not a BIR-registered invoice or official receipt.'
 });
 
 function escapeHtml(value = '') {
@@ -451,10 +451,26 @@ export function buildDigitalReceiptImage(receipt) {
   context = canvas.getContext('2d');
   context.fillStyle = '#fff';
   context.fillRect(0, 0, canvas.width, canvas.height);
-  context.fillStyle = '#102447';
-  context.font = font;
   context.textBaseline = 'top';
-  lines.forEach((line, index) => { context.fillText(line,padding,padding + index * lineHeight); });
+  lines.forEach((line, index) => {
+    const y = padding + index * lineHeight;
+    if (line.includes('UNOFFICIAL RECEIPT')) {
+      context.fillStyle = '#fff7ed';
+      context.fillRect(padding - 8, y - 4, width - (padding - 8) * 2, lineHeight + 6);
+      context.fillStyle = '#9a3412';
+      context.font = 'bold 18px system-ui, sans-serif';
+      context.fillText(line, padding, y);
+      context.font = font;
+    } else if (line.includes('not a BIR-registered')) {
+      context.fillStyle = '#7c2d12';
+      context.font = 'bold 15px system-ui, sans-serif';
+      context.fillText(line, padding, y);
+      context.font = font;
+    } else {
+      context.fillStyle = '#102447';
+      context.fillText(line, padding, y);
+    }
+  });
   return new Promise((resolve,reject) => {
     canvas.toBlob((blob) => {
       if (!blob) { reject(new Error('Could not prepare a receipt image.')); return; }

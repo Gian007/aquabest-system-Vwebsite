@@ -60,11 +60,19 @@ function createServiceBreakdown(records) {
     }
     const group = groups.get(service);
     const amount = amountOf(order);
+    const summary = computeOrderPaymentSummary(order);
     group.orders += 1;
-    group.gross += amount;
-    if (isPaid(order)) group.verified += amount;
-    else if (isUnpaid(order)) group.outstanding += amount;
-    else group.unknownPayment += amount;
+    group.gross = Math.round((group.gross + amount) * 100) / 100;
+    if (summary.isFullyPaid) {
+      group.verified = Math.round((group.verified + amount) * 100) / 100;
+    } else if (summary.isPartiallyPaid) {
+      group.verified = Math.round((group.verified + summary.amountPaid) * 100) / 100;
+      group.outstanding = Math.round((group.outstanding + summary.remainingBalance) * 100) / 100;
+    } else if (isUnpaid(order)) {
+      group.outstanding = Math.round((group.outstanding + amount) * 100) / 100;
+    } else {
+      group.unknownPayment = Math.round((group.unknownPayment + amount) * 100) / 100;
+    }
   });
   return Array.from(groups.values()).sort((a, b) => b.gross - a.gross);
 }
@@ -75,13 +83,30 @@ function createSourceBreakdown(records) {
   const sources = Array.from(new Set(knownSources.concat(actualSources)));
   return sources.map(source => {
     const matching = records.filter(order => labelOf(order.source) === source);
+    let paidCents = 0;
+    let outstandingCents = 0;
+    let unknownCents = 0;
+    matching.forEach(order => {
+      const amtCents = Math.round(amountOf(order) * 100);
+      const summary = computeOrderPaymentSummary(order);
+      if (summary.isFullyPaid) {
+        paidCents += amtCents;
+      } else if (summary.isPartiallyPaid) {
+        paidCents += Math.round(summary.amountPaid * 100);
+        outstandingCents += Math.round(summary.remainingBalance * 100);
+      } else if (isUnpaid(order)) {
+        outstandingCents += amtCents;
+      } else {
+        unknownCents += amtCents;
+      }
+    });
     return {
       source,
       count: matching.length,
       total: sumAmounts(matching),
-      paid: sumAmounts(matching.filter(isPaid)),
-      outstanding: sumAmounts(matching.filter(isUnpaid)),
-      unknownPayment: sumAmounts(matching.filter(order => !isPaid(order) && !isUnpaid(order)))
+      paid: paidCents / 100,
+      outstanding: outstandingCents / 100,
+      unknownPayment: unknownCents / 100
     };
   });
 }
@@ -99,9 +124,14 @@ function createPaymentBreakdown(records) {
     const method = classifyPaymentMethod(order);
     const bucket = result[method];
     const amount = amountOf(order);
-    bucket.recorded += amount;
+    const summary = computeOrderPaymentSummary(order);
+    bucket.recorded = Math.round((bucket.recorded + amount) * 100) / 100;
     bucket.count += 1;
-    if (isPaid(order)) bucket.verified += amount;
+    if (summary.isFullyPaid) {
+      bucket.verified = Math.round((bucket.verified + amount) * 100) / 100;
+    } else if (summary.isPartiallyPaid && summary.amountPaid > 0) {
+      bucket.verified = Math.round((bucket.verified + summary.amountPaid) * 100) / 100;
+    }
   });
 
   return result;
@@ -135,11 +165,17 @@ export function classifyOperationalArea(order) {
 function createAreaBreakdown(records) {
   return OPERATIONAL_AREAS.map((area) => {
     const matching = records.filter((order) => classifyOperationalArea(order) === area);
+    const verifiedCents = matching.reduce((sum, order) => {
+      const s = computeOrderPaymentSummary(order);
+      if (s.isFullyPaid) return sum + Math.round(amountOf(order) * 100);
+      if (s.isPartiallyPaid) return sum + Math.round(s.amountPaid * 100);
+      return sum;
+    }, 0);
     return {
       area,
       orders: matching.length,
       revenue: sumAmounts(matching),
-      paid: sumAmounts(matching.filter(isPaid))
+      paid: verifiedCents / 100
     };
   });
 }
@@ -310,16 +346,33 @@ export function buildSalesReportData({
 
   const transactionsList = periodOrders.slice()
     .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
-    .map(order => ({
-      id: order.id || 'No Order ID',
-      date: order.date || 'Unspecified',
-      customer: order.customer || 'Walk-in',
-      source: labelOf(order.source),
-      service: labelOf(order.service),
-      amount: amountOf(order),
-      paymentStatus: isPaid(order) ? 'Paid' : isUnpaid(order) ? 'Unpaid' : 'Not Recorded',
-      status: order.status || 'Active'
-    }));
+    .map(order => {
+      const s = computeOrderPaymentSummary(order);
+      const explicitStatus = String(order.paymentStatus || '').trim();
+      const paymentStatus = s.isRefunded
+        ? 'Refunded'
+        : s.isFullyPaid
+          ? 'Paid'
+          : s.isPartiallyPaid
+            ? 'Partially Paid'
+            : explicitStatus === 'Pending Verification'
+              ? 'Pending Verification'
+              : isUnpaid(order)
+                ? 'Unpaid'
+                : 'Not Recorded';
+      return {
+        id: order.id || 'No Order ID',
+        date: order.date || 'Unspecified',
+        customer: order.customer || 'Walk-in',
+        source: labelOf(order.source),
+        service: labelOf(order.service),
+        amount: amountOf(order),
+        amountPaid: s.amountPaid,
+        remainingBalance: s.remainingBalance,
+        paymentStatus,
+        status: order.status || 'Active'
+      };
+    });
 
   const expensesList = periodExpenses.map(expense => ({
     ...expense,

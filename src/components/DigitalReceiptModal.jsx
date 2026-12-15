@@ -96,7 +96,7 @@ export default function DigitalReceiptModal({
             {receipt.unofficialBanner || 'UNOFFICIAL RECEIPT — FOR REFERENCE ONLY'}
           </strong>
           <p style={{ margin: '4px 0 0', fontSize: 11.5, lineHeight: 1.4, color: '#7c2d12', fontWeight: 600 }}>
-            {receipt.nonBirDisclaimer || 'This document is for transaction reference only and is not a BIR-registered invoice or official receipt.'}
+            {receipt.nonBirDisclaimer || 'This document is a transaction reference only and is not a BIR-registered invoice or official receipt.'}
           </p>
         </div>
         <div className="ab-receipt-paper">

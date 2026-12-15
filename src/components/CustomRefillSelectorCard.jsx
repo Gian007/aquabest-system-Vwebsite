@@ -136,8 +136,11 @@ export default function CustomRefillSelectorCard({
           {formatLiters(config.minCapacityLiters)} – {formatLiters(config.maxCapacityLiters)} · {formatMoney(activeRate)}/L
         </span>
       </div>
+      <p className="panel-hint mgmt-sub" style={{ margin: '0 0 6px', fontWeight: 700 }}>
+        Customer-owned container — water refill only. No bottle is included.
+      </p>
       <p className="panel-hint mgmt-sub" style={{ margin: '0 0 10px' }}>
-        Enter your container&apos;s water capacity in liters (decimals supported, e.g. 7.5, 10, 12) and how many containers to refill. Refill volume only — no new bottle stock or deposit is created.
+        Enter your container&apos;s water capacity in liters (decimals supported, e.g. 7.5, 10, 12) and how many containers to refill. No new bottle stock or container deposit is created.
       </p>
 
       <div className="mgmt-formgrid" style={{ gap: 10 }}>
