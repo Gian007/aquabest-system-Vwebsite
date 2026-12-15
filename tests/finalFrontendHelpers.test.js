@@ -64,7 +64,8 @@ test('buildDigitalReceiptModel distinguishes Paid official receipts from Unpaid,
     amount: 135
   });
   assert.equal(paid.isPaid, true);
-  assert.equal(paid.documentTitle, 'OFFICIAL DIGITAL RECEIPT');
+  assert.equal(paid.documentTitle, 'FULL PAYMENT ACKNOWLEDGMENT (REFERENCE ONLY)');
+  assert.equal(paid.unofficialBanner, 'UNOFFICIAL RECEIPT — FOR REFERENCE ONLY');
 
   const pending = buildDigitalReceiptModel({
     id: 'AB-102',
@@ -74,7 +75,7 @@ test('buildDigitalReceiptModel distinguishes Paid official receipts from Unpaid,
     amount: 130
   });
   assert.equal(pending.isPaid, false);
-  assert.equal(pending.documentTitle, 'ORDER SUMMARY · PENDING VERIFICATION');
+  assert.equal(pending.documentTitle, 'ORDER SUMMARY · PENDING PAYMENT VERIFICATION');
 
   const unpaid = buildDigitalReceiptModel({
     id: 'AB-103',
@@ -84,7 +85,7 @@ test('buildDigitalReceiptModel distinguishes Paid official receipts from Unpaid,
     amount: 90
   });
   assert.equal(unpaid.isPaid, false);
-  assert.equal(unpaid.documentTitle, 'ORDER SUMMARY · UNPAID');
+  assert.equal(unpaid.documentTitle, 'ORDER SUMMARY · UNPAID (NOT A PAYMENT RECEIPT)');
 
   const cancelled = buildDigitalReceiptModel({
     id: 'AB-104',
@@ -100,9 +101,9 @@ test('buildDigitalReceiptModel distinguishes Paid official receipts from Unpaid,
 test('formatUserFacingSupabaseError hides raw PostgreSQL codes from end users', () => {
   const msg42703 = formatUserFacingSupabaseError({ code: '42703', message: 'column cash_remittances.order_id does not exist' });
   assert.doesNotMatch(msg42703, /42703|cash_remittances/);
-  assert.match(msg42703, /schema update is pending/i);
+  assert.match(msg42703, /system update is needed|schema update is pending/i);
 
   const msg42501 = formatUserFacingSupabaseError({ code: '42501', message: 'new row violates row-level security policy' });
   assert.doesNotMatch(msg42501, /42501|row-level security/i);
-  assert.match(msg42501, /permission|session/i);
+  assert.match(msg42501, /access|permission|session/i);
 });

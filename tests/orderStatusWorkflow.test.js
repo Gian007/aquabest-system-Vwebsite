@@ -87,14 +87,14 @@ test('Collect & Return (Same Bottles) exposes 5 steps starting with For Pickup',
   assert.equal(getOrderWorkflowType(order), 'collect_return');
   assert.deepEqual(getOrderWorkflowSteps(order), [
     'For Pickup',
-    'Refilling',
+    'Preparing',
     'Ready for Delivery',
     'Out for Delivery',
     'Delivered'
   ]);
   assert.deepEqual(getOrderStatusOptions(order), [
     'For Pickup',
-    'Refilling',
+    'Preparing',
     'Ready for Delivery',
     'Out for Delivery',
     'Delivered'
@@ -112,19 +112,19 @@ test('Standard Delivery hides collection and pickup statuses completely', () => 
   assert.equal(getOrderWorkflowType(order), 'delivery');
   const options = getOrderStatusOptions(order);
   assert.deepEqual(options, [
-    'Refilling',
+    'Preparing',
     'Ready for Delivery',
     'Out for Delivery',
     'Delivered'
   ]);
   assert.ok(!options.includes('For Pickup'));
   assert.ok(!options.includes('Picked Up'));
-  assert.equal(toUnifiedStatus(order), 'Refilling');
+  assert.equal(toUnifiedStatus(order), 'Preparing');
   assert.equal(unifiedStatusToDbStatus('Ready for Delivery', 'delivery'), 'Ready');
   assert.equal(unifiedStatusToStaffStage('Out for Delivery', 'delivery'), 'out');
 });
 
-test('Drop-off for Later Pickup exposes only Refilling → Ready for Pickup → Picked Up', () => {
+test('Drop-off for Later Pickup exposes only Preparing → Ready for Pickup → Picked Up', () => {
   const order = {
     id: 'AB-3014',
     service: 'Drop-off for Later Pickup',
@@ -132,7 +132,7 @@ test('Drop-off for Later Pickup exposes only Refilling → Ready for Pickup → 
   };
   assert.equal(getOrderWorkflowType(order), 'dropoff_pickup');
   assert.deepEqual(getOrderWorkflowSteps(order), [
-    'Refilling',
+    'Preparing',
     'Ready for Pickup',
     'Picked Up'
   ]);
@@ -163,7 +163,7 @@ test('Walk-in Leave Container at Counter for Later Delivery routes into active d
   assert.equal(getOrderWorkflowType(dropoffDelivery), 'delivery');
   assert.equal(isActiveQueueOrder(dropoffDelivery), true);
   assert.deepEqual(getOrderStatusOptions(dropoffDelivery), [
-    'Refilling',
+    'Preparing',
     'Ready for Delivery',
     'Out for Delivery',
     'Delivered'
