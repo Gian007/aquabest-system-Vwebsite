@@ -28,7 +28,12 @@ import {
   computeRushOrderFee,
   isRushCurrentlyAvailable
 } from '../../utils/rushQueuePriority.js';
-import { isDigitalPaymentMethod } from '../../services/paymentConfigService.js';
+import { isDigitalPaymentMethod, loadPaymentConfigs, normalizePaymentMethodKey } from '../../services/paymentConfigService.js';
+import {
+  isDigitalMethodConfigured,
+  normalizePaymentReference,
+  validatePaymentReference
+} from '../../utils/paymentReferenceValidation.js';
 
 function describeDeliveryQuoteError(error) {
   const message = String(error?.message || '');
@@ -45,7 +50,16 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
   const [quoteRetry, setQuoteRetry] = useState(0);
   const [feeConfig, setFeeConfig] = useState(() => loadLocalDeliveryFeeConfig());
   const [downPaymentPolicy, setDownPaymentPolicy] = useState(() => loadDownPaymentPolicy());
+  const [paymentConfigs, setPaymentConfigs] = useState(null);
   const [submitAttempted, setSubmitAttempted] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    loadPaymentConfigs().then((loaded) => {
+      if (active) setPaymentConfigs(loaded);
+    });
+    return () => { active = false; };
+  }, []);
   const delivery = isDelivery(draft.service);
   const details = draft.details;
   const paymentMethod = formatPaymentMethodLabel(draft.paymentMethod || 'Cash');
@@ -206,7 +220,7 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
   const rushFee = isRushSelected ? rushFeeEstimate : 0;
   const step2PayableTotal = productSubtotal + (productSubtotal > 0 ? deliveryFee + rushFee : 0);
   const requiresElectronicOnlineDelivery =
-    delivery && Boolean(downPaymentPolicy.enabled) && !Boolean(downPaymentPolicy.allowZeroDownOnlineDelivery);
+    delivery && Boolean(downPaymentPolicy.enabled) && !downPaymentPolicy.allowZeroDownOnlineDelivery;
   const paymentOption = delivery
     ? (draft.paymentOption === 'down_payment' ? 'down_payment' : 'full_online')
     : (isDigitalPaymentMethod(paymentMethod) ? 'full_online' : 'pay_on_pickup');
@@ -216,12 +230,13 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
     paymentMethod,
     policy: downPaymentPolicy
   });
-  const requiredDownPayment = delivery
-    ? (paymentOption === 'down_payment' ? computedRequiredDown : step2PayableTotal)
-    : 0;
   const electronicDueNow = delivery
     ? (paymentOption === 'down_payment' ? computedRequiredDown : step2PayableTotal)
     : (isDigitalPaymentMethod(paymentMethod) ? step2PayableTotal : 0);
+  const selectedMethodKey = normalizePaymentMethodKey(paymentMethod);
+  const selectedMethodIsDigital = isDigitalPaymentMethod(selectedMethodKey);
+  const selectedMethodConfigured = !selectedMethodIsDigital || !paymentConfigs || isDigitalMethodConfigured(selectedMethodKey, paymentConfigs[selectedMethodKey]);
+  const paymentRefCheck = validatePaymentReference(selectedMethodKey, paymentReference);
 
   // Enforce REV-05 standard policy: online delivery requires an electronic channel (GCash/BPI/BDO)
   useEffect(() => {
@@ -270,6 +285,12 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
   if (requiresElectronicOnlineDelivery && !isDigitalPaymentMethod(paymentMethod)) {
     blockers.push('Online delivery requires an electronic payment channel (GCash, BPI, or BDO) for either full payment or the required down payment.');
   }
+  if (selectedMethodIsDigital && !selectedMethodConfigured) {
+    blockers.push(`${paymentMethod} is not configured by station Admin yet. Please choose an available payment method.`);
+  }
+  if (selectedMethodIsDigital && !paymentRefCheck.valid) {
+    blockers.push(paymentRefCheck.error);
+  }
 
   const valid = blockers.length === 0;
   const change = (key) => (event) => {
@@ -305,6 +326,7 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
       paymentOption,
       downPaymentPercent: delivery && paymentOption === 'down_payment' && downPaymentPolicy.mode === 'percent' ? Number(downPaymentPolicy.value || 0) : 0,
       downPaymentRequired: delivery && paymentOption === 'down_payment' ? computedRequiredDown : 0,
+      paymentReference: selectedMethodIsDigital ? normalizePaymentReference(paymentReference) : '',
       details: {
         ...details,
         phone: cleanPhone
@@ -638,13 +660,23 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
           allowCash={!requiresElectronicOnlineDelivery}
           amount={electronicDueNow || step2PayableTotal}
           reference={paymentReference}
+          requireReference={selectedMethodIsDigital}
+          referenceError={submitAttempted && selectedMethodIsDigital && !paymentRefCheck.valid ? paymentRefCheck.error : ''}
           onReferenceChange={(ref) => updateDraft({ paymentReference: ref })}
-          onChange={(methodLabel) =>
+          onChange={(methodLabel) => {
+            const nextKey = normalizePaymentMethodKey(methodLabel);
+            const keepRef =
+              nextKey !== 'cash' &&
+              nextKey === selectedMethodKey
+                ? paymentReference
+                : nextKey === 'cash'
+                  ? ''
+                  : paymentReference;
             updateDraft({
               paymentMethod: methodLabel,
-              paymentReference: methodLabel === 'Cash' ? '' : paymentReference
-            })
-          }
+              paymentReference: keepRef
+            });
+          }}
         />
       </div>
 

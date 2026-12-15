@@ -29,6 +29,11 @@ import { PaymentMethodIcon } from '../../components/PaymentMethodIcons.jsx';
 import ProductVisualBadge from '../../components/ProductVisualBadge.jsx';
 import OrderChatDrawer from '../../components/OrderChatDrawer.jsx';
 import { isDigitalPaymentMethod } from '../../services/paymentConfigService.js';
+import {
+  PAYMENT_REFERENCE_RULES,
+  normalizePaymentReference,
+  validatePaymentReference
+} from '../../utils/paymentReferenceValidation.js';
 import { RequestFinancialReview } from '../../components/FinancialReviewWorkspace.jsx';
 import DigitalReceiptModal from '../../components/DigitalReceiptModal.jsx';
 import { describeCustomRefillItem, isCustomRefillItem } from '../../services/customRefillService.js';
@@ -75,11 +80,16 @@ function PaymentReferenceBar({ order, onSave }) {
 
   const submit = async (event) => {
     event.preventDefault();
-    if (saving || !reference.trim()) return;
+    if (saving) return;
+    const check = validatePaymentReference(order.paymentMethod, reference);
+    if (!check.valid) {
+      setError(check.error);
+      return;
+    }
     setSaving(true);
     setError('');
     try {
-      await onSave(order, reference.trim());
+      await onSave(order, check.normalized);
       setEditing(false);
     } catch (err) {
       setError(formatUserFacingSupabaseError(err, 'customer-payment-reference'));
@@ -89,15 +99,22 @@ function PaymentReferenceBar({ order, onSave }) {
   };
 
   if (editing) {
+    const methodKey = String(order.paymentMethod || '').trim().toLowerCase();
+    const rule = PAYMENT_REFERENCE_RULES[methodKey] || PAYMENT_REFERENCE_RULES.gcash;
     return (
       <form className="ab-shopee-ref-form order-payment-reference" onSubmit={submit}>
         <label>
-          Payment reference ({order.paymentMethod})
+          Payment reference ({order.paymentMethod}) *
           <input
             value={reference}
-            onChange={(event) => setReference(event.target.value)}
-            maxLength={200}
-            placeholder="Enter exact GCash / BPI / BDO reference number"
+            onChange={(event) => {
+              setReference(event.target.value);
+              if (error) setError('');
+            }}
+            onBlur={() => setReference((prev) => normalizePaymentReference(prev))}
+            maxLength={36}
+            className="tnum"
+            placeholder={rule.placeholder}
             required
             disabled={saving}
           />

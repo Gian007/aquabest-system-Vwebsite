@@ -42,8 +42,8 @@ export const OPERATIONAL_PERMISSION_META = Object.freeze([
   {
     key: 'can_verify_payment',
     label: 'Electronic Payment Verification',
-    description: 'Verify customer electronic payment references (GCash, BPI, BDO) to release orders. Staff cannot approve payments.',
-    applicableRoles: ['manager']
+    description: 'Verify customer electronic payment references (GCash, BPI, BDO) to release orders. Disabled by default for Staff unless explicitly granted by Admin.',
+    applicableRoles: ['staff', 'manager']
   }
 ]);
 

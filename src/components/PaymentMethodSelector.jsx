@@ -7,6 +7,12 @@ import {
   loadPaymentConfigs,
   normalizePaymentMethodKey
 } from '../services/paymentConfigService.js';
+import {
+  PAYMENT_REFERENCE_RULES,
+  isDigitalMethodConfigured,
+  normalizePaymentReference,
+  validatePaymentReference
+} from '../utils/paymentReferenceValidation.js';
 import { PaymentMethodIcon } from './PaymentMethodIcons.jsx';
 import { downloadQrImage } from '../utils/mobileFileExport.js';
 
@@ -17,6 +23,8 @@ export default function PaymentMethodSelector({
   amount = null,
   reference = '',
   onReferenceChange = null,
+  requireReference = false,
+  referenceError = '',
   disabled = false,
   allowCash = true
 }) {
@@ -25,6 +33,7 @@ export default function PaymentMethodSelector({
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadNote, setDownloadNote] = useState('');
+  const [refTouched, setRefTouched] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -39,11 +48,17 @@ export default function PaymentMethodSelector({
   const selectedKey = normalizePaymentMethodKey(value);
   const selectedMeta = getPaymentMethodMeta(selectedKey);
   const selectedIsDigital = isDigitalPaymentMethod(selectedKey);
+  const selectedRule = PAYMENT_REFERENCE_RULES[selectedKey] || null;
+  const refValidation = selectedIsDigital ? validatePaymentReference(selectedKey, reference) : { valid: true, error: '' };
+  const effectiveRefError = referenceError || (requireReference && (refTouched || Boolean(reference)) && !refValidation.valid ? refValidation.error : '');
   const sheetMeta = sheetMethodId ? getPaymentMethodMeta(sheetMethodId) : null;
   const sheetCfg = sheetMethodId && configs ? configs[sheetMethodId] : null;
 
   const handleSelect = (methodMeta) => {
     if (disabled) return;
+    if (methodMeta.id !== 'cash' && configs && !isDigitalMethodConfigured(methodMeta.id, configs[methodMeta.id])) {
+      return;
+    }
     onChange?.(methodMeta.label, methodMeta.id);
     if (methodMeta.requiresQr) {
       setDownloadNote('');
@@ -90,6 +105,8 @@ export default function PaymentMethodSelector({
           const isSelected = selectedKey === m.id;
           const cfg = configs?.[m.id];
           const isDisabledByAdmin = m.id !== 'cash' && cfg && cfg.enabled === false;
+          const isUnconfigured = m.id !== 'cash' && configs != null && !isDisabledByAdmin && !isDigitalMethodConfigured(m.id, cfg);
+          const isMethodUnavailable = isDisabledByAdmin || isUnconfigured;
           const displayLabel =
             m.id === 'cash' && mode === 'pickup'
               ? 'Pay Upon Pickup (Cash)'
@@ -105,8 +122,8 @@ export default function PaymentMethodSelector({
               type="button"
               role="radio"
               aria-checked={isSelected}
-              disabled={disabled || isDisabledByAdmin}
-              className={`ab-pay-card${isSelected ? ' is-selected' : ''}${m.id === 'cash' ? ' is-cash' : ''}`}
+              disabled={disabled || isMethodUnavailable}
+              className={`ab-pay-card${isSelected ? ' is-selected' : ''}${m.id === 'cash' ? ' is-cash' : ''}${isMethodUnavailable ? ' is-unavailable' : ''}`}
               style={{
                 '--pay-brand': m.brandColor,
                 '--pay-brand-bg': m.brandBg,
@@ -124,9 +141,13 @@ export default function PaymentMethodSelector({
                     ? mode === 'delivery'
                       ? 'Pay rider on handover'
                       : 'Direct cash payment'
-                    : cfg?.qrImageUrl
-                      ? 'QR ready · Tap to view'
-                      : 'Tap for payment details'}
+                    : isDisabledByAdmin
+                      ? 'Disabled by station Admin'
+                      : isUnconfigured
+                        ? 'Unavailable — not configured yet'
+                        : cfg?.qrImageUrl
+                          ? 'QR ready · Tap to view'
+                          : 'Account ready · Tap for details'}
                 </small>
               </span>
               <span className="ab-pay-radio" aria-hidden="true" />
@@ -155,16 +176,40 @@ export default function PaymentMethodSelector({
 
       {selectedIsDigital && onReferenceChange && (
         <div className="ab-pay-ref-field">
-          <label htmlFor={`pay-ref-${mode}`}>{selectedMeta.label} Reference Number (optional)</label>
+          <label htmlFor={`pay-ref-${mode}`}>
+            {selectedMeta.label} Reference Number{' '}
+            {requireReference ? <strong style={{ color: '#b42318' }}>* (Required)</strong> : '(optional)'}
+          </label>
           <input
             id={`pay-ref-${mode}`}
             type="text"
-            className="form-control"
+            inputMode="text"
+            autoComplete="off"
+            spellCheck={false}
+            required={requireReference}
+            aria-required={requireReference}
+            aria-invalid={Boolean(effectiveRefError)}
+            className="form-control tnum"
             value={reference}
+            onBlur={() => {
+              setRefTouched(true);
+              const cleaned = normalizePaymentReference(reference);
+              if (cleaned !== reference) onReferenceChange(cleaned);
+            }}
             onChange={(e) => onReferenceChange(e.target.value)}
-            placeholder={`Enter ${selectedMeta.label} transfer reference`}
-            maxLength={60}
+            placeholder={selectedRule?.placeholder || `Enter ${selectedMeta.label} transfer reference`}
+            maxLength={36}
           />
+          {selectedRule?.hint && !effectiveRefError && (
+            <small className="panel-hint" style={{ display: 'block', marginTop: 4 }}>
+              {selectedRule.hint}
+            </small>
+          )}
+          {effectiveRefError && (
+            <p className="onboarding-error" role="alert" style={{ margin: '6px 0 0', fontSize: 12.5 }}>
+              {effectiveRefError}
+            </p>
+          )}
         </div>
       )}
 

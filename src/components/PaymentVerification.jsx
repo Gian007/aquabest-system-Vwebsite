@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FiAlertTriangle, FiCheckCircle, FiCreditCard, FiShield, FiXCircle } from 'react-icons/fi';
 import { formatMoney, formatOrderTitle } from '../data/managerDemo.js';
-import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
+import { isDigitalPaymentMethod, loadPaymentConfigs, normalizePaymentMethodKey } from '../services/paymentConfigService.js';
 import { isOrderCancelled } from '../utils/orderStatusWorkflow.js';
+import { computeOrderPaymentSummary } from '../utils/paymentBalance.js';
 import { formatPaymentMethodLabel } from './PaymentMethodIcons.jsx';
 import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import {
@@ -15,6 +16,18 @@ const needsDigitalPaymentReview = (order) =>
 
 const getOrderReference = (order) => String(order?.reference || order?.paymentReference || '').trim();
 
+const getPaymentDestinationLabel = (order, configs) => {
+  const snap = order?.paymentAccountSnapshot || order?.payment_account_snapshot || null;
+  const methodKey = normalizePaymentMethodKey(order?.paymentMethod || order?.payment_method || 'cash');
+  const cfg = configs?.[methodKey] || null;
+  const acctName = String(snap?.accountName || cfg?.accountName || '').trim();
+  const acctNum = String(snap?.accountNumber || cfg?.accountNumber || '').trim();
+  if (acctName && acctNum) return `${acctName} (${acctNum})`;
+  if (acctNum) return acctNum;
+  if (acctName) return acctName;
+  return 'Station configured receiving account';
+};
+
 export default function PaymentVerification({ orders, verifyPayment, reviewReference, reviewFlaggedOrder, openRemittance, isDemo, isOwner = false }) {
   const [date, setDate] = useState('');
   const [busy, setBusy] = useState('');
@@ -22,6 +35,15 @@ export default function PaymentVerification({ orders, verifyPayment, reviewRefer
   const [review, setReview] = useState(null);
   const [flagReview, setFlagReview] = useState(null);
   const [status, setStatus] = useState('');
+  const [paymentConfigs, setPaymentConfigs] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    loadPaymentConfigs().then((loaded) => {
+      if (active) setPaymentConfigs(loaded);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   const decide = async (event) => {
     event.preventDefault();
@@ -74,7 +96,7 @@ export default function PaymentVerification({ orders, verifyPayment, reviewRefer
       setFlagReview(null);
       setStatus(
         decision === 'approve'
-          ? `Approved ${formatOrderTitle(order.customer, order.id)} — released to refilling & delivery queue.`
+          ? `Approved ${formatOrderTitle(order.customer, order.id)} — released to preparation & delivery queue.`
           : `Rejected ${formatOrderTitle(order.customer, order.id)} and logged reason in audit logs.`
       );
     } catch (err) {
@@ -95,8 +117,8 @@ export default function PaymentVerification({ orders, verifyPayment, reviewRefer
         <div className="overline">Digital Payment &amp; High-Value Review</div>
         <h1 id="payment-verification-title">Payment &amp; Order Verification</h1>
         <p>{isOwner
-          ? 'Verify submitted GCash, BPI, and BDO payments against the customer reference. Admin approval records the full order amount; cash collection and operational changes remain restricted.'
-          : 'Approve high-value or anti-spam flagged orders before refilling/dispatch, and verify online payments (GCash, BPI, or BDO) so orders proceed immediately to processing.'}</p>
+          ? 'Verify submitted GCash, BPI, and BDO payments against the customer reference, expected amount, and receiving account. Admin approval is strictly for electronic payment verification; cash collection and operational changes remain restricted.'
+          : 'Approve high-value or anti-spam flagged orders before preparation/dispatch, and verify online payments (GCash, BPI, or BDO) so eligible orders proceed automatically to the operations queue.'}</p>
         {isDemo && <p className="mgmt-sub">Demo mode uses synthetic verification records.</p>}
       </header>
       <div className="mgmt-card payment-verification-toolbar">
@@ -187,39 +209,84 @@ export default function PaymentVerification({ orders, verifyPayment, reviewRefer
         </h2>
         {pending.length ? pending.map((order) => {
           const ref = getOrderReference(order);
+          const paySummary = computeOrderPaymentSummary(order);
+          const isDownPayment =
+            String(order.paymentOption || order.payment_option || '') === 'down_payment' &&
+            paySummary.requiredDownPayment > 0 &&
+            paySummary.requiredDownPayment < paySummary.totalAmount;
+          const expectedNow = isDownPayment ? paySummary.requiredDownPayment : paySummary.totalAmount;
+          const remainingAfterVerify = isDownPayment
+            ? Math.max(0, paySummary.totalAmount - paySummary.requiredDownPayment)
+            : 0;
+          const destination = getPaymentDestinationLabel(order, paymentConfigs);
           return (
             <div className="mgmt-row payment-verification-row" key={order.id}>
               <div>
                 <strong className="mgmt-row-title ab-order-title">{formatOrderTitle(order.customer, order.id)}</strong>
-                <p className="mgmt-sub">{formatPaymentMethodLabel(order.paymentMethod)} · <span className="tnum">{formatMoney(order.amount)}</span></p>
-                <p className="mgmt-sub payment-verification-reference">{ref ? 'Payment reference: ' + ref : 'Awaiting customer reference'}</p>
+                <p className="mgmt-sub">
+                  <strong>{formatPaymentMethodLabel(order.paymentMethod)}</strong> ·{' '}
+                  <span className="tnum">
+                    Expected now: <strong>{formatMoney(expectedNow)}</strong>
+                    {isDownPayment
+                      ? ` (Down Payment of ${formatMoney(paySummary.totalAmount)} · ${formatMoney(remainingAfterVerify)} balance on delivery)`
+                      : ' (Full Payment)'}
+                  </span>
+                </p>
+                <p className="mgmt-sub payment-verification-reference">
+                  {ref ? (
+                    <>Submitted reference: <code className="tnum" style={{ fontWeight: 700 }}>{ref}</code></>
+                  ) : (
+                    'Awaiting customer payment reference'
+                  )}
+                </p>
+                <p className="mgmt-sub">
+                  Receiving account: <strong>{destination}</strong> · Status: <strong>{order.paymentStatus || 'Pending Verification'}</strong>
+                </p>
+                <p className="mgmt-sub" style={{ fontSize: 11.5, opacity: 0.85 }}>
+                  Match reference number, exact amount, and receiving account against actual bank/e-wallet records before confirming.
+                </p>
               </div>
               <div className="mgmt-order-actions">
-                <button type="button" className="mgmt-btn secondary" disabled={Boolean(busy) || !ref || Boolean(review)} onClick={() => verify(order)}>
-                  <FiCreditCard aria-hidden="true" /> {busy === order.id && !review ? 'Verifying…' : 'Verify Online Payment & Proceed'}
+                <button type="button" className="mgmt-btn" disabled={Boolean(busy) || !ref || Boolean(review)} onClick={() => verify(order)}>
+                  <FiCheckCircle aria-hidden="true" />{' '}
+                  {busy === order.id && !review
+                    ? 'Verifying…'
+                    : isDownPayment
+                      ? 'Confirm Down Payment Received'
+                      : 'Confirm Payment Received'}
                 </button>
                 {reviewReference && ref && (
-                  <button type="button" className="mgmt-btn secondary" disabled={Boolean(busy)} onClick={() => {
-                    setError('');
-                    setReview({ order, reason: '', decision: 'needs_correction' });
-                  }}>Review problem</button>
+                  <>
+                    {(order.source === 'Online' || isDemo) && (
+                      <button type="button" className="mgmt-btn secondary" disabled={Boolean(busy)} onClick={() => {
+                        setError('');
+                        setReview({ order, reason: '', decision: 'needs_correction' });
+                      }}>Request Correction</button>
+                    )}
+                    <button type="button" className="mgmt-btn secondary" disabled={Boolean(busy)} onClick={() => {
+                      setError('');
+                      setReview({ order, reason: '', decision: 'rejected' });
+                    }}>Reject Payment Reference</button>
+                  </>
                 )}
               </div>
               {review?.order.id === order.id && (
                 <form className="mgmt-field" onSubmit={decide} style={{ gridColumn: '1 / -1', width: '100%', marginTop: 8 }}>
-                  <label htmlFor="payment-reference-decision">Decision</label>
+                  <label htmlFor="payment-reference-decision">Review Decision</label>
                   <select id="payment-reference-decision" value={review.decision} disabled={Boolean(busy)}
                     onChange={(event) => setReview({ ...review, decision: event.target.value })}>
-                    {(order.source === 'Online' || isDemo) && <option value="needs_correction">Return for customer correction</option>}
-                    <option value="rejected">Reject reference</option>
+                    {(order.source === 'Online' || isDemo) && <option value="needs_correction">Request Correction (return to customer)</option>}
+                    <option value="rejected">Reject Payment Reference</option>
                   </select>
-                  <label htmlFor="payment-reference-reason">Reason</label>
+                  <label htmlFor="payment-reference-reason">Reason (recorded in audit log &amp; visible to customer)</label>
                   <textarea id="payment-reference-reason" required maxLength={500} value={review.reason} disabled={Boolean(busy)}
                     placeholder="e.g. Reference number not found on station GCash statement, or amount mismatch"
                     onChange={(event) => setReview({ ...review, reason: event.target.value })} />
                   <div className="mgmt-order-actions">
-                    <button type="submit" className="mgmt-btn" disabled={Boolean(busy) || !review.reason.trim()}>Save review</button>
-                    <button type="button" className="mgmt-btn secondary" disabled={Boolean(busy)} onClick={() => setReview(null)}>Cancel review</button>
+                    <button type="submit" className="mgmt-btn" disabled={Boolean(busy) || !review.reason.trim()}>
+                      {review.decision === 'needs_correction' ? 'Send Correction Request' : 'Confirm Rejection'}
+                    </button>
+                    <button type="button" className="mgmt-btn secondary" disabled={Boolean(busy)} onClick={() => setReview(null)}>Cancel</button>
                   </div>
                 </form>
               )}

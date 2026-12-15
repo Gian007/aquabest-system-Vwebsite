@@ -49,6 +49,11 @@ import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
 import {
+  findDuplicateVerifiedReference,
+  normalizePaymentReference,
+  validatePaymentReference
+} from '../utils/paymentReferenceValidation.js';
+import {
   consumeLaunchTarget,
   fireCustomerStatusNotification,
   syncNativeWidget,
@@ -739,6 +744,24 @@ export default function CustomerWeb() {
 
       const cleanPaymentMethod = formatPaymentMethodLabel(draft.paymentMethod || 'Cash');
       const isDigital = isDigitalPaymentMethod(cleanPaymentMethod);
+      const cleanPaymentRef = isDigital ? normalizePaymentReference(draft.paymentReference || '') : '';
+      if (isDigital) {
+        const refCheck = validatePaymentReference(cleanPaymentMethod, cleanPaymentRef);
+        if (!refCheck.valid) {
+          setNotice(refCheck.error);
+          setStep(2);
+          return;
+        }
+        const duplicateOrder = findDuplicateVerifiedReference(orders, {
+          paymentMethod: cleanPaymentMethod,
+          reference: cleanPaymentRef
+        });
+        if (duplicateOrder) {
+          setNotice(`This ${cleanPaymentMethod} reference number was already verified on order ${duplicateOrder.id}. Please check your receipt.`);
+          setStep(2);
+          return;
+        }
+      }
 
       const fullAddress = delivery
         ? `${draft.details.address}, ${draft.details.barangay}${draft.details.landmark ? ` (${draft.details.landmark})` : ''}`
@@ -789,7 +812,7 @@ export default function CustomerWeb() {
         deliveryFeeBreakdown,
         paymentMethod: cleanPaymentMethod,
         paymentStatus: isDigital ? 'Pending Verification' : 'Unpaid',
-        reference: draft.paymentReference || '',
+        reference: cleanPaymentRef,
         requiresManagerVerification: gateResult.requiresVerification,
         managerVerificationStatus: gateResult.requiresVerification ? 'pending' : 'none',
         managerVerificationReasons: gateResult.reasons,
@@ -853,7 +876,7 @@ export default function CustomerWeb() {
         ].filter(Boolean).join(' | '),
         paymentStatus: isDigital ? 'Pending Verification' : 'Unpaid',
         paymentMethod: cleanPaymentMethod,
-        paymentReference: draft.paymentReference || '',
+        paymentReference: cleanPaymentRef,
         ownership: draft.ownership,
         arrangement,
         assignedBottleIds,
