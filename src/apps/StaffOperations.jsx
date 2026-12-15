@@ -84,6 +84,8 @@ import {
   matchesOrderSearch
 } from '../utils/orderStatusWorkflow.js';
 import { buildWelcomeGreeting } from '../utils/portalLabels.js';
+import { isOrderEligibleForFulfillment } from '../utils/paymentReferenceValidation.js';
+import { computeOrderPaymentSummary } from '../utils/paymentBalance.js';
 import './managementWeb.css';
 import './staffOperations.css';
 
@@ -95,6 +97,47 @@ const blobToDataUrl = (file) =>
     reader.onerror = () => resolve('');
     reader.readAsDataURL(file);
   });
+
+// Normalizes camera/gallery images (including oversized mobile photos or HEIC/empty MIME) into clean JPEG data URLs
+const normalizeProofPhotoToDataUrl = async (file) => {
+  if (!file) return '';
+  const mime = String(file.type || '').toLowerCase();
+  const allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
+  const needsTranscode = !allowedMimes.includes(mime) || Number(file.size || 0) > 2.5 * 1024 * 1024;
+  if (!needsTranscode || typeof document === 'undefined' || typeof Image === 'undefined') {
+    const raw = await blobToDataUrl(file);
+    if (raw.startsWith('data:image/jpeg') || raw.startsWith('data:image/png') || raw.startsWith('data:image/webp')) {
+      return raw;
+    }
+    return raw;
+  }
+  try {
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = objectUrl;
+      });
+      const maxDim = 1600;
+      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const width = Math.max(1, Math.round((img.naturalWidth || 800) * scale));
+      const height = Math.max(1, Math.round((img.naturalHeight || 600) * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return blobToDataUrl(file);
+      ctx.drawImage(img, 0, 0, width, height);
+      return canvas.toDataURL('image/jpeg', 0.85);
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  } catch {
+    return blobToDataUrl(file);
+  }
+};
 
 const {
   orders: STORE_KEY,
@@ -111,11 +154,11 @@ const readTrips = () => {
 const notificationTypes = [
   { id: 'orders', label: 'New orders and queue changes' },
   { id: 'collection', label: 'Collection updates' },
-  { id: 'refill', label: 'Refill updates' },
+  { id: 'refill', label: 'Preparation updates' },
   { id: 'delivery', label: 'Delivery and pickup updates' }
 ];
 const notificationType = (message) =>
-  /collect|container.*station/i.test(message) ? 'collection' : /refill/i.test(message) ? 'refill' : /deliver|pickup|remittance|trip/i.test(message) ? 'delivery' : 'orders';
+  /collect|container.*station/i.test(message) ? 'collection' : /refill|prepar/i.test(message) ? 'refill' : /deliver|pickup|remittance|trip/i.test(message) ? 'delivery' : 'orders';
 const scopedNotificationKey = (key, userId) => `${key}:${userId || 'unassigned'}`;
 const readNotificationPrefs = (userId) => {
   try {
@@ -483,6 +526,15 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
               rescheduleRequestedDate: o.rescheduleRequestedDate || '',
               paymentMethod: o.paymentMethod || 'Cash',
               paymentStatus: o.paymentStatus || 'Unpaid',
+              paymentOption: o.paymentOption || existing?.paymentOption || '',
+              amountPaid: o.amountPaid ?? existing?.amountPaid ?? 0,
+              remainingBalance: o.remainingBalance ?? existing?.remainingBalance ?? o.amount,
+              downPaymentRequired: o.downPaymentRequired ?? existing?.downPaymentRequired ?? 0,
+              paymentAccountSnapshot: o.paymentAccountSnapshot || existing?.paymentAccountSnapshot || null,
+              paymentReferenceReview: o.paymentReferenceReview || '',
+              paymentReferenceReviewReason: o.paymentReferenceReviewReason || '',
+              isRush: Boolean(o.isRush ?? existing?.isRush),
+              rushFee: Number(o.rushFee ?? existing?.rushFee ?? 0),
               reference: o.reference || '',
               createdAtISO: o.created_at || `${o.date}T09:00:00+08:00`,
               completedAtISO: o.completed_at || o.cancelledAt || existing?.completedAtISO || '',
@@ -631,7 +683,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
         const mins = Math.floor((clock - o.refillClaimedAtMS) / 60000);
         if (mins >= 15 && !overdueWarnedRef.current.has(o.id)) {
           overdueWarnedRef.current.add(o.id);
-          const warnMsg = `Refill Overdue (15m+): ${formatOrderTitle(o.customer, o.id)} — finish sealing soon.`;
+          const warnMsg = `Preparation Overdue (15m+): ${formatOrderTitle(o.customer, o.id)} — finish sealing soon.`;
           setNotice(warnMsg);
           notify(warnMsg);
           triggerHaptic('warning');
@@ -646,12 +698,12 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
       if (minsOfDay >= 8 * 60 + 40 && minsOfDay <= 9 * 60 + 5 && !batchWarnedRef.current.has(`b1-${dayKey}`)) {
         batchWarnedRef.current.add(`b1-${dayKey}`);
         fireBatchCutoffWarning('Batch 1 (9:00 AM)', pendingRefillsCount);
-        notify(`Batch 1 dispatch soon: ${pendingRefillsCount} order(s) still need refilling!`);
+        notify(`Batch 1 dispatch soon: ${pendingRefillsCount} order(s) still need preparation!`);
       }
       if (minsOfDay >= 12 * 60 + 40 && minsOfDay <= 13 * 60 + 5 && !batchWarnedRef.current.has(`b2-${dayKey}`)) {
         batchWarnedRef.current.add(`b2-${dayKey}`);
         fireBatchCutoffWarning('Batch 2 (1:00 PM)', pendingRefillsCount);
-        notify(`Batch 2 dispatch soon: ${pendingRefillsCount} order(s) still need refilling!`);
+        notify(`Batch 2 dispatch soon: ${pendingRefillsCount} order(s) still need preparation!`);
       }
     }
   }, [orders, clock]);
@@ -924,11 +976,26 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     (o) => !isOrderCancelled(o) && o.claimedBy === currentStaffId && ['collectionClaimed', 'collectionTransit', 'refilling', 'delivery', 'out', 'ready', 'pickup'].includes(o.stage)
   );
   const heldForManager = orders.filter((o) => !isOrderCancelled(o) && (o.stage === 'manager_review' || isOrderPendingManagerVerification(o)));
-  const collection = orders.filter((o) => !isOrderCancelled(o) && !isOrderPendingManagerVerification(o) && o.stage === 'collection');
-  const pending = orders.filter((o) => !isOrderCancelled(o) && !isOrderPendingManagerVerification(o) && o.stage === 'pending');
-  const ready = orders.filter((o) => !isOrderCancelled(o) && o.stage === 'ready');
-  const pickup = orders.filter((o) => !isOrderCancelled(o) && o.stage === 'pickup');
-  const count = { all: collection.length + pending.length + ready.length + pickup.length, collection: collection.length, refill: pending.length, delivery: ready.length, pickup: pickup.length };
+  const needsPaymentReview = orders.filter((o) => {
+    if (isOrderCancelled(o) || o.stage === 'manager_review' || isOrderPendingManagerVerification(o)) return false;
+    if (['delivered', 'picked', 'walkin_completed', 'failed'].includes(o.stage)) return false;
+    const gate = isOrderEligibleForFulfillment(o);
+    return gate.gateType === 'payment_unverified' || gate.gateType === 'payment_correction_required';
+  });
+  const isFulfillmentEligible = (o) => isOrderEligibleForFulfillment(o).eligible;
+  const collection = orders.filter((o) => o.stage === 'collection' && isFulfillmentEligible(o));
+  const pending = orders.filter((o) => o.stage === 'pending' && isFulfillmentEligible(o));
+  const ready = orders.filter((o) => o.stage === 'ready' && isFulfillmentEligible(o));
+  const pickup = orders.filter((o) => o.stage === 'pickup' && isFulfillmentEligible(o));
+  const count = {
+    all: collection.length + pending.length + ready.length + pickup.length,
+    assigned: mine.length,
+    paymentReview: needsPaymentReview.length,
+    collection: collection.length,
+    refill: pending.length,
+    delivery: ready.length,
+    pickup: pickup.length
+  };
   const categoryOf = (o) =>
     ['collection', 'collectionClaimed', 'collectionTransit'].includes(o.stage)
       ? 'collection'
@@ -1005,7 +1072,69 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
       return true;
     } catch (err) {
       setNotice(formatUserFacingSupabaseError(err, 'staff-claim-tasks'));
+      // Refresh shared queue immediately so UI reflects real server ownership on concurrent claim conflict
+      window.dispatchEvent(new Event('focus'));
       return false;
+    }
+  };
+
+  const claimSingleCollection = async (id) => {
+    if (!online) {
+      setNotice('Offline Mode — Shared queues are read-only to prevent double-claims. Complete your claimed tasks instead.');
+      return;
+    }
+    if (!(await acknowledgeClaim([id], 'collection'))) return;
+    update([id], { stage: 'collectionClaimed', claimedBy: currentStaffId, collectedBy: currentStaffId, collectionClaimedAt: now() }, 'Collection started — assigned to you.');
+  };
+
+  const claimSingleDelivery = async (id) => {
+    if (!online) {
+      setNotice('Offline Mode — Shared queues are read-only to prevent double-claims. Complete your claimed tasks instead.');
+      return;
+    }
+    if (!(await acknowledgeClaim([id], 'delivery'))) return;
+    update([id], { stage: 'delivery', claimedBy: currentStaffId, deliveryClaimedAt: now() }, 'Delivery claimed — ready to dispatch.');
+  };
+
+  const verifyElectronicPaymentAsStaff = async (order) => {
+    if (!online) {
+      setNotice('Offline Mode — Electronic payment verification requires an active server connection.');
+      return;
+    }
+    if (!staffPermissions.can_verify_payment) {
+      setNotice('Payment verification requires explicit permission from Admin. Ask a Manager or Admin to verify.');
+      return;
+    }
+    const ref = String(order?.reference || '').trim();
+    if (!ref) {
+      setNotice('Customer has not submitted an electronic payment reference yet.');
+      return;
+    }
+    try {
+      const savedRes = isApiMode
+        ? await managementDataAdapter.updateOrder(order.id, {
+            paymentStatus: 'Paid',
+            expectedReference: ref
+          })
+        : null;
+      const updated = savedRes?.order;
+      const summary = computeOrderPaymentSummary(order);
+      const isDown = String(order.paymentOption || '') === 'down_payment' && summary.requiredDownPayment > 0 && summary.requiredDownPayment < summary.totalAmount;
+      const nextPayStatus = updated?.paymentStatus || (isDown ? 'Partially Paid' : 'Paid');
+      const nextPaid = updated?.amountPaid ?? (isDown ? summary.requiredDownPayment : summary.totalAmount);
+      const nextRemaining = updated?.remainingBalance ?? Math.max(0, summary.totalAmount - nextPaid);
+      update(
+        [order.id],
+        {
+          paymentStatus: nextPayStatus,
+          amountPaid: nextPaid,
+          remainingBalance: nextRemaining,
+          status: updated?.status || (order.status === 'Pending Confirmation' ? 'Confirmed' : order.status)
+        },
+        `Payment verified for ${formatOrderTitle(order.customer, order.id)} (${nextPayStatus}) — released to operations queue.`
+      );
+    } catch (err) {
+      setNotice(formatUserFacingSupabaseError(err, 'staff-verify-payment'));
     }
   };
 
@@ -1338,13 +1467,23 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
       return;
     }
     const targetOrd = orders.find((o) => o.id === cameraOrder);
+    if (!targetOrd) {
+      setProofError('Order is no longer available in your active queue.');
+      return;
+    }
+    const gate = isOrderEligibleForFulfillment(targetOrd);
+    if (!gate.eligible) {
+      setProofError(gate.reason || 'Verify electronic payment before confirming delivery.');
+      return;
+    }
     const exactCash = getExactCodAmount(targetOrd);
     setProofSaving(true);
     setProofError('');
     try {
       await saveLocalProof(cameraOrder, photo);
       const deliveredQty = getOrderQuantity(targetOrd);
-      const proofDataUrl = await blobToDataUrl(photo);
+      const proofDataUrl = await normalizeProofPhotoToDataUrl(photo);
+      const nextPaymentStatus = exactCash > 0 || targetOrd.paymentStatus === 'Paid' ? 'Paid' : targetOrd.paymentStatus;
       const syncResult = await managementDataAdapter.completeMyTaskWithOfflineSupport({
         client_event_id: makeClientEventId('delivery', cameraOrder),
         type: 'delivery_complete',
@@ -1354,7 +1493,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
         proofDataUrl,
         patch: {
           status: 'Delivered',
-          paymentStatus: exactCash > 0 ? 'Paid' : targetOrd?.paymentStatus,
+          paymentStatus: nextPaymentStatus,
           assigned: currentStaffId,
           actualDeliveredQty: deliveredQty,
           actualCashCollected: exactCash,
@@ -1366,7 +1505,9 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
         {
           stage: 'delivered',
           status: 'Delivered',
-          paymentStatus: 'Paid',
+          paymentStatus: nextPaymentStatus,
+          amountPaid: targetOrd.amount,
+          remainingBalance: 0,
           deliveredBy: currentStaffId,
           deliveredAt: now(),
           cashCollected: exactCash,
@@ -1377,8 +1518,10 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
           remittance: exactCash > 0 ? 'Awaiting Remittance' : 'Prepaid / No Cash'
         },
         syncResult?.queued
-          ? `Delivered · ${cameraOrder} moved to Completed Orders (${formatMoney(exactCash)} COD) — queued for sync on reconnect.`
-          : `Delivered · ${cameraOrder} moved to Completed Orders & COD Remittance (${formatMoney(exactCash)} collected).`
+          ? `Delivered · ${cameraOrder} moved to Completed Orders (${exactCash > 0 ? `${formatMoney(exactCash)} cash balance` : 'Prepaid'}) — queued for sync on reconnect.`
+          : exactCash > 0
+            ? `Delivered · ${cameraOrder} completed (${formatMoney(exactCash)} cash collected — submit remittance in Completed Orders).`
+            : `Delivered · ${cameraOrder} completed (Prepaid — ₱0.00 cash to collect).`
       );
       setUnseenCompletedCount((n) => n + 1);
       setRecentDelivered({
@@ -1453,13 +1596,17 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
         : page === 'queue'
           ? tab === 'all'
             ? [...collection, ...pending, ...ready, ...pickup]
-            : tab === 'collection'
-              ? collection
-              : tab === 'refill'
-                ? pending
-                : tab === 'delivery'
-                  ? ready
-                  : pickup
+            : tab === 'assigned'
+              ? mine
+              : tab === 'payment_review'
+                ? needsPaymentReview
+                : tab === 'collection'
+                  ? collection
+                  : tab === 'refill'
+                    ? pending
+                    : tab === 'delivery'
+                      ? ready
+                      : pickup
           : [];
 
   const stageGroup = (o) =>
@@ -1564,11 +1711,13 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
       { id: 'delivery', label: 'Delivery', count: myDelivery, icon: FiTruck }
     ]
     : [
-      { id: 'all', label: 'All', count: count.all, icon: FiClipboard },
-      { id: 'collection', label: 'Collect', count: count.collection, icon: FiPackage },
+      { id: 'all', label: 'Available', count: count.all, icon: FiClipboard },
+      { id: 'assigned', label: 'Assigned to Me', count: count.assigned, icon: FiCheckSquare },
+      ...(count.paymentReview > 0 ? [{ id: 'payment_review', label: 'Needs Payment Review', count: count.paymentReview, icon: FiAlertTriangle }] : []),
+      { id: 'collection', label: 'Collection', count: count.collection, icon: FiPackage },
       { id: 'refill', label: 'Preparation', count: count.refill, icon: FiDroplet },
       { id: 'delivery', label: 'Delivery', count: count.delivery, icon: FiTruck },
-      { id: 'pickup', label: 'Drop-off Pickup', count: count.pickup, icon: FiCheckCircle }
+      { id: 'pickup', label: 'Pickup', count: count.pickup, icon: FiCheckCircle }
     ];
   const chosenCategory = categories.find((c) => c.id === currentCategory) || categories[0];
   const pendingElsewhere = categories.filter((c) => c.id !== 'all' && c.id !== currentCategory && c.count > 0).reduce((sum, c) => sum + c.count, 0);
@@ -1714,8 +1863,8 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                 label: 'Daily Operations',
                 icon: FiTruck,
                 items: [
-                  ['queue', 'Queues', 'Open refills, collections & deliveries', FiDroplet, count.all],
-                  ['tasks', 'My Tasks', 'Claimed trips, refills & COD handovers', FiClipboard, mine.length],
+                  ['queue', 'Operations Queue', 'Available tasks, assigned work & review', FiDroplet, count.all + count.assigned],
+                  ['tasks', 'My Tasks', 'Active trips, preparation & COD handovers', FiClipboard, mine.length],
                   ['pos', 'POS', 'Walk-in counter & drop-off sales', FiShoppingCart, 0]
                 ]
               },
@@ -1996,15 +2145,15 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                                 onClick={() => {
                                   if (!online) return;
                                   if (o.stage === 'collection') {
-                                    update([o.id], { stage: 'collectionClaimed', claimedBy: currentStaffId, collectedBy: currentStaffId, collectionClaimedAt: now() }, 'Collection added to My Tasks.');
+                                    claimSingleCollection(o.id);
                                   } else if (o.stage === 'pending') {
                                     claimRefill(o.id);
                                   } else {
-                                    update([o.id], { stage: 'delivery', claimedBy: currentStaffId, deliveryClaimedAt: now() }, 'Delivery added to My Tasks.');
+                                    claimSingleDelivery(o.id);
                                   }
                                 }}
                               >
-                                {!online ? 'Read-Only (Offline)' : o.stage === 'collection' ? 'Claim Collect' : o.stage === 'pending' ? 'Claim & Start Preparation' : 'Claim Delivery'}
+                                {!online ? 'Read-Only (Offline)' : o.stage === 'collection' ? 'Start Collection' : o.stage === 'pending' ? 'Start Preparation' : 'Start Delivery'}
                               </button>
                             </div>
                           ))}
@@ -2049,7 +2198,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                   }}
                 >
                   <span>
-                    <strong>{heldForManager.length} order{heldForManager.length === 1 ? '' : 's'} held in Pending Manager Verification</strong> (high-value / anti-spam check) — excluded from active refilling and dispatch until approved by Manager/Admin.
+                    <strong>{heldForManager.length} order{heldForManager.length === 1 ? '' : 's'} held in Pending Manager Verification</strong> (high-value / anti-spam check) — excluded from active preparation and dispatch until approved by Manager/Admin.
                   </span>
                 </div>
               )}
@@ -2213,22 +2362,36 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                             <FiMapPin /> Map
                           </button>
                         )}
-                        {page === 'queue' && o.stage === 'collection' && (
-                          <button type="button" className="staffapp-primary" disabled={!online} onClick={() => setSelectedCollection((prev) => (prev.includes(o.id) ? prev.filter((id) => id !== o.id) : [...prev, o.id]))}>
-                            {!online ? 'Offline (Read-Only)' : selectedCollection.includes(o.id) ? 'Unselect' : 'Select Collection'}
+                        {page === 'queue' && tab === 'assigned' && taskAction(o)}
+                        {page === 'queue' && tab === 'payment_review' && (
+                          staffPermissions.can_verify_payment && o.reference && !o.paymentReferenceReview ? (
+                            <button type="button" className="staffapp-primary" disabled={!online} onClick={() => verifyElectronicPaymentAsStaff(o)}>
+                              {!online ? 'Offline (Read-Only)' : 'Verify Payment'}
+                            </button>
+                          ) : (
+                            <span className="mgmt-pill warn">
+                              {o.paymentReferenceReview ? 'Correction Required' : 'Awaiting Payment Verification'}
+                            </span>
+                          )
+                        )}
+                        {page === 'queue' && tab !== 'assigned' && tab !== 'payment_review' && o.stage === 'collection' && (
+                          <button type="button" className="staffapp-primary" disabled={!online} onClick={() => claimSingleCollection(o.id)}>
+                            {!online ? 'Offline (Read-Only)' : 'Start Collection'}
                           </button>
                         )}
-                        {page === 'queue' && o.stage === 'pending' && o.status === 'Pending Confirmation' && o.source === 'Online'
-                          && Number(o.amount) < 300 && isDigitalPaymentMethod(o.paymentMethod) && !isOrderPendingManagerVerification(o) && (
-                          <button type="button" className="staffapp-primary" disabled={!online} onClick={() => confirmCustomerOnlineOrder(o)}>
-                            {!online ? 'Offline (Read-Only)' : 'Confirm Order'}
+                        {page === 'queue' && tab !== 'assigned' && tab !== 'payment_review' && o.stage === 'pending' && (
+                          <button type="button" className="staffapp-primary" disabled={!online} onClick={() => claimRefill(o.id)}>
+                            {!online ? 'Offline (Read-Only)' : 'Start Preparation'}
                           </button>
                         )}
-                        {page === 'queue' && o.stage === 'pending' && <button type="button" className="staffapp-primary" disabled={!online} onClick={() => claimRefill(o.id)}>{!online ? 'Offline (Read-Only)' : 'Claim & Start Preparation'}</button>}
-                        {page === 'queue' && o.stage === 'pickup' && <button type="button" className="staffapp-primary" disabled={!online} onClick={() => completePickup(o.id)}>{!online ? 'Offline (Read-Only)' : 'Confirm Pickup'}</button>}
-                        {page === 'queue' && o.stage === 'ready' && (
-                          <button type="button" className="staffapp-primary" disabled={!online} onClick={() => setSelected((p) => (p.includes(o.id) ? p.filter((id) => id !== o.id) : [...p, o.id]))}>
-                            {!online ? 'Offline (Read-Only)' : selected.includes(o.id) ? 'Unselect' : 'Select Delivery'}
+                        {page === 'queue' && tab !== 'assigned' && tab !== 'payment_review' && o.stage === 'pickup' && (
+                          <button type="button" className="staffapp-primary" disabled={!online} onClick={() => completePickup(o.id)}>
+                            {!online ? 'Offline (Read-Only)' : 'Confirm Pickup'}
+                          </button>
+                        )}
+                        {page === 'queue' && tab !== 'assigned' && tab !== 'payment_review' && o.stage === 'ready' && (
+                          <button type="button" className="staffapp-primary" disabled={!online} onClick={() => claimSingleDelivery(o.id)}>
+                            {!online ? 'Offline (Read-Only)' : 'Start Delivery'}
                           </button>
                         )}
                       </div>
@@ -2665,12 +2828,15 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                 {photo && <span className="staffapp-photo-ok"><FiCheck /> Selected: {photo.name}</span>}
                 {(() => {
                   const exactCash = getExactCodAmount(detailOrder);
+                  const paySummary = computeOrderPaymentSummary(detailOrder);
                   return (
                     <div className="staffapp-cod-helper" role="status">
                       <span>
                         {exactCash === 0
-                          ? `Prepaid (${formatPaymentMethodLabel(detailOrder.paymentMethod || 'Cash')})`
-                          : 'COD Cash to Collect (Exact Amount)'}
+                          ? `Prepaid (${formatPaymentMethodLabel(detailOrder.paymentMethod || 'Cash')}) — No Cash to Collect`
+                          : paySummary.isPartiallyPaid
+                            ? `Remaining Cash Balance (${formatMoney(paySummary.amountPaid)} verified down payment)`
+                            : 'COD Cash to Collect (Exact Amount)'}
                       </span>
                       <strong className="is-exact tnum">{formatMoney(exactCash)}</strong>
                     </div>

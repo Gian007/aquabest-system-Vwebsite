@@ -817,7 +817,7 @@ export default function ManagerSimplified({
       setOwnerActionError('The quantity received at the station must match the collection record.');
       return;
     }
-    if (saveStaffOrder(o.id, { stage: 'pending', claimedBy: null, receivedAtStation: dateLabel(), stationReceivedQty: value, containerCondition: ownerCollectionCondition }, 'Containers received at station. Order moved to Refill Queue.')) {
+    if (saveStaffOrder(o.id, { stage: 'pending', claimedBy: null, receivedAtStation: dateLabel(), stationReceivedQty: value, containerCondition: ownerCollectionCondition }, 'Containers received at station. Order moved to Preparation Queue.')) {
       setOwnerAction(null);
     }
   };

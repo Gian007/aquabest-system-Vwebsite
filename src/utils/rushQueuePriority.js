@@ -10,6 +10,7 @@
 //      are promoted by FIFO age so standard customers are never indefinitely delayed.
 
 import { computeOrderPaymentSummary } from './paymentBalance.js';
+import { isOrderEligibleForFulfillment } from './paymentReferenceValidation.js';
 
 export const DEFAULT_RUSH_STARVATION_MINS = 45;
 
@@ -48,6 +49,10 @@ export function isRushCurrentlyAvailable(config = {}) {
  */
 export function isOrderEligibleForRushPriority(order = {}) {
   if (!order || !(order.isRush || order.is_rush)) return false;
+
+  // Unverified electronic payment or manager-held orders NEVER gain rush operational priority
+  if (!isOrderEligibleForFulfillment(order).eligible) return false;
+
   const source = String(order.source || '').trim().toLowerCase();
   const service = String(order.service || 'Delivery').trim().toLowerCase();
   const isOnlineDelivery =
