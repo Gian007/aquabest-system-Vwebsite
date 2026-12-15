@@ -805,24 +805,44 @@ export const supabaseDataAdapter = {
     );
 
     const items = (payload.items || []).map((it) => {
+      const isCustom = Boolean(it.isCustomRefill || it.is_custom_refill);
       const passedUnit = Number(it.unitPrice);
       const unitPrice =
         Number.isFinite(passedUnit) && passedUnit >= 0
           ? passedUnit
           : getCatalogUnitPrice(it.sizeId, ownership, arrangement);
       const qty = Number(it.quantity) || 0;
+      const lineTotalCents =
+        it.lineTotal != null && Number.isFinite(Number(it.lineTotal))
+          ? Math.round(Number(it.lineTotal) * 100)
+          : qty * Math.round(unitPrice * 100);
       return {
         sizeId: it.sizeId,
         quantity: qty,
         unit_price_cents: Math.round(unitPrice * 100),
-        line_total_cents: qty * Math.round(unitPrice * 100),
+        line_total_cents: lineTotalCents,
         ownership,
-        arrangement
+        arrangement,
+        ...(isCustom
+          ? {
+              is_custom_refill: true,
+              custom_capacity_liters: Number(it.customCapacityLiters ?? it.custom_capacity_liters ?? 0),
+              total_liters: Number(it.totalLiters ?? it.total_liters ?? 0),
+              price_per_liter_cents: Math.round(Number(it.pricePerLiter ?? 0) * 100),
+              water_type_snapshot: String(it.waterType || it.water_type_snapshot || '').trim()
+            }
+          : {})
       };
     });
     const subtotalCents = items.reduce((sum, it) => sum + it.line_total_cents, 0);
     const deliveryFeeCents = Math.round(deliveryFee * 100);
-    const totalCents = subtotalCents + deliveryFeeCents;
+    const isRush = Boolean(payload.isRush ?? payload.is_rush);
+    const rushFeeCents = isRush ? Math.max(0, Math.round(Number(payload.rushFee || 0) * 100)) : 0;
+    const totalCents = subtotalCents + deliveryFeeCents + rushFeeCents;
+    const downPaymentRequiredCents = Math.min(
+      totalCents,
+      Math.max(0, Math.round(Number(payload.downPaymentRequired ?? 0) * 100))
+    );
     const paymentSnapshot = buildPaymentSnapshot(methodKey, null, payload.reference);
 
     const latNum = Number(payload.latitude);
@@ -849,6 +869,12 @@ export const supabaseDataAdapter = {
       payment_account_snapshot: paymentSnapshot,
       subtotal_cents: subtotalCents,
       delivery_fee_cents: deliveryFeeCents,
+      is_rush: isRush,
+      rush_fee_cents: rushFeeCents,
+      rush_fee_percent: isRush ? Number(payload.rushFeePercent || 0) : 0,
+      payment_option: payload.paymentOption || (isDigital ? 'full_online' : 'pos_standard'),
+      down_payment_percent: Number(payload.downPaymentPercent || 0),
+      down_payment_required_cents: downPaymentRequiredCents,
       total_cents: totalCents,
       assigned_staff: payload.assigned || (isInstantWalkIn ? 'Station Counter' : 'Unassigned'),
       notes: payload.notes || '',
@@ -1137,8 +1163,10 @@ export const supabaseDataAdapter = {
         p_cash: delivered ? Math.round(Number(event.patch.actualCashCollected ?? 0) * 100) : null,
         p_proof: path, p_note: delivered ? String(event.patch.notes || '').slice(0, 1500) : event.patch.issueReason
       });
-      if (error || !data?.stop_id) throw new Error(error?.message || 'The server did not acknowledge the stop.');
-      return { uploadedProofPath: path };
+      if (error || (!data?.order_id && !data?.stop_id)) {
+        throw new Error(error ? formatSupabaseError(error, 'record_delivery_outcome_v2') : 'The server did not acknowledge delivery completion.');
+      }
+      return { uploadedProofPath: path, deliveryResult: data };
     }
 
     if (event.type === 'delivery_cancel') {

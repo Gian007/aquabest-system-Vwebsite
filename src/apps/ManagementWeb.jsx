@@ -100,7 +100,8 @@ import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import { formatRoleLabel } from '../utils/portalLabels.js';
 import { formatShortBottleId, generateShortOrderId } from '../utils/shortIds.js';
 import { reviewFlaggedOrderVerification } from '../services/orderVerificationService.js';
-import { applyOrderPaymentCollection } from '../utils/paymentBalance.js';
+import { applyOrderPaymentCollection, computeOrderPaymentSummary } from '../utils/paymentBalance.js';
+import { isOrderEligibleForFulfillment } from '../utils/paymentReferenceValidation.js';
 import {
   canOperatePos,
   loadEmployeePermissionsMap,
@@ -847,9 +848,17 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
     const dbStatus = unifiedStatusToDbStatus(unifiedStatus, workflowType);
     const isFinalDelivery = ['Delivered', 'Picked Up', 'Completed'].includes(dbStatus);
     const isDigital = isDigitalPaymentMethod(order.paymentMethod);
+    const eligibility = isOrderEligibleForFulfillment(order);
+    const paySummary = computeOrderPaymentSummary(order);
 
-    if (isFinalDelivery && order.paymentStatus !== 'Paid' && isDigital && !(order.reference || order.paymentReference)) {
-      setNotification('Cannot mark an unpaid online order as Delivered. Verify the customer payment reference first.');
+    // Phase 1 Section 7.4 & 7.5: Unverified electronic orders CANNOT enter fulfillment or be auto-marked Paid on delivery
+    if (isDigital && !eligibility.eligible && dbStatus !== 'Cancelled') {
+      setNotification(eligibility.reason || 'Verify the electronic payment first before advancing this order.');
+      return;
+    }
+
+    if (isFinalDelivery && isDigital && order.paymentStatus !== 'Paid' && !paySummary.isPartiallyPaid) {
+      setNotification('Cannot mark an unverified online payment order as Delivered. Verify the customer payment first.');
       return;
     }
 
@@ -858,11 +867,13 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
       patch.actualEmptiesCollected = (order.items || []).reduce((n, it) => n + (Number(it.quantity) || 0), 0) || 1;
     }
     if (isFinalDelivery && order.paymentStatus !== 'Paid') {
+      // Only settle remaining cash balance for Cash COD or verified Partially Paid orders (never fabricate electronic Paid!)
+      const remainingToCollect = paySummary.remainingBalance;
       patch.paymentStatus = 'Paid';
-      if (!isDigital) {
-        patch.actualCashCollected = Number(order.amount) || 0;
-      } else {
-        patch.expectedReference = order.reference || order.paymentReference;
+      patch.amountPaid = paySummary.totalAmount;
+      patch.remainingBalance = 0;
+      if (remainingToCollect > 0) {
+        patch.actualCashCollected = remainingToCollect;
       }
     }
 
@@ -873,21 +884,21 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
       action: 'order_updated',
       entityType: 'order',
       entityId: order.id,
-      description: `Updated ${formatOrderTitle(order.customer, order.id)} to ${unifiedStatus}${isFinalDelivery ? ' (Auto-Paid)' : ''} · Assigned: ${nextAssigned}`,
-      actorName: isOwner ? 'Owner / Super Admin' : 'Manager',
+      description: `Updated ${formatOrderTitle(order.customer, order.id)} to ${unifiedStatus} · Assigned: ${nextAssigned}`,
+      actorName: displayName || (isOwner ? 'Admin' : 'Manager'),
       actorRole: isOwner ? 'owner' : 'manager'
     });
     setSelected(null);
     pushActivityNotice({
       title: `Order ${shortRef} updated`,
-      description: `${formatOrderTitle(order.customer, order.id)} → ${unifiedStatus}${isFinalDelivery ? ' · Paid' : ''} · Assigned: ${nextAssigned}`,
+      description: `${formatOrderTitle(order.customer, order.id)} → ${unifiedStatus} · Assigned: ${nextAssigned}`,
       target: 'queue',
       iconKind: isFinalDelivery ? 'completed' : 'order',
       entityId: order.id
     });
     setNotification(
       isFinalDelivery
-        ? `Order ${shortRef} marked ${unifiedStatus} and Paid (${formatMoney(order.amount || 0)}) — reflected in End-of-Day sales.`
+        ? `Order ${shortRef} marked ${unifiedStatus} (${formatMoney(paySummary.totalAmount)}) — reflected in sales reports.`
         : `Order ${shortRef} updated to ${unifiedStatus} (${nextAssigned}).`
     );
   };
@@ -895,8 +906,19 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
   const applyPayment = async (order = current) => {
     if (!order) return;
     const isDigital = isDigitalPaymentMethod(order.paymentMethod);
+    const paySummary = computeOrderPaymentSummary(order);
+    const isDownPaymentOrder =
+      isDigital &&
+      String(order.paymentOption || order.payment_option || '') === 'down_payment' &&
+      paySummary.requiredDownPayment > 0 &&
+      paySummary.requiredDownPayment < paySummary.totalAmount;
+    const targetPayStatus = isDownPaymentOrder ? 'Partially Paid' : 'Paid';
+    const verifiedNow = isDownPaymentOrder ? paySummary.requiredDownPayment : paySummary.totalAmount;
+    const nextRemaining = Math.max(0, paySummary.totalAmount - verifiedNow);
+
     const res = await managementDataAdapter.updateOrder(order.id, {
-      paymentStatus: 'Paid',
+      paymentStatus: isDemo ? targetPayStatus : 'Paid',
+      ...(isDemo ? { amountPaid: verifiedNow, remainingBalance: nextRemaining } : {}),
       expectedReference: isDigital ? (order.reference || order.paymentReference) : undefined
     });
     if (!res.order) throw new Error('No payment update was returned.');
@@ -912,18 +934,22 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
     if (!isDemo) await syncFromBackend();
     if (isDemo) managementDataAdapter.recordAuditEvent?.({
       category: 'Payments',
-      action: 'payment_marked_paid',
+      action: isDownPaymentOrder ? 'down_payment_verified' : 'payment_marked_paid',
       entityType: 'order',
       entityId: order.id,
-      description: `Verified payment Paid for ${formatOrderTitle(order.customer, order.id)} (${formatMoney(order.amount)})`,
+      description: isDownPaymentOrder
+        ? `Verified down payment (${formatMoney(verifiedNow)}) for ${formatOrderTitle(order.customer, order.id)} · Remaining balance: ${formatMoney(nextRemaining)}`
+        : `Verified payment Paid for ${formatOrderTitle(order.customer, order.id)} (${formatMoney(paySummary.totalAmount)})`,
       actorName: displayName || (isOwner ? 'Admin' : 'Manager'),
       actorRole: isOwner ? 'owner' : 'manager'
     });
     setSelected(null);
     setNotification(
-      isDigital
-        ? `Online payment verified for ${order.id} — order is now Confirmed for processing.`
-        : `Payment marked Paid for ${order.id}.`
+      isDownPaymentOrder
+        ? `Down payment verified (${formatMoney(verifiedNow)}) for ${order.id} — order Confirmed with ${formatMoney(nextRemaining)} remaining balance due on delivery.`
+        : isDigital
+          ? `Online payment verified for ${order.id} — order is now Confirmed for processing.`
+          : `Payment marked Paid for ${order.id}.`
     );
   };
 
@@ -1690,7 +1716,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                 {isWalkInSale ? (
                   <div className="walkin-instant-pill" role="status">
                     <FiCheckCircle aria-hidden="true" />
-                    <span><strong>Instant Counter Sale:</strong> Completes immediately (skips Pending Refill queue) and updates Sales &amp; Stock live. Leaving a bottle for later delivery? Select <em>Leave Container at Counter → Deliver Later</em> above.</span>
+                    <span><strong>Instant Counter Sale:</strong> Completes immediately (skips Preparation Queue) and updates Sales &amp; Stock live. Leaving a bottle for later delivery? Select <em>Leave Container at Counter → Deliver Later</em> above.</span>
                   </div>
                 ) : (
                   <div className="walkin-queue-pill" role="status">
