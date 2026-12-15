@@ -345,13 +345,28 @@ export default function BottleIdTracker({ onNotice, customers = [] }) {
     .filter((u) => !['Lost', 'Sold'].includes(u.status))
     .reduce((sum, u) => sum + (u.unitCost ?? 0), 0);
 
+  const centralizedCounts = {
+    total: units.length,
+    available: units.filter((u) => u.status === 'Available').length,
+    withCustomers: units.filter((u) => u.status === 'With Customer').length,
+    inStationFlow: units.filter((u) => ['For Refill', 'Returned'].includes(u.status)).length,
+    damagedOrLost: units.filter((u) => ['Damaged', 'Lost'].includes(u.status)).length
+  };
+
   return (
     <section className="ab-bottle-tracker" aria-label="Unique Store-Owned Bottle IDs">
       <div className="mgmt-section-title">
-        <h2>Unique Bottle IDs (Physical Container Lifecycle)</h2>
+        <h2>Centralized Bottle Monitoring &amp; Unique Bottle IDs</h2>
         <button type="button" className="mgmt-btn secondary" style={{ minHeight: 38, padding: '6px 12px', fontSize: 12 }} onClick={() => setAddOpen((v) => !v)}>
           {addOpen ? <><FiX /> Cancel</> : <><FiPlus /> Register Bottle ID</>}
         </button>
+      </div>
+      <div className="ab-cust-metrics" style={{ marginBottom: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))' }} aria-label="Centralized bottle status totals">
+        <div><small>Total Registered</small><strong className="tnum">{centralizedCounts.total}</strong></div>
+        <div><small>Available at Station</small><strong className="tnum">{centralizedCounts.available}</strong></div>
+        <div><small>With Customers</small><strong className="tnum">{centralizedCounts.withCustomers}</strong></div>
+        <div><small>Refill / Returning</small><strong className="tnum">{centralizedCounts.inStationFlow}</strong></div>
+        <div><small>Damaged / Lost</small><strong className="tnum">{centralizedCounts.damagedOrLost}</strong></div>
       </div>
       <p className="mgmt-sub" style={{ marginTop: -4, marginBottom: 12 }}>
         Serialized physical containers (decoupled from water type). Second-Hand bottles in Good condition are prioritized first for borrows; untouched New stock gets a Bottle ID only when issued · Recorded container costs: <strong className="tnum">{formatMoney(totalCogsValue)}</strong>

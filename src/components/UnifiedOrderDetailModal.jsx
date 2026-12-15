@@ -41,6 +41,7 @@ import {
   toUnifiedStatus
 } from '../utils/orderStatusWorkflow.js';
 import { isDigitalPaymentMethod } from '../services/paymentConfigService.js';
+import { computeOrderPaymentSummary } from '../utils/paymentBalance.js';
 import './unifiedOrderDetailModal.css';
 
 const DEFAULT_PERSONNEL = ['Unassigned'];
@@ -55,13 +56,14 @@ export default function UnifiedOrderDetailModal({
   onClose,
   onSave,
   onMarkPaid,
+  onRecordPartialPayment,
   onCancelOrder,
   onOpenMap,
   onBottleChanged,
   onReviewVerification
 }) {
   const orderKey = order ? `${order.id}:${order.status || ''}:${order.stage || ''}:${order.assigned || order.claimedBy || ''}` : '';
-  const initialStatus = useMemo(() => (order ? toUnifiedStatus(order) : 'Refilling'), [order]);
+  const initialStatus = useMemo(() => (order ? toUnifiedStatus(order) : 'Preparing'), [order]);
   const initialAssigned = order
     ? (order.claimedBy || order.assigned || 'Unassigned')
     : 'Unassigned';
@@ -83,6 +85,9 @@ export default function UnifiedOrderDetailModal({
   const [verifyNote, setVerifyNote] = useState('');
   const [verifyBusy, setVerifyBusy] = useState('');
   const [verifyError, setVerifyError] = useState('');
+  const [partialAmount, setPartialAmount] = useState('');
+  const [partialBusy, setPartialBusy] = useState(false);
+  const [partialError, setPartialError] = useState('');
 
   const currentStatus = draft.key === orderKey ? draft.status : initialStatus;
   const currentAssigned = draft.key === orderKey ? draft.assigned : initialAssigned;
@@ -142,11 +147,12 @@ export default function UnifiedOrderDetailModal({
     Boolean(onOpenMap) &&
     (workflowType !== 'walkin' || Boolean(order.address) || order.latitude != null);
 
-  const paymentStatus = order.paymentStatus || 'Unpaid';
+  const paymentSummary = computeOrderPaymentSummary(order);
+  const paymentStatus = order.paymentStatus || paymentSummary.paymentStatus || 'Unpaid';
   const paymentPillClass =
     paymentStatus === 'Paid'
       ? 'ok'
-      : paymentStatus === 'Unpaid' || paymentStatus === 'Pending Verification'
+      : paymentStatus === 'Unpaid' || paymentStatus === 'Pending Verification' || paymentStatus === 'Partially Paid'
         ? 'warn'
         : '';
 
@@ -419,12 +425,86 @@ export default function UnifiedOrderDetailModal({
 
                 <div className="mgmt-row" style={{ marginTop: 8 }}>
                   <span>Total</span>
-                  <strong className="tnum">{formatMoney(order.amount || 0)}</strong>
+                  <strong className="tnum">{formatMoney(paymentSummary.totalAmount || order.amount || 0)}</strong>
                 </div>
+                {paymentSummary.downPaymentRequired > 0 && (
+                  <div className="mgmt-row">
+                    <span>Required Down Payment</span>
+                    <strong className="tnum">{formatMoney(paymentSummary.downPaymentRequired)}</strong>
+                  </div>
+                )}
+                {(paymentSummary.amountPaid > 0 || paymentSummary.downPaymentRequired > 0 || paymentStatus === 'Partially Paid') && (
+                  <>
+                    <div className="mgmt-row">
+                      <span>Amount Paid</span>
+                      <strong className="tnum">{formatMoney(paymentSummary.amountPaid)}</strong>
+                    </div>
+                    <div className="mgmt-row">
+                      <span>Remaining Balance</span>
+                      <strong className="tnum" style={{ color: paymentSummary.remainingBalance > 0 ? '#b45309' : '#0e7a52' }}>
+                        {formatMoney(paymentSummary.remainingBalance)}
+                      </strong>
+                    </div>
+                  </>
+                )}
                 <div className="mgmt-row">
                   <span>Payment ({formatPaymentMethodLabel(order.paymentMethod || 'Cash')})</span>
                   <span className={'mgmt-pill ' + paymentPillClass}>{paymentStatus}</span>
                 </div>
+                {!readOnly && !cancelled && !paymentSummary.isFullyPaid && onRecordPartialPayment && (
+                  <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed var(--a-line, rgba(16,42,92,0.14))', display: 'grid', gap: 6 }}>
+                    <label htmlFor="unified-partial-amount" style={{ fontSize: 12, fontWeight: 700 }}>
+                      Record Down Payment / Balance Collection (Max {formatMoney(paymentSummary.remainingBalance)})
+                    </label>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <input
+                        id="unified-partial-amount"
+                        type="number"
+                        min="0.01"
+                        max={paymentSummary.remainingBalance}
+                        step="0.01"
+                        placeholder={paymentSummary.downPaymentRequired > 0 && paymentSummary.amountPaid === 0 ? String(paymentSummary.downPaymentRequired) : String(paymentSummary.remainingBalance)}
+                        value={partialAmount}
+                        onChange={(e) => {
+                          setPartialAmount(e.target.value);
+                          setPartialError('');
+                        }}
+                        style={{ flex: 1, minHeight: 34, padding: '4px 10px', borderRadius: 8, border: '1px solid var(--a-line)' }}
+                      />
+                      <button
+                        type="button"
+                        className="ab-table-btn primary"
+                        disabled={partialBusy || !partialAmount}
+                        onClick={async () => {
+                          const parsed = Number(partialAmount);
+                          if (!Number.isFinite(parsed) || parsed <= 0) {
+                            setPartialError('Enter an amount greater than ₱0.00.');
+                            return;
+                          }
+                          if (parsed > paymentSummary.remainingBalance + 0.001) {
+                            setPartialError(`Cannot exceed remaining balance of ${formatMoney(paymentSummary.remainingBalance)}.`);
+                            return;
+                          }
+                          setPartialBusy(true);
+                          setPartialError('');
+                          try {
+                            await onRecordPartialPayment(order, parsed);
+                            setPartialAmount('');
+                          } catch (err) {
+                            setPartialError(err?.message || 'Could not record payment collection.');
+                          } finally {
+                            setPartialBusy(false);
+                          }
+                        }}
+                      >
+                        {partialBusy ? 'Saving…' : 'Record Payment'}
+                      </button>
+                    </div>
+                    {partialError && (
+                      <small role="alert" style={{ color: '#b42318', fontWeight: 600 }}>{partialError}</small>
+                    )}
+                  </div>
+                )}
               </div>
 
               {readOnly ? (
@@ -589,10 +669,29 @@ export default function UnifiedOrderDetailModal({
 
             {/* Right Column (Side-by-Side on Wide Screens, Stacked on Small): Embedded Offline Digital Receipt */}
             {receipt && (
-              <aside className="ab-order-modal-receipt" aria-label="Simple digital receipt">
+              <aside className="ab-order-modal-receipt" aria-label="Unofficial digital transaction reference">
+                <div
+                  role="note"
+                  aria-label="Unofficial receipt notice"
+                  style={{
+                    background: '#fff7ed',
+                    border: '2px solid #c2410c',
+                    borderRadius: 9,
+                    padding: '8px 10px',
+                    marginBottom: 10,
+                    textAlign: 'center'
+                  }}
+                >
+                  <strong style={{ display: 'block', fontSize: 11.5, fontWeight: 900, letterSpacing: '0.04em', color: '#9a3412' }}>
+                    {receipt.unofficialBanner || 'UNOFFICIAL RECEIPT — FOR REFERENCE ONLY'}
+                  </strong>
+                  <small style={{ display: 'block', marginTop: 3, fontSize: 10.5, lineHeight: 1.35, color: '#7c2d12', fontWeight: 600 }}>
+                    {receipt.nonBirDisclaimer || 'This document is for transaction reference only and is not a BIR-registered invoice or official receipt.'}
+                  </small>
+                </div>
                 <div className="ab-order-modal-receipt-head">
                   <div>
-                    <strong>AquaBest Digital Receipt</strong>
+                    <strong>{receipt.documentTitle || 'Transaction Reference'}</strong>
                     <small className="tnum">{receipt.receiptId} · {receipt.dateTime}</small>
                   </div>
                   <span className={'mgmt-pill ' + (cancelled ? 'warn' : receipt.paymentStatus === 'Paid' ? 'ok' : 'warn')}>
@@ -629,6 +728,21 @@ export default function UnifiedOrderDetailModal({
                   <span>Total</span>
                   <span className="tnum">{formatMoney(receipt.totalAmount)}</span>
                 </div>
+                {(receipt.amountPaid > 0 || receipt.downPaymentRequired > 0) && (
+                  <div style={{ display: 'grid', gap: 3, fontSize: 11.5, marginTop: 4 }}>
+                    <div className="ab-order-modal-receipt-line">
+                      <span>Amount Paid</span>
+                      <strong className="tnum">{formatMoney(receipt.amountPaid)}</strong>
+                    </div>
+                    <div className="ab-order-modal-receipt-line">
+                      <span>Remaining Balance</span>
+                      <strong className="tnum">{formatMoney(receipt.remainingBalance)}</strong>
+                    </div>
+                  </div>
+                )}
+                <p className="mgmt-sub" style={{ margin: '6px 0 0', fontSize: 10.5, lineHeight: 1.35 }}>
+                  {receipt.nonBirDisclaimer}
+                </p>
 
                 {receiptFeedback && (
                   <p className="mgmt-sub" role={receiptError ? 'alert' : 'status'} style={{ margin: 0, color: receiptError ? '#b42318' : '#0e7a52', fontWeight: 650 }}>

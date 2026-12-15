@@ -15,6 +15,24 @@ export const CONTAINER_SIZE_OPTIONS = Object.freeze([
   '350 ml'
 ]);
 
+export const GALLON_SIZE_MIN = 0.5;
+export const GALLON_SIZE_MAX = 20;
+export const GALLON_SIZE_INCREMENT = 0.5;
+
+export function formatGallonSizeLabel(gallons) {
+  const n = Number(gallons);
+  if (!Number.isFinite(n) || n <= 0) return '5 Gallon';
+  const rounded = Number(n.toFixed(2));
+  return `${rounded} Gallon`;
+}
+
+export function parseGallonSizeNumber(sizeLabel = '') {
+  const match = String(sizeLabel || '').trim().match(/^(\d+(?:\.\d+)?)\s*(?:gal|gallon|gallons)\b/i);
+  if (!match) return null;
+  const n = Number(match[1]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 export function computeDefaultBottlePrice(purchasePrice, refillPrice) {
   const withBottle = Number(purchasePrice);
   const refill = Number(refillPrice);
@@ -34,7 +52,14 @@ export function inferWaterType(name = '', rawWaterType = '') {
 export function inferSizeLabel(name = '', containerType = '', rawSizeLabel = '') {
   const direct = String(rawSizeLabel || '').trim();
   if (CONTAINER_SIZE_OPTIONS.includes(direct)) return direct;
+  const directGallons = parseGallonSizeNumber(direct);
+  if (directGallons != null) return formatGallonSizeLabel(directGallons);
   const text = `${direct} ${name} ${containerType}`.toLowerCase();
+  const customGalMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:gal|gallon|gallons)\b/i);
+  if (customGalMatch) {
+    const gal = Number(customGalMatch[1]);
+    if (Number.isFinite(gal) && gal > 0) return formatGallonSizeLabel(gal);
+  }
   if (/\b350\s*ml\b/.test(text)) return '350 ml';
   if (/\b500\s*ml\b/.test(text)) return '500 ml';
   if (/\b1\s*(l|liter|litre)\b/.test(text)) return '1 Liter';

@@ -1,12 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FiPlus, FiEdit2, FiCheck, FiX, FiTrash2, FiRefreshCw, FiRotateCcw } from 'react-icons/fi';
 import ProductVisualBadge from '../components/ProductVisualBadge.jsx';
+import AdminCustomRefillCard from '../components/AdminCustomRefillCard.jsx';
 import {
   CONTAINER_SIZE_OPTIONS,
+  GALLON_SIZE_INCREMENT,
+  GALLON_SIZE_MAX,
+  GALLON_SIZE_MIN,
   WATER_TYPE_OPTIONS,
   computeDefaultBottlePrice,
+  formatGallonSizeLabel,
   inferSizeLabel,
-  inferWaterType
+  inferWaterType,
+  parseGallonSizeNumber
 } from '../data/officialProductCatalog.js';
 import {
   fetchLiveProducts,
@@ -354,12 +360,69 @@ export default function ProductCatalog({ onEvent }) {
               </select>
             </div>
             <div className="mgmt-field">
-              <label htmlFor="prod-size-label">Container / Size</label>
-              <select id="prod-size-label" value={form.sizeLabel} onChange={(e) => set('sizeLabel', e.target.value)}>
+              <label htmlFor="prod-size-label">Container / Gallon Size</label>
+              <select
+                id="prod-size-label"
+                value={CONTAINER_SIZE_OPTIONS.includes(form.sizeLabel) ? form.sizeLabel : '__custom_gallon__'}
+                onChange={(e) => {
+                  const chosen = e.target.value;
+                  if (chosen === '__custom_gallon__') {
+                    const currentGal = parseGallonSizeNumber(form.sizeLabel) ?? 5;
+                    set('sizeLabel', formatGallonSizeLabel(currentGal));
+                  } else {
+                    set('sizeLabel', chosen);
+                  }
+                }}
+              >
                 {CONTAINER_SIZE_OPTIONS.map((sz) => (
                   <option key={sz} value={sz}>{sz}</option>
                 ))}
+                <option value="__custom_gallon__">Custom Gallon Size (Configurable Increment)</option>
               </select>
+              {parseGallonSizeNumber(form.sizeLabel) != null && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
+                  <button
+                    type="button"
+                    className="ab-table-btn"
+                    aria-label="Decrease gallon size"
+                    onClick={() => {
+                      const cur = parseGallonSizeNumber(form.sizeLabel) ?? 5;
+                      const next = Math.max(GALLON_SIZE_MIN, Number((cur - GALLON_SIZE_INCREMENT).toFixed(2)));
+                      set('sizeLabel', formatGallonSizeLabel(next));
+                    }}
+                  >
+                    −{GALLON_SIZE_INCREMENT} gal
+                  </button>
+                  <input
+                    type="number"
+                    min={GALLON_SIZE_MIN}
+                    max={GALLON_SIZE_MAX}
+                    step={GALLON_SIZE_INCREMENT}
+                    aria-label="Gallon size value"
+                    value={parseGallonSizeNumber(form.sizeLabel) ?? 5}
+                    onChange={(e) => {
+                      const nextNum = Number(e.target.value);
+                      if (Number.isFinite(nextNum) && nextNum >= GALLON_SIZE_MIN && nextNum <= GALLON_SIZE_MAX) {
+                        set('sizeLabel', formatGallonSizeLabel(nextNum));
+                      }
+                    }}
+                    style={{ width: 84, textAlign: 'center', fontWeight: 700 }}
+                  />
+                  <button
+                    type="button"
+                    className="ab-table-btn"
+                    aria-label="Increase gallon size"
+                    onClick={() => {
+                      const cur = parseGallonSizeNumber(form.sizeLabel) ?? 5;
+                      const next = Math.min(GALLON_SIZE_MAX, Number((cur + GALLON_SIZE_INCREMENT).toFixed(2)));
+                      set('sizeLabel', formatGallonSizeLabel(next));
+                    }}
+                  >
+                    +{GALLON_SIZE_INCREMENT} gal
+                  </button>
+                  <small className="mgmt-sub">({form.sizeLabel})</small>
+                </div>
+              )}
             </div>
             <div className="mgmt-field">
               <label htmlFor="prod-name">Display Product Name</label>
@@ -482,6 +545,8 @@ export default function ProductCatalog({ onEvent }) {
           </div>
         </div>
       )}
+
+      <AdminCustomRefillCard onSaved={(msg) => onEvent?.(msg)} />
 
       <div className="owner-product-list">
         {visibleProducts.map((p) => {

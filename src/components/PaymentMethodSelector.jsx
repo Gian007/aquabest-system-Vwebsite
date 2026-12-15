@@ -17,7 +17,8 @@ export default function PaymentMethodSelector({
   amount = null,
   reference = '',
   onReferenceChange = null,
-  disabled = false
+  disabled = false,
+  allowCash = true
 }) {
   const [configs, setConfigs] = useState(null);
   const [sheetMethodId, setSheetMethodId] = useState(null);
@@ -85,14 +86,16 @@ export default function PaymentMethodSelector({
   return (
     <div className="ab-pay-selector">
       <div className="ab-pay-grid" role="radiogroup" aria-label="Payment method">
-        {FIXED_PAYMENT_METHODS.map((m) => {
+        {FIXED_PAYMENT_METHODS.filter((m) => allowCash || m.id !== 'cash').map((m) => {
           const isSelected = selectedKey === m.id;
           const cfg = configs?.[m.id];
           const isDisabledByAdmin = m.id !== 'cash' && cfg && cfg.enabled === false;
           const displayLabel =
-            mode === 'delivery'
-              ? m.labelDelivery
-              : mode === 'pickup'
+            m.id === 'cash' && mode === 'pickup'
+              ? 'Pay Upon Pickup (Cash)'
+              : mode === 'delivery'
+                ? m.labelDelivery
+                : mode === 'pickup'
                 ? m.labelPickup
                 : m.label;
 

@@ -7,23 +7,24 @@ import {
   MANAGER_VERIFICATION_STATUS_LABEL,
   isOrderPendingManagerVerification
 } from '../services/orderVerificationService.js';
+import { computeOrderPaymentSummary } from './paymentBalance.js';
 
 export const WORKFLOW_STEPS = Object.freeze({
   collect_return: Object.freeze([
     'For Pickup',
-    'Refilling',
+    'Preparing',
     'Ready for Delivery',
     'Out for Delivery',
     'Delivered'
   ]),
   delivery: Object.freeze([
-    'Refilling',
+    'Preparing',
     'Ready for Delivery',
     'Out for Delivery',
     'Delivered'
   ]),
   dropoff_pickup: Object.freeze([
-    'Refilling',
+    'Preparing',
     'Ready for Pickup',
     'Picked Up'
   ]),
@@ -87,7 +88,7 @@ export function getOrderStatusOptions(order) {
 }
 
 export function toUnifiedStatus(order) {
-  if (!order || typeof order !== 'object') return 'Refilling';
+  if (!order || typeof order !== 'object') return 'Preparing';
   const type = getOrderWorkflowType(order);
   const stage = String(order.stage || '').trim();
   const status = String(order.status || '').trim();
@@ -105,7 +106,7 @@ export function toUnifiedStatus(order) {
     if (stage === 'pickup' || stage === 'ready' || status === 'Ready' || status === 'Ready for Pickup') {
       return 'Ready for Pickup';
     }
-    return 'Refilling';
+    return 'Preparing';
   }
 
   if (type === 'collect_return') {
@@ -114,7 +115,7 @@ export function toUnifiedStatus(order) {
     if (stage === 'ready' || stage === 'delivery' || status === 'Ready' || status === 'Ready for Delivery') {
       return 'Ready for Delivery';
     }
-    if (stage === 'refilling' || status === 'Preparing' || status === 'Refilling') return 'Refilling';
+    if (stage === 'refilling' || status === 'Preparing' || status === 'Refilling') return 'Preparing';
     if (
       ['collection', 'collectionClaimed', 'collectionTransit'].includes(stage) ||
       status === 'For Pickup' ||
@@ -123,7 +124,7 @@ export function toUnifiedStatus(order) {
     ) {
       return 'For Pickup';
     }
-    return 'Refilling';
+    return 'Preparing';
   }
 
   // Standard Delivery (no pickup step)
@@ -132,13 +133,14 @@ export function toUnifiedStatus(order) {
   if (stage === 'ready' || stage === 'delivery' || status === 'Ready' || status === 'Ready for Delivery') {
     return 'Ready for Delivery';
   }
-  return 'Refilling';
+  return 'Preparing';
 }
 
 export function unifiedStatusToDbStatus(unifiedStatus, workflowType = 'delivery') {
   switch (unifiedStatus) {
     case 'For Pickup':
       return 'Confirmed';
+    case 'Preparing':
     case 'Refilling':
       return 'Preparing';
     case 'Ready for Delivery':
@@ -163,6 +165,7 @@ export function unifiedStatusToStaffStage(unifiedStatus, workflowType = 'deliver
   switch (unifiedStatus) {
     case 'For Pickup':
       return 'collection';
+    case 'Preparing':
     case 'Refilling':
       return 'refilling';
     case 'Ready for Delivery':
@@ -228,12 +231,13 @@ export const HISTORY_PROCESS_FILTERS = Object.freeze([
   'Cancelled'
 ]);
 
-// Strict COD amount helper: returns exact order total (₱0 when prepaid) with no manual tip/overpayment override.
+// Strict COD amount helper: returns exact remaining balance (₱0 when fully Paid),
+// accounting for any verified down payment / partial payment without permitting overpayment.
 export function getExactCodAmount(order) {
   if (!order || typeof order !== 'object') return 0;
-  if (order.paymentStatus === 'Paid') return 0;
-  const raw = Number(order.amount ?? order.totalAmount ?? 0);
-  return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  const summary = computeOrderPaymentSummary(order);
+  if (summary.isFullyPaid) return 0;
+  return summary.remainingBalance;
 }
 
 export function buildCancellationNote(existingNotes = '', reason = DEFAULT_CANCEL_REASON, detail = '', actor = '') {

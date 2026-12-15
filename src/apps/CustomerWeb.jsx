@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FiArrowRight, FiDroplet, FiShield, FiActivity, FiMapPin, FiAlertTriangle } from 'react-icons/fi';
+import { FiArrowRight, FiDroplet, FiShield, FiActivity, FiMapPin, FiAlertTriangle, FiHome, FiPackage, FiUser } from 'react-icons/fi';
 import { usePersonalProfile } from '../hooks/usePersonalProfile.js';
 import NavBarCustomer from './Component_Customer/navBarCustomer.jsx';
 import CustomerAccountManagement from './Component_Customer/CustomerAccountManagement.jsx';
@@ -20,8 +20,7 @@ import {
 } from '../utils/orderStatusWorkflow.js';
 import {
   autoPickBottlesForOrder,
-  getOrderAssignedBottleIds,
-  saveOrderBottleAssignment
+  getOrderAssignedBottleIds
 } from '../services/bottleCustodyService.js';
 import {
   AUTO_CANCEL_ACTOR,
@@ -708,18 +707,29 @@ export default function CustomerWeb() {
       const arrangement = draft.ownership === 'sold' ? 'purchase' : draft.ownership === 'lent' ? 'returnable' : 'refill';
       const delivery = isDelivery(draft.service);
       const deliveryFee = delivery ? draft.deliveryFee : 0;
+      const isRush = Boolean(delivery && draft.isRush);
+      const rushFee = isRush ? Math.max(0, Number(draft.rushFee || 0)) : 0;
       const deliveryDistanceKm = delivery ? draft.deliveryDistanceKm : null;
       const deliveryFeeBreakdown = delivery ? draft.deliveryFeeBreakdown : '';
       const contactPhone = formatPhoneE164PH(draft.details.phone || customer.phone) || draft.details.phone || customer.phone || '';
-      const itemList = Object.entries(draft.quantities)
+      const standardItems = Object.entries(draft.quantities)
         .filter(([, quantity]) => Number(quantity) > 0)
         .map(([sizeId, quantity]) => ({
           sizeId,
           quantity: Number(quantity),
           unitPrice: getDynamicUnitPrice(sizeId, draft.ownership, arrangement, liveProducts)
         }));
-      const itemsSubtotal = itemList.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
-      const totalAmount = itemsSubtotal + (itemsSubtotal > 0 ? deliveryFee : 0);
+      const customItems =
+        draft.ownership === 'own' && Array.isArray(draft.customRefills)
+          ? draft.customRefills.filter((it) => Number(it?.quantity) > 0 && Number(it?.customCapacityLiters) > 0)
+          : [];
+      const itemList = [...standardItems, ...customItems];
+      const itemsSubtotal = itemList.reduce(
+        (sum, item) => sum + (item.lineTotal != null ? Number(item.lineTotal) : item.quantity * item.unitPrice),
+        0
+      );
+      const totalAmount = itemsSubtotal + (itemsSubtotal > 0 ? deliveryFee + rushFee : 0);
+      const downPaymentRequired = Math.min(totalAmount, Math.max(0, Number(draft.downPaymentRequired || 0)));
 
       const serviceName =
         draft.service === 'pickup-return'
@@ -768,6 +778,14 @@ export default function CustomerWeb() {
         ownership: draft.ownership,
         arrangement,
         deliveryFee,
+        isRush,
+        rushFee,
+        rushFeePercent: isRush ? Number(draft.rushFeePercent || 0) : 0,
+        paymentOption: delivery ? (draft.paymentOption || 'full_online') : (isDigital ? 'full_online' : 'pay_on_pickup'),
+        downPaymentPercent: Number(draft.downPaymentPercent || 0),
+        downPaymentRequired,
+        amountPaid: 0,
+        remainingBalance: totalAmount,
         deliveryDistanceKm,
         deliveryFeeBreakdown,
         paymentMethod: cleanPaymentMethod,
@@ -777,6 +795,7 @@ export default function CustomerWeb() {
         managerVerificationStatus: gateResult.requiresVerification ? 'pending' : 'none',
         managerVerificationReasons: gateResult.reasons,
         notes: [
+          isRush ? '[RUSH ORDER]' : '',
           fullAddress,
           `${draft.details.date} · ${draft.details.time}`,
           delivery && deliveryDistanceKm != null ? `Distance: ${deliveryDistanceKm.toFixed(2)} km` : '',
@@ -796,7 +815,7 @@ export default function CustomerWeb() {
           flagType: gateResult.flagType
         });
       }
-      const autoPickedBottleIds = draft.ownership === 'lent'
+      const assignedBottleIds = draft.ownership === 'lent' && isDemoCustomerMode()
         ? autoPickBottlesForOrder(
             {
               id: orderId,
@@ -809,10 +828,7 @@ export default function CustomerWeb() {
             null,
             { persist: true }
           )
-        : [];
-      if (autoPickedBottleIds.length) {
-        saveOrderBottleAssignment(orderId, autoPickedBottleIds);
-      }
+        : res?.order?.assignedBottleIds || [];
       const order = {
         id: orderId,
         createdAt: new Date().toLocaleDateString('en-CA'),
@@ -841,8 +857,16 @@ export default function CustomerWeb() {
         paymentReference: draft.paymentReference || '',
         ownership: draft.ownership,
         arrangement,
-        assignedBottleIds: autoPickedBottleIds,
+        assignedBottleIds,
         deliveryFee,
+        isRush,
+        rushFee,
+        rushFeePercent: isRush ? Number(draft.rushFeePercent || 0) : 0,
+        paymentOption: delivery ? (draft.paymentOption || 'full_online') : (isDigital ? 'full_online' : 'pay_on_pickup'),
+        downPaymentPercent: Number(draft.downPaymentPercent || 0),
+        downPaymentRequired,
+        amountPaid: 0,
+        remainingBalance: totalAmount,
         deliveryDistanceKm,
         deliveryFeeBreakdown,
         totalAmount,
@@ -1207,6 +1231,25 @@ export default function CustomerWeb() {
           />
         )}
       </main>
+
+      <nav className="ab-cust-mobile-bottom" aria-label="Customer mobile navigation">
+        <button type="button" className={page === 'home' ? 'active' : ''} onClick={goHome}>
+          <FiHome aria-hidden="true" />
+          <span>Home</span>
+        </button>
+        <button type="button" className={page === 'order' ? 'active' : ''} onClick={() => startOrder()}>
+          <FiDroplet aria-hidden="true" />
+          <span>Order Water</span>
+        </button>
+        <button type="button" className={page === 'orders' ? 'active' : ''} onClick={goOrders}>
+          <FiPackage aria-hidden="true" />
+          <span>My Orders</span>
+        </button>
+        <button type="button" className={page === 'account' ? 'active' : ''} onClick={goAccount}>
+          <FiUser aria-hidden="true" />
+          <span>Account</span>
+        </button>
+      </nav>
 
       <DeliveryAddressDialog
         open={addressModalOpen}

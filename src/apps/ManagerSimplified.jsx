@@ -54,6 +54,13 @@ import { isOrderPendingManagerVerification } from '../services/orderVerification
 import './managerSimplified.css';
 import './desktopEnterprise.css';
 import { buildWelcomeGreeting } from '../utils/portalLabels.js';
+import { sortOperationalQueueWithRushFairness } from '../utils/rushQueuePriority.js';
+import {
+  loadDeliveryFeeConfig,
+  loadLocalDeliveryFeeConfig,
+  setManagerRushAvailability,
+  subscribeDeliveryFeeConfig
+} from '../services/deliveryFeeService.js';
 
 // Unified Manager Workspace (consolidates Dashboard, Operations Queue, Trips & Pickups, Staff Monitoring, and Cash Remittance).
 const REMIT_KEY = 'aquabest-manager-remittance-v2';
@@ -88,8 +95,8 @@ const STATUS = {
   collection: 'Pending Collection',
   collectionClaimed: 'Collecting',
   collectionTransit: 'Returning to Station',
-  pending: 'Pending Refill',
-  refilling: 'Refilling',
+  pending: 'Pending Preparation',
+  refilling: 'Preparing',
   ready: 'Ready for Delivery',
   pickup: 'Ready for Pickup',
   delivery: 'Delivery Claimed',
@@ -101,10 +108,10 @@ const STATUS = {
   failed: 'Needs Attention'
 };
 const roleLabelFor = (role) => ({
-  owner: 'Owner / Admin',
+  owner: 'Admin',
   manager: 'Manager',
-  staff: 'Staff / Operations',
-  delivery: 'Delivery'
+  staff: 'Staff',
+  delivery: 'Staff (Delivery)'
 })[String(role || '').trim().toLowerCase()] || 'Employee';
 const group = (stage) =>
   stage === 'waiting'
@@ -249,7 +256,7 @@ export default function ManagerSimplified({
           .map((entry) => {
             const order = orders.find((item) => String(item.id) === String(entry.entityId));
             const detail = entry.details && typeof entry.details === 'object' ? entry.details : {};
-            const action = /refill/i.test(entry.action) ? 'Refill completed'
+            const action = /refill/i.test(entry.action) ? 'Preparation completed'
               : /delivery/i.test(entry.action) ? 'Delivery completed'
                 : /pickup/i.test(entry.action) ? 'Pickup completed' : 'Collection completed';
             return {
@@ -438,8 +445,28 @@ export default function ManagerSimplified({
     () => queue.filter((o) => isFutureScheduledOrder(o, todayStr)),
     [queue, todayStr]
   );
+  const [rushPolicy, setRushPolicy] = useState(() => loadLocalDeliveryFeeConfig());
+  const [rushToggleBusy, setRushToggleBusy] = useState(false);
+  useEffect(() => {
+    let active = true;
+    loadDeliveryFeeConfig().then((cfg) => {
+      if (active && cfg) setRushPolicy(cfg);
+    });
+    const unsub = subscribeDeliveryFeeConfig((cfg) => {
+      if (active && cfg) setRushPolicy(cfg);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
   const todayActiveQueue = useMemo(
-    () => queue.filter((o) => !isFutureScheduledOrder(o, todayStr)),
+    () =>
+      sortOperationalQueueWithRushFairness(
+        queue.filter((o) => !isFutureScheduledOrder(o, todayStr)),
+        { standardDirection: 'oldest' }
+      ),
     [queue, todayStr]
   );
 
@@ -749,12 +776,12 @@ export default function ManagerSimplified({
           refillCompletedAt: dateLabel(),
           refillCompletedAtISO: new Date().toISOString()
         },
-        `${actor} marked refill complete for ${o.id}.`
+        `${actor} marked preparation completed for ${o.id}.`
       )
     ) {
       return;
     }
-    const activity = { id: `${Date.now()}-${o.id}`, orderId: o.id, employee: actor, action: 'Refill completed', quantity: quantity(o), at: dateLabel() };
+    const activity = { id: `${Date.now()}-${o.id}`, orderId: o.id, employee: actor, action: 'Preparation completed', quantity: quantity(o), at: dateLabel() };
     setHistory((prev) => {
       const next = [activity, ...prev].slice(0, 120);
       writeJson('aquabest-manager-refill-activity-v2', next);
@@ -1227,7 +1254,7 @@ export default function ManagerSimplified({
                   )}
                 </>
               )}
-              {o.stage === 'waiting' && o.sourceWorkspace === 'manager' && onChangeOrder && (
+              {!isOwner && o.stage === 'waiting' && o.sourceWorkspace === 'manager' && onChangeOrder && (
                 isDigitalPaymentMethod(o.paymentMethod) && o.paymentStatus === 'Pending Verification' ? (
                   <button type="button" className="staffapp-primary" onClick={() => go('approvals')}>
                     Verify Online Payment
@@ -1238,20 +1265,9 @@ export default function ManagerSimplified({
                   </button>
                 )
               )}
-              {canEditOperations && ['pending', 'refilling'].includes(o.stage) && (
-                <button type="button" className="staffapp-primary" onClick={() => setConfirmRefill(o.id)}>Mark Refill Ready</button>
+              {!isOwner && canEditOperations && ['pending', 'refilling'].includes(o.stage) && (
+                <button type="button" className="staffapp-primary" onClick={() => setConfirmRefill(o.id)}>Mark as Prepared</button>
               )}
-              {isOwner && o.sourceWorkspace === 'staff' && o.stage === 'collectionClaimed' && <button type="button" className="staffapp-primary" onClick={() => openOwnerCollection(o, 'site')}>Confirm Collection</button>}
-              {isOwner && o.sourceWorkspace === 'staff' && o.stage === 'collectionTransit' && <button type="button" className="staffapp-primary" onClick={() => openOwnerCollection(o, 'station')}>Received at Station</button>}
-              {isOwner && o.sourceWorkspace === 'staff' && o.stage === 'delivery' && <button type="button" className="staffapp-primary" onClick={() => dispatchOwnerDelivery(o)}>Out for Delivery</button>}
-              {isOwner && o.sourceWorkspace === 'staff' && o.stage === 'out' && (
-                <>
-                  <button type="button" className="staffapp-primary" onClick={() => openOwnerDelivery(o)}><FiCamera /> Confirm Delivery</button>
-                  <button type="button" className="staffapp-secondary" style={{ color: '#b42318', borderColor: 'rgba(180, 35, 24, 0.35)' }} onClick={() => openOwnerCancel(o)}><FiXCircle /> Cancel Order</button>
-                  <button type="button" className="staffapp-secondary" onClick={() => reportOwnerDeliveryIssue(o)}>Report Issue</button>
-                </>
-              )}
-              {isOwner && o.sourceWorkspace === 'staff' && o.stage === 'pickup' && <button type="button" className="staffapp-primary" onClick={() => confirmOwnerPickup(o)}>Confirm Pickup</button>}
             </div>
           </article>
           );
@@ -1368,6 +1384,44 @@ export default function ManagerSimplified({
               </button>
             </div>
           )}
+          {!isOwner && rushPolicy.rush_order_enabled && (
+            <div className="ab-trips-toolbar" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: rushPolicy.rush_temporarily_paused ? '#b45309' : 'var(--a-navy)' }}>
+                {rushPolicy.rush_temporarily_paused
+                  ? `Rush Orders Temporarily Paused (${rushPolicy.rush_pause_reason || 'capacity control'})`
+                  : `Rush Orders Active (${rushPolicy.rush_order_fee_mode === 'fixed' ? formatMoney(rushPolicy.rush_order_fee || 0) : `${rushPolicy.rush_order_percent ?? 10}% subtotal`} · verified orders only)`}
+              </span>
+              <button
+                type="button"
+                className="ab-table-btn"
+                disabled={rushToggleBusy}
+                onClick={async () => {
+                  setRushToggleBusy(true);
+                  try {
+                    const nextPaused = !rushPolicy.rush_temporarily_paused;
+                    const res = await setManagerRushAvailability(nextPaused, {
+                      reason: nextPaused ? 'Station / rider capacity temporarily full.' : '',
+                      actorName: displayName || 'Manager'
+                    });
+                    setRushPolicy(res.config);
+                    onNotice?.(
+                      nextPaused
+                        ? 'Rush Order availability temporarily paused for new customer orders.'
+                        : 'Rush Order availability resumed for new customer orders.'
+                    );
+                  } finally {
+                    setRushToggleBusy(false);
+                  }
+                }}
+              >
+                {rushToggleBusy
+                  ? 'Updating…'
+                  : rushPolicy.rush_temporarily_paused
+                    ? 'Resume Rush Orders'
+                    : 'Temporarily Pause Rush'}
+              </button>
+            </div>
+          )}
           <div className="staffapp-filter-controls">
             <div className="staffapp-category-wrap">
               <button type="button" className="staffapp-category-trigger" aria-expanded={queueCategoryOpen} aria-haspopup="listbox" onClick={openQueueCategory}>
@@ -1460,7 +1514,7 @@ export default function ManagerSimplified({
               const saved = item.saved ?? remitLedger[item.id];
               const isVerified = item.status === 'Verified';
               const waitingForStaff = ['Correction Requested','Rejected'].includes(item.status);
-              const canCount = !waitingForStaff && (!item.ownerReviewRequired || isOwner);
+              const canCount = !isOwner && !waitingForStaff;
               return (
                 <article className="manager-control-panel" key={item.id}>
                   <div className="manager-control-order-head">
@@ -1916,13 +1970,13 @@ export default function ManagerSimplified({
 
       {confirmRefill && (
         <div className="manager-simple-overlay" onClick={() => setConfirmRefill('')} role="presentation">
-          <section className="manager-simple-sheet" role="dialog" aria-modal="true" aria-label="Confirm refill completion" onClick={(e) => e.stopPropagation()}>
+          <section className="manager-simple-sheet" role="dialog" aria-modal="true" aria-label="Preparation Details" onClick={(e) => e.stopPropagation()}>
             <div className="manager-control-order-head">
-              <h2>Complete This Refill?</h2>
+              <h2>Preparation Details</h2>
               <button type="button" className="manager-control-secondary" onClick={() => setConfirmRefill('')}>Close</button>
             </div>
-            <p>Confirm that all gallons for <strong>{queue.find((x) => x.id === confirmRefill)?.customer}</strong> are refilled and sealed.</p>
-            <button type="button" className="manager-control-primary" onClick={finishRefill}>Confirm Refill Completed</button>
+            <p>Confirm that all containers for <strong>{queue.find((x) => x.id === confirmRefill)?.customer}</strong> are prepared, sealed, and ready for the next stage.</p>
+            <button type="button" className="manager-control-primary" onClick={finishRefill}>Mark as Prepared</button>
           </section>
         </div>
       )}

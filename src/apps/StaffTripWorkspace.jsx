@@ -6,7 +6,7 @@ import { formatMoney, formatOrderTitle } from '../data/managerDemo.js';
 import { consolidateOrderHistory, isOrderCancelled } from '../utils/orderStatusWorkflow.js';
 
 const labelFor = (o) =>
-  o.stage === 'collectionClaimed' || o.stage === 'collectionTransit' ? 'Collect' : o.stage === 'refilling' ? 'Refill' : 'Delivery';
+  o.stage === 'collectionClaimed' || o.stage === 'collectionTransit' ? 'Collect' : o.stage === 'refilling' ? 'Preparation' : 'Delivery';
 const stageLabel = (o) =>
   o.stage === 'out'
     ? 'Out for Delivery'
@@ -15,7 +15,7 @@ const stageLabel = (o) =>
       : o.stage === 'collectionTransit'
         ? 'Return bottles to station'
         : o.stage === 'refilling'
-          ? 'Refilling'
+          ? 'Preparing'
           : 'Ready to collect';
 
 export default function StaffTripWorkspace({

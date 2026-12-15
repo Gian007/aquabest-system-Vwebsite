@@ -1,0 +1,199 @@
+/* AquaBest Phase 4 — Responsive UI/UX Repairs, Role-Adapted Mobile Navigation & Dark/Light Mode Polish */
+/* Covers mobile (320px–430px), tablet (768px–1023px), laptop/desktop (1024px–1920px+) without redesigning brand identity. */
+
+/* 1. Customer Independently Adapted Mobile Bottom Navigation (Hidden on Desktop >= 850px) */
+.ab-cust-mobile-bottom {
+  display: none;
+}
+
+@media (max-width: 849px) {
+  .ab-cust-mobile-bottom {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2px;
+    padding: 6px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+    background: var(--a-surface, #ffffff);
+    border-top: 1px solid var(--a-line, #dce6f5);
+    box-shadow: 0 -6px 22px rgba(16, 36, 71, 0.08);
+  }
+
+  .ab-cust-mobile-bottom button {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--a-muted, #5c7191);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 46px;
+    padding: 4px 2px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 650;
+    line-height: 1.15;
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease;
+  }
+
+  .ab-cust-mobile-bottom button svg {
+    width: 19px;
+    height: 19px;
+    flex-shrink: 0;
+  }
+
+  .ab-cust-mobile-bottom button.active {
+    color: var(--a-primary, #1d4ed8);
+    background: rgba(29, 78, 216, 0.09);
+  }
+
+  /* Prevent fixed mobile bottom nav from covering checkout buttons, totals, or content */
+  .customer-app .customer-main,
+  .customer-app .order-screen {
+    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  .mgmt-app .mgmt-main,
+  .staffapp .staffapp-main {
+    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  /* Ensure 5-button Manager mobile bottom bar stays crisp even at 320px–375px */
+  .mgmt-bottom {
+    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .mgmt-bottom button,
+  .staffapp-bottom button {
+    min-height: 46px;
+    min-width: 0;
+    padding-inline: 2px;
+  }
+}
+
+@media (max-width: 389px) {
+  .mgmt-bottom button,
+  .staffapp-bottom button,
+  .ab-cust-mobile-bottom button {
+    font-size: 10px;
+    gap: 2px;
+  }
+
+  .order-actions {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+/* 2. Prevent Horizontal Overflow Across Forms, Smart Address, Payment & Rush Cards */
+.ab-smart-address,
+.ab-batch-grid,
+.ab-pay-grid,
+.mgmt-formgrid,
+.owner-schedule-head,
+.ab-order-modal-grid {
+  min-width: 0;
+}
+
+.ab-smart-address input,
+.ab-smart-address select,
+.mgmt-field input,
+.mgmt-field select,
+.mgmt-field textarea {
+  max-width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 767px) {
+  .ab-loc-type-grid,
+  .ab-batch-grid,
+  .ab-smart-addr-grid,
+  .schedule-grid {
+    grid-template-columns: 1fr !important;
+  }
+
+  .ab-order-modal {
+    width: calc(100vw - 16px) !important;
+    max-height: calc(100dvh - 16px) !important;
+    border-radius: 14px !important;
+  }
+
+  .ab-receipt-modal {
+    width: calc(100vw - 16px) !important;
+    max-height: calc(100dvh - 16px) !important;
+  }
+}
+
+/* 3. Tablet & Desktop Layout Refinement (768px–1920px) */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .ab-loc-type-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .ab-batch-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1440px) {
+  .customer-app .customer-main {
+    max-width: 1220px;
+    margin-inline: auto;
+  }
+}
+
+/* 4. Mandatory Unofficial Receipt Banner & Dark-Mode Contrast Safety */
+.ab-unofficial-receipt-banner {
+  background: #fff7ed;
+  border: 2px solid #c2410c;
+  border-radius: 10px;
+  padding: 10px 12px;
+  text-align: center;
+}
+
+[data-theme='dark'] .ab-unofficial-receipt-banner,
+.dark-mode .ab-unofficial-receipt-banner {
+  background: #3b1908 !important;
+  border-color: #fb923c !important;
+}
+
+[data-theme='dark'] .ab-unofficial-receipt-banner strong,
+.dark-mode .ab-unofficial-receipt-banner strong {
+  color: #fed7aa !important;
+}
+
+[data-theme='dark'] .ab-unofficial-receipt-banner p,
+[data-theme='dark'] .ab-unofficial-receipt-banner small,
+.dark-mode .ab-unofficial-receipt-banner p,
+.dark-mode .ab-unofficial-receipt-banner small {
+  color: #ffedd5 !important;
+}
+
+[data-theme='dark'] .ab-cust-mobile-bottom,
+.dark-mode .ab-cust-mobile-bottom {
+  background: var(--a-surface, #0f1c34);
+  border-top-color: var(--a-line, rgba(148, 163, 184, 0.22));
+  box-shadow: 0 -6px 22px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme='dark'] .ab-cust-mobile-bottom button.active,
+.dark-mode .ab-cust-mobile-bottom button.active {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.2);
+}
+
+/* Print-safe receipt layout */
+@media print {
+  .ab-cust-mobile-bottom,
+  .mgmt-bottom,
+  .staffapp-bottom,
+  .ab-receipt-actions,
+  .ab-receipt-close {
+    display: none !important;
+  }
+}

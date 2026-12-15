@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import {
-  FiBarChart2, FiClock, FiCreditCard, FiTrendingUp,
+  FiBarChart2, FiCreditCard, FiTrendingUp,
   FiZoomIn, FiZoomOut, FiRefreshCw,
   FiPieChart, FiShoppingBag, FiSearch, FiFileText,
   FiCheckCircle, FiChevronDown, FiChevronUp, FiInfo, FiDownload,
@@ -72,8 +72,26 @@ export default function SalesReports({
   expenses = [],
   setExpenses,
   onNotice = () => { },
+  onRefresh = null,
   isOwner = false
 }) {
+  const [refreshingReport, setRefreshingReport] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState(() => new Date());
+  useEffect(() => {
+    setLastSyncedAt(new Date());
+  }, [orders, expenses]);
+
+  const handleLiveRefresh = async () => {
+    if (!onRefresh || refreshingReport) return;
+    setRefreshingReport(true);
+    try {
+      await onRefresh();
+      setLastSyncedAt(new Date());
+      onNotice('Sales & financial reports refreshed with latest station transactions.');
+    } finally {
+      setRefreshingReport(false);
+    }
+  };
   // Determine latest recorded order date for quick jump when current selection has no data
   const defaultDate = useMemo(() => {
     const dates = orders.map(o => o.date).filter(Boolean).sort();
@@ -201,7 +219,6 @@ export default function SalesReports({
     completedSales,
     verifiedCollected,
     verifiedCollectedCompleted,
-    unpaidCompletedSales,
     outstandingBalance,
     unknownPaymentBalance,
     recordedExpenses,
@@ -412,7 +429,22 @@ export default function SalesReports({
         <div className="sales-header">
           <div className="overline">BUSINESS INTELLIGENCE</div>
           <h1>Sales & Financial Reports</h1>
-          <p>Unified business analytics, transaction history, and operating expense tracking.</p>
+          <p>Live business analytics, transaction history, down-payment tracking, and operating expense reporting.</p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 6, fontSize: 12 }}>
+            <span className="mgmt-pill ok">
+              Live Sync · Updated {lastSyncedAt.toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
+            </span>
+            {onRefresh && (
+              <button
+                type="button"
+                className="ab-table-btn"
+                disabled={refreshingReport}
+                onClick={handleLiveRefresh}
+              >
+                <FiRefreshCw size={12} aria-hidden="true" /> {refreshingReport ? 'Syncing…' : 'Refresh Live Data'}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Download Report Button & Dropdown */}
@@ -507,6 +539,11 @@ export default function SalesReports({
           <div className="sales-kpi-content">
             <span className="sales-kpi-label">Verified Collected</span>
             <strong className="sales-kpi-amount">{formatMoney(verifiedCollectedCompleted)}</strong>
+            {reportData.downPaymentsCollected > 0 && (
+              <small className="mgmt-sub tnum">
+                Includes {formatMoney(reportData.downPaymentsCollected)} in partial/down payments ({reportData.partialPaidOrderCount} active)
+              </small>
+            )}
             {!managementDataAdapter.isDemo && areaFilter === 'All' && (
               <small className="mgmt-sub">Recorded refunds and credits {recordedCredits == null ? '—' : formatMoney(recordedCredits)}</small>
             )}
@@ -515,11 +552,11 @@ export default function SalesReports({
 
         <div className="sales-kpi-card">
           <div className="sales-kpi-icon amber">
-            <FiClock />
+            <FiAlertCircle />
           </div>
           <div className="sales-kpi-content">
-            <span className="sales-kpi-label">Unpaid Completed</span>
-            <strong className="sales-kpi-amount">{formatMoney(unpaidCompletedSales)}</strong>
+            <span className="sales-kpi-label">Cancelled Orders</span>
+            <strong className="sales-kpi-amount">{cancelledOrdersCount}</strong>
           </div>
         </div>
 
@@ -551,6 +588,14 @@ export default function SalesReports({
           </span>
           <em>
             Recorded Operating Result (Sales − Expenses): {recordedOperatingResult >= 0 ? '+' : '-'}{formatMoney(Math.abs(recordedOperatingResult))} · Collections after paid expenses: {formatMoney(collectionsAfterPaidExpenses)}.
+            {(reportData.rushFeesTotal > 0 || reportData.deliveryFeesTotal > 0 || reportData.bottleDepositsTotal > 0 || reportData.outstandingBalance > 0) && (
+              <>
+                {' '}· Rush Fees: {formatMoney(reportData.rushFeesTotal || 0)} · Delivery Fees: {formatMoney(reportData.deliveryFeesTotal || 0)}
+                {reportData.bottleDepositsTotal > 0 ? ` · Refundable Deposits: ${formatMoney(reportData.bottleDepositsTotal)}` : ''}
+                {reportData.outstandingBalance > 0 ? ` · Outstanding Balances: ${formatMoney(reportData.outstandingBalance)}` : ''}
+                {reportData.refundedTotal > 0 ? ` · Refunds: ${formatMoney(reportData.refundedTotal)}` : ''}
+              </>
+            )}
           </em>
         </div>
 

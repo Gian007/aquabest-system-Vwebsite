@@ -79,6 +79,26 @@ export default function DigitalReceiptModal({
         </div>
 
         <div className="ab-receipt-scroll-body">
+        <div
+          className="ab-unofficial-receipt-banner"
+          role="note"
+          aria-label="Unofficial receipt notice"
+          style={{
+            background: '#fff7ed',
+            border: '2px solid #c2410c',
+            borderRadius: 10,
+            padding: '10px 12px',
+            marginBottom: 12,
+            textAlign: 'center'
+          }}
+        >
+          <strong style={{ display: 'block', fontSize: 13, fontWeight: 900, letterSpacing: '0.04em', color: '#9a3412' }}>
+            {receipt.unofficialBanner || 'UNOFFICIAL RECEIPT — FOR REFERENCE ONLY'}
+          </strong>
+          <p style={{ margin: '4px 0 0', fontSize: 11.5, lineHeight: 1.4, color: '#7c2d12', fontWeight: 600 }}>
+            {receipt.nonBirDisclaimer || 'This document is for transaction reference only and is not a BIR-registered invoice or official receipt.'}
+          </p>
+        </div>
         <div className="ab-receipt-paper">
           <div className="ab-receipt-row">
             <span>Receipt ID</span>
@@ -152,6 +172,7 @@ export default function DigitalReceiptModal({
                 <div className="ab-receipt-item" key={`${item.id}-${idx}`}>
                   <div>
                     <strong>{item.name}</strong>
+                    {item.customDetail && <small style={{ display: 'block' }}>{item.customDetail}</small>}
                     <small className="tnum">{item.quantity} × {formatMoney(item.unitPrice)}</small>
                   </div>
                   <strong className="tnum">{formatMoney(item.lineTotal)}</strong>
@@ -185,10 +206,34 @@ export default function DigitalReceiptModal({
               </div>
             </>
           )}
+          {receipt.isRush && (
+            <div className="ab-receipt-row">
+              <span>Priority Handling</span>
+              <strong>{receipt.rushFee > 0 ? `RUSH ORDER (+${formatMoney(receipt.rushFee)})` : 'RUSH ORDER'}</strong>
+            </div>
+          )}
           <div className="ab-receipt-row ab-receipt-total">
             <span>Total Amount</span>
             <strong className="tnum">{formatMoney(receipt.totalAmount)}</strong>
           </div>
+          {(receipt.requiredDownPayment > 0 || receipt.amountPaid > 0 || receipt.isPartiallyPaid) && (
+            <>
+              {receipt.requiredDownPayment > 0 && (
+                <div className="ab-receipt-row">
+                  <span>Required Down Payment</span>
+                  <strong className="tnum">{formatMoney(receipt.requiredDownPayment)}</strong>
+                </div>
+              )}
+              <div className="ab-receipt-row">
+                <span>Amount Paid</span>
+                <strong className="tnum">{formatMoney(receipt.amountPaid)}</strong>
+              </div>
+              <div className="ab-receipt-row">
+                <span>Remaining Balance</span>
+                <strong className="tnum">{formatMoney(receipt.remainingBalance)}</strong>
+              </div>
+            </>
+          )}
           <div className="ab-receipt-row">
             <span>Payment Method</span>
             <strong>{receipt.paymentMethod}</strong>
@@ -212,9 +257,8 @@ export default function DigitalReceiptModal({
         </div>
 
         <p className="ab-receipt-offline-note">
-          {receipt.isPaid && !receipt.isCancelled
-            ? 'Official payment receipt · Generated locally for offline viewing and sharing.'
-            : 'Order summary only — becomes an official paid receipt once payment is verified.'}
+          <strong>{receipt.unofficialBanner || 'UNOFFICIAL RECEIPT — FOR REFERENCE ONLY'}:</strong>{' '}
+          {receipt.nonBirDisclaimer || 'This document is for transaction reference only and is not a BIR-registered invoice or official receipt.'}
         </p>
         </div>
 

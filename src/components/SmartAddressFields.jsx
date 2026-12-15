@@ -7,6 +7,15 @@ import {
   LOCATION_TYPE_OPTIONS,
   formatStructuredAddress
 } from '../utils/stationMapConfig.js';
+import {
+  getActiveAyalaBuildings,
+  getActiveMilanTowers,
+  getFloorsForAyalaBuilding,
+  getFloorsForMilanTower,
+  loadDeliveryLocationsConfig,
+  loadLocalDeliveryLocationsConfig,
+  subscribeDeliveryLocationsConfig
+} from '../services/deliveryLocationsService.js';
 
 const PRESET_LOCATION_COORDS = Object.freeze({
   milan: { latitude: AQUABEST_STATION.latitude, longitude: AQUABEST_STATION.longitude },
@@ -18,6 +27,21 @@ const TYPE_ICONS = {
   ayala: FiBriefcase,
   other: FiMapPin
 };
+
+const FLOOR_NUMBER_OPTIONS = Object.freeze([
+  'Ground Floor (GF)',
+  'Mezzanine (MZ)',
+  ...Array.from({ length: 29 }, (_, idx) => {
+    const n = idx + 2;
+    const mod100 = n % 100;
+    const suffix = mod100 >= 11 && mod100 <= 13 ? 'th' : n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th';
+    return `${n}${suffix} Floor (${n}F)`;
+  }),
+  'Penthouse (PH)',
+  'Basement 1 (B1)',
+  'Basement 2 (B2)',
+  'Not Applicable (N/A)'
+]);
 
 export default function SmartAddressFields({
   value = {},
@@ -34,7 +58,26 @@ export default function SmartAddressFields({
   const autofilled = useRef({});
   useEffect(() => { latestAddress.current = value; latestChange.current = onChange; }, [value, onChange]);
   const [lookup, setLookup] = useState(null);
+  const [locConfig, setLocConfig] = useState(() => loadLocalDeliveryLocationsConfig());
   useEffect(() => () => requestRef.current?.abort(), []);
+  useEffect(() => {
+    let active = true;
+    loadDeliveryLocationsConfig().then((cfg) => {
+      if (active && cfg) setLocConfig(cfg);
+    });
+    const unsub = subscribeDeliveryLocationsConfig((cfg) => {
+      if (active && cfg) setLocConfig(cfg);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  const activeMilanTowers = getActiveMilanTowers(locConfig);
+  const milanFloorOptions = value.tower ? getFloorsForMilanTower(value.tower, locConfig) : [];
+  const activeAyalaBuildings = getActiveAyalaBuildings(locConfig);
+  const ayalaFloorOptions = value.buildingArea ? getFloorsForAyalaBuilding(value.buildingArea, locConfig) : FLOOR_NUMBER_OPTIONS;
 
   const emit = (patch) => {
     const current = latestAddress.current;
@@ -147,27 +190,51 @@ export default function SmartAddressFields({
         <div className="customer-signup-grid ab-smart-addr-grid">
           <div className="customer-field-group">
             <label htmlFor={`${idPrefix}-tower`}>Tower *</label>
-            <input
+            <select
               id={`${idPrefix}-tower`}
               className="form-control"
               value={value.tower || ''}
-              onChange={(e) => changeAddress({ tower: e.target.value })}
-              placeholder="e.g. Tower 1, Tower 9"
+              onChange={(e) => {
+                const nextTower = e.target.value;
+                const allowedFloors = nextTower ? getFloorsForMilanTower(nextTower, locConfig) : [];
+                const keepFloor = value.floorNo && allowedFloors.includes(value.floorNo);
+                changeAddress({ tower: nextTower, floorNo: keepFloor ? value.floorNo : '' });
+              }}
               required
-              maxLength={30}
-            />
+            >
+              <option value="">Select Milan tower…</option>
+              {value.tower && !activeMilanTowers.some((t) => t.name === value.tower) && (
+                <option value={value.tower}>{value.tower} (Saved)</option>
+              )}
+              {activeMilanTowers.map((tower) => (
+                <option key={tower.id} value={tower.name}>
+                  {tower.name}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="customer-field-group">
             <label htmlFor={`${idPrefix}-floor`}>Floor *</label>
-            <input
+            <select
               id={`${idPrefix}-floor`}
               className="form-control"
               value={value.floorNo || ''}
+              disabled={!value.tower}
               onChange={(e) => emit({ floorNo: e.target.value })}
-              placeholder="e.g. 5th Floor, 12F"
               required
-              maxLength={20}
-            />
+            >
+              <option value="">
+                {value.tower ? `Select floor for ${value.tower}…` : 'Select a tower first…'}
+              </option>
+              {value.floorNo && !milanFloorOptions.includes(value.floorNo) && (
+                <option value={value.floorNo}>{value.floorNo} (Saved)</option>
+              )}
+              {milanFloorOptions.map((floorOpt) => (
+                <option key={floorOpt} value={floorOpt}>
+                  {floorOpt}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="customer-field-group">
             <label htmlFor={`${idPrefix}-unit`}>Unit Number *</label>
@@ -211,15 +278,47 @@ export default function SmartAddressFields({
           </div>
           <div className="customer-field-group">
             <label htmlFor={`${idPrefix}-building`}>Building / Area *</label>
-            <input
+            <select
               id={`${idPrefix}-building`}
               className="form-control"
               value={value.buildingArea || ''}
-              onChange={(e) => changeAddress({ buildingArea: e.target.value })}
-              placeholder="e.g. Ayala Fairview Terraces, G/F Wing"
+              onChange={(e) => {
+                const nextBuilding = e.target.value;
+                const allowedFloors = nextBuilding ? getFloorsForAyalaBuilding(nextBuilding, locConfig) : [];
+                const keepFloor = value.floorNo && allowedFloors.includes(value.floorNo);
+                changeAddress({ buildingArea: nextBuilding, floorNo: keepFloor ? value.floorNo : '' });
+              }}
               required
-              maxLength={80}
-            />
+            >
+              <option value="">Select Ayala building / area…</option>
+              {value.buildingArea && !activeAyalaBuildings.some((b) => b.name === value.buildingArea) && (
+                <option value={value.buildingArea}>{value.buildingArea} (Saved)</option>
+              )}
+              {activeAyalaBuildings.map((bldg) => (
+                <option key={bldg.id} value={bldg.name}>
+                  {bldg.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="customer-field-group">
+            <label htmlFor={`${idPrefix}-ayala-floor`}>Floor / Level</label>
+            <select
+              id={`${idPrefix}-ayala-floor`}
+              className="form-control"
+              value={value.floorNo || ''}
+              onChange={(e) => emit({ floorNo: e.target.value })}
+            >
+              <option value="">Select floor level (optional)…</option>
+              {value.floorNo && !ayalaFloorOptions.includes(value.floorNo) && (
+                <option value={value.floorNo}>{value.floorNo} (Saved)</option>
+              )}
+              {ayalaFloorOptions.map((floorOpt) => (
+                <option key={floorOpt} value={floorOpt}>
+                  {floorOpt}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="customer-field-group">
             <label htmlFor={`${idPrefix}-shop`}>Unit / Shop *</label>

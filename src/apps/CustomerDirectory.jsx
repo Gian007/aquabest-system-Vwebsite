@@ -16,7 +16,8 @@ import {
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { formatMoney, formatOrderTitle, formatShortTimestamp } from '../data/managerDemo.js';
 import { getCustomerActivityBadge, getEffectiveOrderStatus, isOrderCancelled } from '../utils/orderStatusWorkflow.js';
-import { resolvePhysicalContainerType } from '../services/bottleCustodyService.js';
+import { BOTTLE_UPDATED_EVENT, loadLocalBottleUnits, resolvePhysicalContainerType } from '../services/bottleCustodyService.js';
+import { supabase } from '../services/supabaseClient.js';
 import { formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import ProfileAvatar from '../components/ProfileAvatar.jsx';
 import '../components/unifiedOrderDetailModal.css';
@@ -55,6 +56,7 @@ export default function CustomerDirectory({
   const [statusFilter, setStatusFilter] = useState('all');
   const [selectedKey, setSelectedKey] = useState('');
   const [collectionTasks, setCollectionTasks] = useState(() => loadBottleCollectionTasks());
+  const [bottleUnits, setBottleUnits] = useState([]);
   const [bottleReminders, setBottleReminders] = useState(() => loadBottleReminders());
   const [reminderSubject, setReminderSubject] = useState('');
   const [reminderBody, setReminderBody] = useState('');
@@ -82,6 +84,52 @@ export default function CustomerDirectory({
     return () => {
       active = false;
       unsub();
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let loading = false;
+    let timer;
+    const load = async () => {
+      if (managementDataAdapter.isDemo) {
+        setBottleUnits(loadLocalBottleUnits());
+        return;
+      }
+      if (!supabase) return;
+      const units = [];
+      const pageSize = 500;
+      for (let offset = 0; active; offset += pageSize) {
+        const { data, error } = await supabase.from('bottle_units')
+          .select('id,holder_id,state,product_id,label')
+          .eq('state', 'With Customer')
+          .order('id')
+          .range(offset, offset + pageSize - 1);
+        if (!active || error) return;
+        units.push(...data);
+        if (data.length < pageSize) {
+          setBottleUnits(units);
+          return;
+        }
+      }
+    };
+    const refresh = async () => {
+      if (loading) return;
+      clearTimeout(timer);
+      loading = true;
+      try {
+        await load();
+      } finally {
+        loading = false;
+        if (active) timer = setTimeout(refresh, 15000);
+      }
+    };
+    refresh();
+    window.addEventListener(BOTTLE_UPDATED_EVENT, refresh);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      window.removeEventListener(BOTTLE_UPDATED_EVENT, refresh);
     };
   }, []);
 
@@ -115,7 +163,9 @@ export default function CustomerDirectory({
           orders: [],
           totalSpent: 0,
           unpaidTotal: 0,
-          borrowedCount: 0
+          borrowedCount: 0,
+          pendingBottleCount: 0,
+          pendingBottleIds: new Set()
         });
       }
       const entry = map.get(key);
@@ -159,15 +209,17 @@ export default function CustomerDirectory({
         const isCompletedDelivery = ['Delivered', 'Picked Up', 'Completed'].includes(effStatus);
         if (isCompletedDelivery && o.id) deliveredOrderIds.add(String(o.id));
         if (o.paymentStatus !== 'Paid') entry.unpaidTotal += amt;
-        if (o.ownership === 'lent') {
-          const items = Array.isArray(o.items) && o.items.length ? o.items : [{ sizeId: o.productId || 'purified_round5', quantity: Number(o.quantity) || 1 }];
-          const reusableBorrowed = items.reduce((sum, it) => {
-            const c = resolvePhysicalContainerType(it.containerType || it.sizeId || it.product_id);
-            return sum + (c.reusable ? Math.max(0, Number(it.quantity) || 0) : 0);
-          }, 0);
-          if (reusableBorrowed > 0 && isCompletedDelivery) {
-            entry.orderBorrowedCount = (entry.orderBorrowedCount || 0) + reusableBorrowed;
-          }
+        const items = Array.isArray(o.items) && o.items.length ? o.items : [{ sizeId: o.productId || 'purified_round5', quantity: Number(o.quantity || o.qty) || 1 }];
+        const reusableBorrowed = items.reduce((sum, it) => {
+          if ((it.ownership || o.ownership) !== 'lent') return sum;
+          const c = resolvePhysicalContainerType(it.containerType || it.sizeId || it.product_id);
+          return sum + (c.reusable ? Math.max(0, Number(it.quantity) || 0) : 0);
+        }, 0);
+        if (isCompletedDelivery) {
+          entry.orderBorrowedCount = (entry.orderBorrowedCount || 0) + reusableBorrowed;
+        } else if (reusableBorrowed > 0) {
+          entry.pendingBottleCount += reusableBorrowed;
+          for (const id of o.assignedBottleIds || []) entry.pendingBottleIds.add(id);
         }
       }
     });
@@ -187,28 +239,41 @@ export default function CustomerDirectory({
       }
     });
 
+    const bottleIdsByHolder = new Map();
+    bottleUnits.forEach((unit) => {
+      const holderId = unit.holder_id || unit.holderId;
+      if (!holderId || !unit.id || (unit.state || unit.status) !== 'With Customer') return;
+      const container = resolvePhysicalContainerType(unit.containerType || `${unit.product_id || unit.productId || ''} ${unit.label || ''}`);
+      if (!container.reusable) return;
+      if (!bottleIdsByHolder.has(holderId)) bottleIdsByHolder.set(holderId, new Set());
+      bottleIdsByHolder.get(holderId).add(unit.id);
+    });
+
     return [...map.values()]
       .map((entry) => {
         const rawBorrowed = Math.max(entry.borrowedCount || 0, entry.orderBorrowedCount || 0);
         const verifiedReturned = getCustomerVerifiedReturnedTotal(collectionTasks, entry.name, managementDataAdapter.isDemo ? null : entry.id);
-        const activeBottles = Math.max(0, rawBorrowed - verifiedReturned);
+        // Order loans can also have registered Bottle IDs, so use the larger balance.
+        const borrowedBottleIds = [...(bottleIdsByHolder.get(entry.id) || [])].sort();
+        const activeBottles = Math.max(borrowedBottleIds.length, rawBorrowed - verifiedReturned);
         const activity = getCustomerActivityBadge(entry.orders);
         return {
           ...entry,
           activeBottles,
+          borrowedBottleIds,
           activity,
           isInactive: activity.tone === 'inactive'
         };
       })
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-  }, [customers, orders, lentAssets, collectionTasks]);
+  }, [customers, orders, lentAssets, collectionTasks, bottleUnits]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return profiles.filter((p) => {
       const matchesStatus =
         statusFilter === 'all' ||
-        (statusFilter === 'borrowed' && p.activeBottles > 0) ||
+        (statusFilter === 'borrowed' && (p.activeBottles > 0 || p.pendingBottleCount > 0)) ||
         (statusFilter === 'active' && !p.isInactive) ||
         (statusFilter === 'inactive' && p.isInactive);
       if (!matchesStatus) return false;
@@ -385,6 +450,7 @@ export default function CustomerDirectory({
   };
 
   const totalBorrowed = profiles.reduce((s, p) => s + p.activeBottles, 0);
+  const totalPendingBottles = profiles.reduce((s, p) => s + p.pendingBottleCount, 0);
   const inactiveCount = profiles.filter((p) => p.isInactive).length;
 
   const renderCustomerCard = (p) => {
@@ -395,6 +461,7 @@ export default function CustomerDirectory({
     );
     const activeReminder = !activeCollectTask ? getLatestCustomerReminder(bottleReminders, p.name) : null;
     const showReminderStatus = activeReminder && activeReminder.status !== 'queued' && p.activeBottles > 0;
+    const bottleIds = [...new Set([...p.borrowedBottleIds, ...p.pendingBottleIds])].sort();
     return (
       <article
         className={`mgmt-card ab-cust-card tone-${p.activity.tone}`}
@@ -419,25 +486,23 @@ export default function CustomerDirectory({
           </div>
         </div>
 
-        {/* 100% consistent borrowed-bottle indicator on every card */}
-        <div className="gallon-tag-row" style={{ margin: 0 }}>
-          <span className={'mgmt-pill ' + (p.activeBottles > 0 ? 'warn' : 'ok')} style={{ fontSize: 11 }}>
-            {p.activeBottles > 0 ? `${p.activeBottles} Borrowed` : 'No Borrowed'}
-          </span>
-          {p.gallonLabel && <span className="gallon-tag">{p.gallonLabel}</span>}
-          {activeCollectTask && (
-            <span className="ab-meta-badge is-pay-warn">
-              <FiTruck size={11} aria-hidden="true" /> {activeCollectTask.status} ({activeCollectTask.remainingQty} left)
-            </span>
-          )}
-          {showReminderStatus && (
-            <span className={'mgmt-pill ' + (activeReminder.status === 'confirmed' ? 'ok' : '')} style={{ fontSize: 10.5 }}>
-              {activeReminder.status === 'confirmed' ? 'Confirmed · Ready to Queue' : 'Reminder Sent'}
-            </span>
-          )}
-        </div>
+        {(p.gallonLabel || activeCollectTask || showReminderStatus) && (
+          <div className="gallon-tag-row" style={{ margin: 0 }}>
+            {p.gallonLabel && <span className="gallon-tag">{p.gallonLabel}</span>}
+            {activeCollectTask && (
+              <span className="ab-meta-badge is-pay-warn">
+                <FiTruck size={11} aria-hidden="true" /> {activeCollectTask.status} ({activeCollectTask.remainingQty} left)
+              </span>
+            )}
+            {showReminderStatus && (
+              <span className={'mgmt-pill ' + (activeReminder.status === 'confirmed' ? 'ok' : '')} style={{ fontSize: 10.5 }}>
+                {activeReminder.status === 'confirmed' ? 'Confirmed · Ready to Queue' : 'Reminder Sent'}
+              </span>
+            )}
+          </div>
+        )}
 
-        <div className="ab-cust-metrics">
+        <div className={`ab-cust-metrics${p.activeBottles || p.pendingBottleCount ? ' has-borrowed' : ''}`}>
           <div>
             <small>Orders</small>
             <strong className="tnum">{p.orders.length}</strong>
@@ -452,7 +517,22 @@ export default function CustomerDirectory({
               {p.unpaidTotal > 0 ? formatMoney(p.unpaidTotal) : 'Paid up'}
             </strong>
           </div>
+          {(p.activeBottles > 0 || p.pendingBottleCount > 0) && (
+            <div>
+              <small>Borrowed Bottles</small>
+              {p.activeBottles > 0 && <strong className="tnum">{p.activeBottles}</strong>}
+              {p.pendingBottleCount > 0 && <small>{p.pendingBottleCount} awaiting handoff</small>}
+            </div>
+          )}
         </div>
+
+        {(p.activeBottles > 0 || p.pendingBottleCount > 0) && (
+          <div className="gallon-tag-row" style={{ margin: 0 }} aria-label="Borrowed Bottle IDs">
+            <span className="mgmt-sub">Bottle IDs</span>
+            {bottleIds.map((id) => <span className="gallon-tag" key={id}>{id}</span>)}
+            {bottleIds.length === 0 && <span className="mgmt-sub">Awaiting assignment</span>}
+          </div>
+        )}
 
         <div className="ab-cust-card-foot">
           <span className="mgmt-sub" style={{ overflowWrap: 'anywhere' }}>
@@ -494,6 +574,7 @@ export default function CustomerDirectory({
           <div className="mgmt-stat">
             <div className="mgmt-stat-top"><span>Borrowed Bottles</span><FiPackage size={16} /></div>
             <strong className="tnum">{totalBorrowed}</strong>
+            {totalPendingBottles > 0 && <span className="mgmt-sub">{totalPendingBottles} awaiting handoff</span>}
           </div>
         </div>
 
@@ -595,9 +676,6 @@ export default function CustomerDirectory({
 
             <div className="ab-order-modal-body" style={{ display: 'grid', gap: 14 }}>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-                <span className={'mgmt-pill ' + (selectedProfile.activeBottles > 0 ? 'warn' : 'ok')}>
-                  {selectedProfile.activeBottles > 0 ? `${selectedProfile.activeBottles} Borrowed Bottle(s)` : 'No Borrowed Bottles'}
-                </span>
                 {selectedProfile.phone && (
                   <span className="mgmt-sub" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                     <FiPhone size={12} aria-hidden="true" /> {selectedProfile.phone}
@@ -610,7 +688,7 @@ export default function CustomerDirectory({
                 )}
               </div>
 
-              <div className="ab-cust-metrics">
+              <div className={`ab-cust-metrics${selectedProfile.activeBottles > 0 ? ' has-borrowed' : ''}`}>
                 <div><small>Total Orders</small><strong className="tnum">{selectedProfile.orders.length}</strong></div>
                 <div><small>Total Spent</small><strong className="tnum">{formatMoney(selectedProfile.totalSpent)}</strong></div>
                 <div>
@@ -619,7 +697,45 @@ export default function CustomerDirectory({
                     {selectedProfile.unpaidTotal > 0 ? formatMoney(selectedProfile.unpaidTotal) : 'Paid up'}
                   </strong>
                 </div>
+                {selectedProfile.activeBottles > 0 && (
+                  <div>
+                    <small>Borrowed Bottles</small>
+                    <strong className="tnum">{selectedProfile.activeBottles}</strong>
+                  </div>
+                )}
               </div>
+
+              {selectedProfile.activeBottles > 0 && (
+                <section aria-label="Borrowed Bottle IDs">
+                  <strong>Borrowed Bottle IDs</strong>
+                  {selectedProfile.borrowedBottleIds.length > 0 && (
+                    <div className="gallon-tag-row">
+                      {selectedProfile.borrowedBottleIds.map((id) => (
+                        <span className="gallon-tag" key={id}>{id}</span>
+                      ))}
+                    </div>
+                  )}
+                  {selectedProfile.borrowedBottleIds.length < selectedProfile.activeBottles && (
+                    <p className="mgmt-sub">Bottle IDs are unavailable for {selectedProfile.activeBottles - selectedProfile.borrowedBottleIds.length} of the borrowed bottles.</p>
+                  )}
+                </section>
+              )}
+
+              {selectedProfile.pendingBottleCount > 0 && (
+                <section aria-label="Borrowed bottles awaiting handoff">
+                  <strong>{selectedProfile.pendingBottleCount} awaiting handoff</strong>
+                  {selectedProfile.pendingBottleIds.size > 0 && (
+                    <div className="gallon-tag-row">
+                      {[...selectedProfile.pendingBottleIds].sort().map((id) => (
+                        <span className="gallon-tag" key={id}>{id}</span>
+                      ))}
+                    </div>
+                  )}
+                  {selectedProfile.pendingBottleIds.size < selectedProfile.pendingBottleCount && (
+                    <p className="mgmt-sub">Some Bottle IDs haven’t been assigned yet.</p>
+                  )}
+                </section>
+              )}
 
               {modalFeedback && (
                 <div className="mgmt-notice" role="status" style={{ margin: 0 }}>

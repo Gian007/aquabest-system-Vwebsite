@@ -18,6 +18,17 @@ import {
   DELIVERY_BATCH_MORNING,
   getBatchAvailabilityForDate
 } from '../../utils/deliveryScheduleCutoffs.js';
+import {
+  computeRequiredDownPayment,
+  loadDownPaymentPolicy,
+  loadDownPaymentPolicyRemote,
+  subscribeDownPaymentPolicy
+} from '../../utils/paymentBalance.js';
+import {
+  computeRushOrderFee,
+  isRushCurrentlyAvailable
+} from '../../utils/rushQueuePriority.js';
+import { isDigitalPaymentMethod } from '../../services/paymentConfigService.js';
 
 function describeDeliveryQuoteError(error) {
   const message = String(error?.message || '');
@@ -33,6 +44,7 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
   const [quoteState, setQuoteState] = useState(null);
   const [quoteRetry, setQuoteRetry] = useState(0);
   const [feeConfig, setFeeConfig] = useState(() => loadLocalDeliveryFeeConfig());
+  const [downPaymentPolicy, setDownPaymentPolicy] = useState(() => loadDownPaymentPolicy());
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const delivery = isDelivery(draft.service);
   const details = draft.details;
@@ -122,12 +134,19 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
     loadDeliveryFeeConfig().then((cfg) => {
       if (active && cfg) setFeeConfig(cfg);
     });
+    loadDownPaymentPolicyRemote().then((dp) => {
+      if (active && dp) setDownPaymentPolicy(dp);
+    });
     const unsub = subscribeDeliveryFeeConfig((cfg) => {
       if (active && cfg) setFeeConfig(cfg);
+    });
+    const unsubDp = subscribeDownPaymentPolicy((dp) => {
+      if (active && dp) setDownPaymentPolicy(dp);
     });
     return () => {
       active = false;
       unsub();
+      unsubDp();
     };
   }, []);
 
@@ -170,6 +189,49 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
   const currentQuote = quoteState?.key === quoteKey ? quoteState : null;
   const quoteReady = Number.isInteger(currentQuote?.amount);
   const deliveryFee = useServerQuote ? (quoteReady ? currentQuote.amount / 100 : 0) : delivery ? autoFee.fee : 0;
+  const rushEnabledByAdmin = delivery && Boolean(feeConfig.rush_order_enabled);
+  const rushPausedByManager = rushEnabledByAdmin && Boolean(feeConfig.rush_temporarily_paused);
+  const rushAvailable = delivery && isRushCurrentlyAvailable(feeConfig);
+  const isRushSelected = rushAvailable && Boolean(draft.isRush);
+  const customRefills = draft.ownership === 'own' && Array.isArray(draft.customRefills) ? draft.customRefills : [];
+  const customRefillSubtotal =
+    Math.round(customRefills.reduce((sum, item) => sum + (Number(item.lineTotal) || 0) * 100, 0)) / 100;
+  const productSubtotal =
+    calculateOrderTotal(draft.quantities, draft.ownership, draft.arrangement, 0, products) + customRefillSubtotal;
+  const rushFeeEstimate = computeRushOrderFee({
+    isRush: true,
+    productSubtotal,
+    config: feeConfig
+  });
+  const rushFee = isRushSelected ? rushFeeEstimate : 0;
+  const step2PayableTotal = productSubtotal + (productSubtotal > 0 ? deliveryFee + rushFee : 0);
+  const requiresElectronicOnlineDelivery =
+    delivery && Boolean(downPaymentPolicy.enabled) && !Boolean(downPaymentPolicy.allowZeroDownOnlineDelivery);
+  const paymentOption = delivery
+    ? (draft.paymentOption === 'down_payment' ? 'down_payment' : 'full_online')
+    : (isDigitalPaymentMethod(paymentMethod) ? 'full_online' : 'pay_on_pickup');
+  const computedRequiredDown = computeRequiredDownPayment({
+    totalAmount: step2PayableTotal,
+    isDeliveryOrder: delivery,
+    paymentMethod,
+    policy: downPaymentPolicy
+  });
+  const requiredDownPayment = delivery
+    ? (paymentOption === 'down_payment' ? computedRequiredDown : step2PayableTotal)
+    : 0;
+  const electronicDueNow = delivery
+    ? (paymentOption === 'down_payment' ? computedRequiredDown : step2PayableTotal)
+    : (isDigitalPaymentMethod(paymentMethod) ? step2PayableTotal : 0);
+
+  // Enforce REV-05 standard policy: online delivery requires an electronic channel (GCash/BPI/BDO)
+  useEffect(() => {
+    if (requiresElectronicOnlineDelivery && !isDigitalPaymentMethod(paymentMethod)) {
+      updateDraft({
+        paymentMethod: 'GCash',
+        paymentOption: draft.paymentOption === 'down_payment' ? 'down_payment' : 'full_online'
+      });
+    }
+  }, [requiresElectronicOnlineDelivery, paymentMethod, draft.paymentOption, updateDraft]);
   const setDetail = (key, value) => updateDraft({ details: { ...details, [key]: value } });
 
   const accountPhoneFormatted = formatPhoneE164PH(verifiedPhone) || '';
@@ -205,6 +267,9 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
     blockers.push('Select an available delivery batch (Morning or Afternoon).');
   }
   if (!paymentMethod) blockers.push('Select a payment method.');
+  if (requiresElectronicOnlineDelivery && !isDigitalPaymentMethod(paymentMethod)) {
+    blockers.push('Online delivery requires an electronic payment channel (GCash, BPI, or BDO) for either full payment or the required down payment.');
+  }
 
   const valid = blockers.length === 0;
   const change = (key) => (event) => {
@@ -234,6 +299,12 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
       deliveryFee,
       deliveryDistanceKm: useServerQuote ? currentQuote.distance : autoFee.distanceKm,
       deliveryFeeBreakdown: useServerQuote ? 'Station delivery quote' : autoFee.breakdown,
+      isRush: isRushSelected,
+      rushFee,
+      rushFeePercent: isRushSelected && (feeConfig.rush_order_fee_mode || 'percent') === 'percent' ? Number(feeConfig.rush_order_percent ?? 10) : 0,
+      paymentOption,
+      downPaymentPercent: delivery && paymentOption === 'down_payment' && downPaymentPolicy.mode === 'percent' ? Number(downPaymentPolicy.value || 0) : 0,
+      downPaymentRequired: delivery && paymentOption === 'down_payment' ? computedRequiredDown : 0,
       details: {
         ...details,
         phone: cleanPhone
@@ -457,17 +528,115 @@ export default function OrderDetailsStep2({ draft, updateDraft, onSaveDraft, onB
         <small className="panel-hint">
           Morning batch (9 AM–12 PM, cutoff 11:00 AM) · Afternoon batch (1 PM–5 PM, same-day ordering closes at 7:00 PM). Advance orders for tomorrow morning are always welcome.
         </small>
+
+        {rushEnabledByAdmin && (
+          <div style={{ marginTop: 14, display: 'grid', gap: 8 }}>
+            <span className="ab-schedule-field-label" style={{ fontWeight: 700, fontSize: 13 }}>
+              Order Priority (Standard vs. Rush)
+            </span>
+            {rushPausedByManager && (
+              <div className="order-notice" role="status" style={{ margin: 0 }}>
+                <span>
+                  <strong>Rush Orders Temporarily Unavailable:</strong> {feeConfig.rush_pause_reason || 'Station and rider capacity is currently full. Standard delivery remains open.'}
+                </span>
+              </div>
+            )}
+            <div className="ab-batch-grid" role="radiogroup" aria-label="Order priority selection">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!isRushSelected}
+                className={'ab-batch-option' + (!isRushSelected ? ' is-selected' : '')}
+                onClick={() => updateDraft({ isRush: false, rushFee: 0 })}
+              >
+                <strong>Standard Order</strong>
+                <small>Normal FIFO processing · No rush surcharge</small>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={isRushSelected}
+                disabled={!rushAvailable}
+                className={
+                  'ab-batch-option' +
+                  (isRushSelected ? ' is-selected' : '') +
+                  (!rushAvailable ? ' is-disabled' : '')
+                }
+                onClick={() =>
+                  rushAvailable &&
+                  updateDraft({
+                    isRush: true,
+                    rushFee: rushFeeEstimate
+                  })
+                }
+              >
+                <strong>
+                  Rush Order{' '}
+                  {rushFeeEstimate > 0
+                    ? `(+${formatCustomerMoney(rushFeeEstimate)})`
+                    : '(No extra charge)'}
+                </strong>
+                <small>
+                  {(feeConfig.rush_order_fee_mode || 'percent') === 'percent'
+                    ? `${Number(feeConfig.rush_order_percent ?? 10)}% of product subtotal (excludes delivery fee & bottle deposits). Priority activates after payment verification.`
+                    : `${formatCustomerMoney(rushFeeEstimate)} rush priority fee. Priority activates after payment verification.`}
+                </small>
+              </button>
+            </div>
+            <small className="panel-hint">
+              {feeConfig.rush_order_note || 'Priority queue handling ahead of waiting standard orders (subject to station and rider availability; no guaranteed delivery time).'}
+            </small>
+          </div>
+        )}
       </div>
 
       <div className="order-panel">
-        <h2><FiCreditCard /> Payment method</h2>
-        <p className="panel-hint">
-          Select Cash, GCash, BPI, or BDO. Digital payments open the official station QR &amp; account sheet and record as Pending Verification until confirmed by station management.
-        </p>
+        <h2><FiCreditCard /> Payment method &amp; plan</h2>
+        {delivery && requiresElectronicOnlineDelivery ? (
+          <>
+            <p className="panel-hint">
+              To prevent fake or uncommitted delivery requests, online delivery requires either <strong>Full Electronic Payment</strong> or the{' '}
+              <strong>Required Electronic Down Payment ({downPaymentPolicy.mode === 'percent' ? `${downPaymentPolicy.value}%` : formatCustomerMoney(downPaymentPolicy.value)})</strong>. Zero-down-payment online delivery is not permitted under standard policy.
+            </p>
+            <div className="ab-batch-grid" role="radiogroup" aria-label="Online delivery payment plan" style={{ marginBottom: 12 }}>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={paymentOption === 'full_online'}
+                className={'ab-batch-option' + (paymentOption === 'full_online' ? ' is-selected' : '')}
+                onClick={() => updateDraft({ paymentOption: 'full_online', downPaymentRequired: 0 })}
+              >
+                <strong>Full Electronic Payment</strong>
+                <small className="tnum">Pay full {formatCustomerMoney(step2PayableTotal)} now · ₱0.00 due on delivery</small>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={paymentOption === 'down_payment'}
+                className={'ab-batch-option' + (paymentOption === 'down_payment' ? ' is-selected' : '')}
+                onClick={() => updateDraft({ paymentOption: 'down_payment', downPaymentRequired: computedRequiredDown })}
+              >
+                <strong>
+                  Electronic Down Payment ({downPaymentPolicy.mode === 'percent' ? `${downPaymentPolicy.value}%` : formatCustomerMoney(downPaymentPolicy.value)})
+                </strong>
+                <small className="tnum">
+                  Pay {formatCustomerMoney(computedRequiredDown)} now · {formatCustomerMoney(Math.max(0, step2PayableTotal - computedRequiredDown))} balance on delivery
+                </small>
+              </button>
+            </div>
+          </>
+        ) : (
+          <p className="panel-hint">
+            {delivery
+              ? 'Select your preferred payment method. Electronic payments remain Pending Verification until confirmed by authorized station personnel.'
+              : 'Self-pickup orders allow Pay Upon Pickup at the Milan Residenze station counter or Full Electronic Payment (no delivery down payment required).'}
+          </p>
+        )}
         <PaymentMethodSelector
           value={paymentMethod}
           mode={delivery ? 'delivery' : 'pickup'}
-          amount={calculateOrderTotal(draft.quantities, draft.ownership, draft.arrangement, deliveryFee, products)}
+          allowCash={!requiresElectronicOnlineDelivery}
+          amount={electronicDueNow || step2PayableTotal}
           reference={paymentReference}
           onReferenceChange={(ref) => updateDraft({ paymentReference: ref })}
           onChange={(methodLabel) =>

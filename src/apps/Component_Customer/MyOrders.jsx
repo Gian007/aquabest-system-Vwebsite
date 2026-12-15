@@ -30,6 +30,7 @@ import OrderChatDrawer from '../../components/OrderChatDrawer.jsx';
 import { isDigitalPaymentMethod } from '../../services/paymentConfigService.js';
 import { RequestFinancialReview } from '../../components/FinancialReviewWorkspace.jsx';
 import DigitalReceiptModal from '../../components/DigitalReceiptModal.jsx';
+import { describeCustomRefillItem, isCustomRefillItem } from '../../services/customRefillService.js';
 import './customerCustody.css';
 
 function orderAmountOf(order) {
@@ -41,13 +42,17 @@ function orderAmountOf(order) {
   );
 }
 
-const PROGRESS_STAGES = ['Pending Confirmation', 'Confirmed', 'Preparing', 'Out for Delivery', 'Delivered'];
+const PROGRESS_STAGES = ['Order Received', 'Preparing', 'Ready', 'Out for Delivery', 'Delivered'];
 const CUSTOMER_HISTORY_FILTERS = ['All', 'Refill', 'Pickup', 'Delivery', 'Cancelled'];
 
 const stageIndexOf = (order) => {
   if (Number.isFinite(order.currentStep)) return order.currentStep;
-  const idx = PROGRESS_STAGES.indexOf(order.status);
-  return idx >= 0 ? idx : order.status === 'Completed' || order.status === 'Picked Up' ? 4 : 0;
+  const status = String(order.status || '').trim();
+  if (['Completed', 'Delivered', 'Picked Up'].includes(status)) return 4;
+  if (status === 'Out for Delivery') return 3;
+  if (status === 'Ready' || status === 'Ready for Delivery' || status === 'Ready for Pickup') return 2;
+  if (status === 'Preparing' || status === 'Refilling') return 1;
+  return 0;
 };
 
 const statusToneFor = (order, cancelled) => {
@@ -451,18 +456,31 @@ export default function MyOrders({
             {/* MIDDLE ITEM ROWS — Horizontal Product Thumbnail + Details + Right Price */}
             <div className="ab-shopee-body">
               {items.map((item, idx) => {
-                const prod = resolveDynamicProduct(item.sizeId, products) || bottleOptions.find((v) => v.id === item.sizeId) || resolveProduct(item.sizeId);
+                const isCustom = isCustomRefillItem(item);
+                const customDesc = isCustom ? describeCustomRefillItem(item) : null;
+                const prod = isCustom
+                  ? { waterType: item.waterType || 'Purified Water', sizeLabel: 'Custom', name: customDesc.title }
+                  : resolveDynamicProduct(item.sizeId, products) || bottleOptions.find((v) => v.id === item.sizeId) || resolveProduct(item.sizeId);
                 const lineAmt = Number(item.lineTotal) || calculateLineTotal(item.sizeId, item.quantity, order.ownership || 'own', order.arrangement || 'refill');
                 return (
                   <div className="ab-shopee-item-row" key={`${item.sizeId}-${idx}`}>
                     <div className="ab-shopee-item-main">
                       <ProductVisualBadge product={prod || { id: item.sizeId, name: item.sizeId }} size={52} />
                       <div className="ab-shopee-item-copy">
-                        <strong>{prod?.name || prod?.label || item.sizeId}</strong>
-                        <small>
-                          {ownershipLabelFor(order.ownership)} · {order.service || 'Delivery'} · {formatShortTimestamp(order.createdAt || order.date)}
-                        </small>
-                        <small className="tnum">× {item.quantity}</small>
+                        <strong>{isCustom ? customDesc.title : (prod?.name || prod?.label || item.sizeId)}</strong>
+                        {isCustom ? (
+                          <>
+                            <small>{customDesc.subtitle}</small>
+                            <small className="tnum">{customDesc.capacityLine} · {customDesc.quantityLine} · {customDesc.volumeLine}</small>
+                          </>
+                        ) : (
+                          <>
+                            <small>
+                              {ownershipLabelFor(order.ownership)} · {order.service || 'Delivery'} · {formatShortTimestamp(order.createdAt || order.date)}
+                            </small>
+                            <small className="tnum">× {item.quantity}</small>
+                          </>
+                        )}
                       </div>
                     </div>
                     <strong className="ab-shopee-item-price tnum">{formatCustomerMoney(lineAmt)}</strong>

@@ -138,8 +138,8 @@ export default function OfflineStatusBanner({
   }
 
   // A healthy connection is the normal state, so keep the workspace clear.
-  // Offline, retry, and queued-sync messages above remain visible when needed.
-  if (!lastSyncNote && pendingCount === 0) return null;
+  // Show queued tasks or the completion message outside of active sync.
+  if (syncing || (!lastSyncNote && pendingCount === 0)) return null;
 
   return (
     <div className="ab-connectivity-banner is-online" role="status" aria-live="polite">

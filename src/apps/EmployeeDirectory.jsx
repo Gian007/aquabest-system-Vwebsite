@@ -2,14 +2,22 @@ import { useEffect, useMemo, useState } from 'react';
 import { FiUserPlus, FiUser, FiCheckCircle, FiActivity, FiBriefcase, FiEdit2, FiKey, FiMail, FiPhone, FiShield, FiX } from 'react-icons/fi';
 import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import ProfileAvatar from '../components/ProfileAvatar.jsx';
+import {
+  OPERATIONAL_PERMISSION_META,
+  loadEmployeePermissionsMap,
+  loadLocalEmployeePermissionsMap,
+  normalizePrimaryRole,
+  resolveEmployeePermissions,
+  saveEmployeePermissions
+} from '../services/rbacPermissionsService.js';
 
 const emptyEmployee = { lastName: '', firstName: '', email: '', phone: '', role: 'staff' };
-const roleLabel = (role) => role === 'owner' ? 'Owner / Admin' : role === 'manager' ? 'Manager' : 'Staff / Operations';
+const roleLabel = (role) => role === 'owner' ? 'Admin' : role === 'manager' ? 'Manager' : 'Staff (Operations & Delivery)';
 const isEmployeeActive = (employee) => typeof employee.active === 'boolean'
   ? employee.active
   : employee.status === 'active' || employee.status === 'Active';
 
-export default function EmployeeDirectory({ initialEmployees = [], orders = [], onEvent, onRefresh }) {
+export default function EmployeeDirectory({ initialEmployees = [], orders = [], currentActorId = '', actorName = 'Admin', onEvent, onRefresh }) {
   const [people, setPeople] = useState(initialEmployees);
   const [selected, setSelected] = useState(null);
   const [adding, setAdding] = useState(false);
@@ -19,8 +27,19 @@ export default function EmployeeDirectory({ initialEmployees = [], orders = [], 
   const [resetEmail, setResetEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [permMap, setPermMap] = useState(() => loadLocalEmployeePermissionsMap());
+  const [permFeedback, setPermFeedback] = useState('');
 
   useEffect(() => setPeople(Array.isArray(initialEmployees) ? initialEmployees : []), [initialEmployees]);
+  useEffect(() => {
+    let active = true;
+    loadEmployeePermissionsMap().then((loaded) => {
+      if (active && loaded) setPermMap(loaded);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const picked = people.find((employee) => employee.id === selected);
   const assigned = useMemo(() => orders.filter((order) => order.assigned === picked?.name), [orders, picked?.name]);
@@ -132,9 +151,9 @@ export default function EmployeeDirectory({ initialEmployees = [], orders = [], 
         <div className="mgmt-field">
           <label htmlFor="employee-role">Role</label>
           <select id="employee-role" value={draft.role} onChange={(event) => setDraft((value) => ({ ...value, role: event.target.value }))}>
-            <option value="staff">Staff / Operations</option>
+            <option value="staff">Staff (Operations &amp; Delivery)</option>
             <option value="manager">Manager</option>
-            <option value="owner">Owner / Admin</option>
+            <option value="owner">Admin</option>
           </select>
         </div>
       </div>
@@ -205,10 +224,86 @@ export default function EmployeeDirectory({ initialEmployees = [], orders = [], 
           ) : (
             <p className="mgmt-sub" style={{ marginTop: 14 }}>
               {picked.role === 'owner'
-                ? 'Full station ownership access: analytics, financial verification, team access, product catalog, and system settings.'
-                : 'Station supervision access: operations oversight, order verification, cash remittance, staff monitoring, and sales reporting.'}
+                ? 'Admin monitoring & configuration access: performance monitoring, sales reports, bottle/order/delivery oversight, accounts & permissions, policies, products, locations, and audit logs. Admin cannot directly operate POS or execute routine fulfillment.'
+                : 'Manager supervision access: daily operations queue, task assignment, exception handling, payment verification, inventory/remittance supervision. POS access requires explicit can_pos permission below.'}
             </p>
           )}
+
+          {/* Granular Operational Permissions (REV-01) */}
+          <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--a-line, #e2eaf5)' }}>
+            <strong style={{ display: 'block', fontSize: 13.5, marginBottom: 6 }}>
+              Operational Permissions ({roleLabel(picked.role)})
+            </strong>
+            {normalizePrimaryRole(picked.role) === 'owner' ? (
+              <p className="mgmt-sub" style={{ margin: 0 }}>
+                Admin accounts are strictly monitoring and configuration accounts. Operational POS, preparation, delivery, and payment collection permissions cannot be assigned to Admin. Use a separate Staff or Manager account for operational duties.
+              </p>
+            ) : (() => {
+              const targetRole = normalizePrimaryRole(picked.role);
+              const effectivePerms = resolveEmployeePermissions({
+                role: targetRole,
+                employeeId: picked.id,
+                userId: picked.userId || picked.user_id,
+                email: picked.email,
+                explicitPermissions: picked.permissions,
+                permissionsMap: permMap
+              });
+              const applicableMeta = OPERATIONAL_PERMISSION_META.filter((m) => m.applicableRoles.includes(targetRole));
+              return (
+                <div style={{ display: 'grid', gap: 8 }}>
+                  {applicableMeta.map((meta) => {
+                    const checked = Boolean(effectivePerms[meta.key]);
+                    return (
+                      <label
+                        key={meta.key}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                          padding: '8px 10px',
+                          borderRadius: 10,
+                          border: '1px solid var(--a-line, rgba(16,42,92,0.14))',
+                          cursor: busy ? 'not-allowed' : 'pointer'
+                        }}
+                      >
+                        <span>
+                          <strong style={{ display: 'block', fontSize: 13 }}>{meta.label}</strong>
+                          <small className="mgmt-sub">{meta.description}</small>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={busy}
+                          onChange={async (e) => {
+                            const nextPerms = { ...effectivePerms, [meta.key]: e.target.checked };
+                            setBusy(true);
+                            setError('');
+                            setPermFeedback('');
+                            try {
+                              const res = await saveEmployeePermissions(picked, nextPerms, {
+                                actorName,
+                                actorId: currentActorId
+                              });
+                              setPermMap(loadLocalEmployeePermissionsMap());
+                              const msg = `${displayName}: ${meta.label} ${e.target.checked ? 'enabled' : 'disabled'}${res.persistedToSupabase ? ' (saved to Supabase)' : ' (saved locally)'}.`;
+                              setPermFeedback(msg);
+                              onEvent?.(msg);
+                            } catch (err) {
+                              setError(err?.message || 'Could not update operational permission.');
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                        />
+                      </label>
+                    );
+                  })}
+                  {permFeedback && <p className="mgmt-notice" role="status" style={{ margin: 0 }}>{permFeedback}</p>}
+                </div>
+              );
+            })()}
+          </div>
 
           <div className="owner-actions" style={{ marginTop: 14 }}>
             {picked.role !== 'owner' && active && (
@@ -248,9 +343,9 @@ export default function EmployeeDirectory({ initialEmployees = [], orders = [], 
                   disabled={busy}
                   onChange={(event) => updateEmployee(picked.id, { role: event.target.value }, `Employee ${displayName} role updated to ${roleLabel(event.target.value)}.`)}
                 >
-                  <option value="owner">Owner / Admin</option>
+                  <option value="owner">Admin (Monitoring &amp; Configuration)</option>
                   <option value="manager">Manager</option>
-                  <option value="staff">Staff / Operations</option>
+                  <option value="staff">Staff (Operations &amp; Delivery)</option>
                 </select>
               </div>
             </div>

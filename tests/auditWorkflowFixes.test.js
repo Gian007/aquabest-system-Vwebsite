@@ -277,9 +277,9 @@ test('High-value (> ₱300/₱350/₱400) & anti-spam gate holds flagged orders 
     rapid_order_max_count: 2
   };
 
-  // Normal ₱180 order proceeds without manager hold
+  // A low-value electronic payment proceeds without a manager hold.
   const normalGate = evaluateOrderVerificationGate(
-    { source: 'Online', service: 'Delivery', customerId: 'c1', totalAmount: 180, items: [{ sizeId: 'purified_round5', quantity: 4 }] },
+    { source: 'Online', service: 'Delivery', customerId: 'c1', paymentMethod: 'GCash', totalAmount: 180, items: [{ sizeId: 'purified_round5', quantity: 4 }] },
     [],
     rules,
     now
@@ -311,7 +311,7 @@ test('High-value (> ₱300/₱350/₱400) & anti-spam gate holds flagged orders 
     { id: 'AB-111112', customerId: 'c2', status: 'Confirmed', created_at: '2026-12-10T09:57:00+08:00' }
   ];
   const spamGate = evaluateOrderVerificationGate(
-    { source: 'Online', service: 'Delivery', customerId: 'c2', totalAmount: 90, items: [{ sizeId: 'purified_round5', quantity: 2 }] },
+    { source: 'Online', service: 'Delivery', customerId: 'c2', paymentMethod: 'GCash', totalAmount: 90, items: [{ sizeId: 'purified_round5', quantity: 2 }] },
     recentOrders,
     rules,
     now

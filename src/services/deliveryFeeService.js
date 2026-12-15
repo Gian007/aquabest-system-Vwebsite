@@ -19,7 +19,15 @@ export const DEFAULT_DELIVERY_FEE_CONFIG = Object.freeze({
   free_delivery_radius_km: 1.5,
   delivery_fee_mode: 'per_km', // 'per_km' | 'flat'
   delivery_rate_per_km: 10,
-  delivery_flat_fee: 20
+  delivery_flat_fee: 20,
+  rush_order_enabled: true,
+  rush_order_fee_mode: 'percent', // 'percent' | 'fixed'
+  rush_order_percent: 10, // Initial proposed 10% of product subtotal (excluding delivery fees & bottle deposits)
+  rush_order_fee: 0,
+  rush_temporarily_paused: false, // Controlled by Manager during peak operational capacity
+  rush_pause_reason: '',
+  rush_paused_by: '',
+  rush_order_note: 'Priority queue handling ahead of waiting standard orders (subject to current station and rider availability; no guaranteed delivery time).'
 });
 
 const IMMEDIATE_FREE_ZONE_PATTERN = /\b(milan\s+residenze|trees\s+residences|ayala\s+fairview|fairview\s+terraces)\b/i;
@@ -50,12 +58,36 @@ export function normalizeDeliveryFeeConfig(raw = {}) {
   const rawFlat = Number(src.delivery_flat_fee ?? src.flatFee ?? DEFAULT_DELIVERY_FEE_CONFIG.delivery_flat_fee);
   const flatFee = Number.isFinite(rawFlat) && rawFlat >= 0 ? Math.min(1000, Number(rawFlat.toFixed(2))) : DEFAULT_DELIVERY_FEE_CONFIG.delivery_flat_fee;
 
+  const rushEnabled = src.rush_order_enabled !== undefined
+    ? Boolean(src.rush_order_enabled)
+    : src.rushOrderEnabled !== undefined
+      ? Boolean(src.rushOrderEnabled)
+      : DEFAULT_DELIVERY_FEE_CONFIG.rush_order_enabled;
+  const rawRushMode = String(src.rush_order_fee_mode ?? src.rushOrderFeeMode ?? DEFAULT_DELIVERY_FEE_CONFIG.rush_order_fee_mode).trim().toLowerCase();
+  const rushFeeMode = rawRushMode === 'fixed' ? 'fixed' : 'percent';
+  const rawRushPercent = Number(src.rush_order_percent ?? src.rushOrderPercent ?? DEFAULT_DELIVERY_FEE_CONFIG.rush_order_percent);
+  const rushPercent = Number.isFinite(rawRushPercent) && rawRushPercent >= 0 ? Math.min(100, Number(rawRushPercent.toFixed(2))) : DEFAULT_DELIVERY_FEE_CONFIG.rush_order_percent;
+  const rawRushFee = Number(src.rush_order_fee ?? src.rushOrderFee ?? DEFAULT_DELIVERY_FEE_CONFIG.rush_order_fee);
+  const rushFee = Number.isFinite(rawRushFee) && rawRushFee >= 0 ? Math.min(1000, Number(rawRushFee.toFixed(2))) : 0;
+  const rushPaused = Boolean(src.rush_temporarily_paused ?? src.rushTemporarilyPaused ?? false);
+  const rushPauseReason = String(src.rush_pause_reason ?? src.rushPauseReason ?? '').trim().slice(0, 180);
+  const rushPausedBy = String(src.rush_paused_by ?? src.rushPausedBy ?? '').trim().slice(0, 80);
+  const rushNote = String(src.rush_order_note ?? src.rushOrderNote ?? DEFAULT_DELIVERY_FEE_CONFIG.rush_order_note).trim().slice(0, 240) || DEFAULT_DELIVERY_FEE_CONFIG.rush_order_note;
+
   return {
     delivery_fee_enabled: enabled,
     free_delivery_radius_km: freeRadiusKm,
     delivery_fee_mode: mode,
     delivery_rate_per_km: ratePerKm,
     delivery_flat_fee: flatFee,
+    rush_order_enabled: rushEnabled,
+    rush_order_fee_mode: rushFeeMode,
+    rush_order_percent: rushPercent,
+    rush_order_fee: rushFee,
+    rush_temporarily_paused: rushPaused,
+    rush_pause_reason: rushPauseReason,
+    rush_paused_by: rushPausedBy,
+    rush_order_note: rushNote,
     ...(src.max_service_radius_km != null && String(src.max_service_radius_km).trim() !== ''
       ? { max_service_radius_km: Number(src.max_service_radius_km) } : {})
   };
@@ -110,7 +142,7 @@ export async function loadDeliveryFeeConfig({ storage } = {}) {
   }
 }
 
-export async function saveDeliveryFeeConfig(config, { actorName = 'Owner / Super Admin', storage } = {}) {
+export async function saveDeliveryFeeConfig(config, { actorName = 'Admin', storage } = {}) {
   const normalized = normalizeDeliveryFeeConfig(config);
   let persistedToSupabase = false;
   if (supabaseConfigured && supabase) {
@@ -147,6 +179,56 @@ export async function saveDeliveryFeeConfig(config, { actorName = 'Owner / Super
   }
 
   return { config: normalized, persistedToSupabase };
+}
+
+/**
+ * Manager operational control (REV-04): allows Manager to temporarily pause or resume
+ * Rush Order availability during high load without modifying Admin's pricing policy.
+ */
+export async function setManagerRushAvailability(
+  paused,
+  { reason = '', actorName = 'Manager', storage } = {}
+) {
+  const current = loadLocalDeliveryFeeConfig({ storage });
+  const updated = normalizeDeliveryFeeConfig({
+    ...current,
+    rush_temporarily_paused: Boolean(paused),
+    rush_pause_reason: paused ? String(reason || 'Temporarily paused due to high station/rider load.').trim().slice(0, 180) : '',
+    rush_paused_by: paused ? String(actorName || 'Manager').trim().slice(0, 80) : ''
+  });
+
+  let persistedToSupabase = false;
+  if (supabaseConfigured && supabase) {
+    try {
+      const { data, error } = await supabase.rpc('set_manager_rush_availability', {
+        p_paused: updated.rush_temporarily_paused,
+        p_reason: updated.rush_pause_reason
+      });
+      if (!error && data) persistedToSupabase = true;
+    } catch {
+      // Pending migration — local override remains active until DB RPC is installed
+    }
+  }
+
+  saveLocalDeliveryFeeConfig(updated, { storage });
+  try {
+    await recordAuditEvent({
+      category: 'Operations',
+      action: paused ? 'manager_pause_rush_orders' : 'manager_resume_rush_orders',
+      entityType: 'business_settings',
+      entityId: DELIVERY_FEE_SETTINGS_KEY,
+      description: paused
+        ? `Manager temporarily paused Rush Orders (${updated.rush_pause_reason})`
+        : 'Manager resumed Rush Order availability',
+      actorName,
+      actorRole: 'manager',
+      details: { paused: updated.rush_temporarily_paused, reason: updated.rush_pause_reason }
+    });
+  } catch {
+    // Non-blocking audit
+  }
+
+  return { config: updated, persistedToSupabase };
 }
 
 export function subscribeDeliveryFeeConfig(onChange) {
