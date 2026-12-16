@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  FiActivity, FiAlertTriangle, FiBell, FiCamera, FiCheck, FiCheckCircle, FiChevronDown, FiChevronRight, FiChevronsLeft, FiChevronsRight, FiClipboard,
-  FiDroplet, FiHome, FiLogOut, FiMapPin, FiSearch, FiShoppingCart, FiTruck, FiX,
+  FiActivity, FiAlertTriangle, FiBell, FiCalendar, FiCamera, FiCheck, FiCheckCircle, FiChevronDown, FiChevronRight, FiChevronsLeft, FiChevronsRight, FiClipboard,
+  FiDroplet, FiHome, FiLogOut, FiMapPin, FiSearch, FiShield, FiShoppingCart, FiTruck, FiX,
   FiSettings, FiMenu, FiArrowLeft, FiArrowUp, FiArrowDown, FiPlus, FiPackage, FiArrowRight,
   FiTarget, FiFilter, FiTrash2, FiList, FiCheckSquare, FiUsers, FiRefreshCw, FiXCircle, FiFileText, FiMessageSquare
 } from 'react-icons/fi';
@@ -28,6 +28,7 @@ import CustomerCancellationRequests from '../components/CustomerCancellationRequ
 import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
 import CustomerDirectory from './CustomerDirectory.jsx';
 import BottleHandoverPanel from '../components/BottleHandoverPanel.jsx';
+import OrderApprovalModal from '../components/OrderApprovalModal.jsx';
 import { clearOfflineOutboxOnLogout } from '../services/offlineOutbox.js';
 import { saveLocalProof, getLocalProof } from './staffProofStorage.js';
 import { AQUABEST_PRODUCTS, INITIAL_LENT_ASSETS, formatMoney, formatOrderTitle, formatShortTimestamp, resolveProduct } from '../data/managerDemo.js';
@@ -59,8 +60,10 @@ import {
 } from '../services/bottleCustodyService.js';
 import { formatShortBottleId, formatShortOrderId } from '../utils/shortIds.js';
 import {
+  ORDER_VERIFICATION_EVENT,
   extractVerificationReasons,
-  isOrderPendingManagerVerification
+  isOrderPendingManagerVerification,
+  reviewFlaggedOrderVerification
 } from '../services/orderVerificationService.js';
 import {
   AUTO_CANCEL_ACTOR,
@@ -285,10 +288,12 @@ const labels = {
 const now = () => new Date().toLocaleString('en-PH');
 const localToday = () => new Date().toLocaleDateString('en-CA');
 const completedDateOf = (order) => {
-  const value = order.completedAtISO || order.completed_at || order.cancelledAt || order.createdAtISO || order.created_at || order.date || '';
+  const value = order.completedAtISO || order.completed_at || order.cancelledAt || order.business_date || order.date || order.createdAtISO || order.created_at || '';
   if (!value) return '';
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? String(value).slice(0, 10) : parsed.toLocaleDateString('en-CA');
+  const str = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  const parsed = new Date(str);
+  return Number.isNaN(parsed.getTime()) ? str.slice(0, 10) : parsed.toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
 };
 
 export default function StaffOperations({ onLogout, onSessionUpdate, staffSession }) {
@@ -326,6 +331,9 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
   const [taskFilter, setTaskFilter] = useState('all');
   const [historyFilter, setHistoryFilter] = useState('All');
   const [historyDate, setHistoryDate] = useState('');
+  const [historyDateOpen, setHistoryDateOpen] = useState(false);
+  const [approvalOrder, setApprovalOrder] = useState(null);
+  const [claimingApprovalId, setClaimingApprovalId] = useState('');
   const [myActivityEvents, setMyActivityEvents] = useState([]);
   const [myActivityLoading, setMyActivityLoading] = useState(false);
   const [myActivityError, setMyActivityError] = useState('');
@@ -557,7 +565,8 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
               customer: o.customer,
               gallonLabel: o.gallonLabel || '',
               source: o.source,
-              service: isWalkIn ? 'Walk-in' : isPickup ? 'Pickup' : 'Delivery',
+              // Preserve authoritative fulfillment service type (especially 'Collect & Return (Same Bottles)')
+              service: o.service || (isWalkIn ? 'Walk-in' : isPickup ? 'Pickup' : 'Delivery'),
               collectionRequired,
               collectedQty: o.actualEmptiesCollected ?? existing?.collectedQty,
               items: o.items || [],
@@ -578,7 +587,15 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
               bottleChanges: Array.isArray(o.bottleChanges) ? o.bottleChanges : (existing?.bottleChanges || []),
               requiresManagerVerification: Boolean(o.requiresManagerVerification),
               managerVerificationStatus: o.managerVerificationStatus || '',
+              manager_verification_status: o.managerVerificationStatus || '',
               managerVerificationReasons: Array.isArray(o.managerVerificationReasons) ? o.managerVerificationReasons : [],
+              managerVerifiedBy: o.managerVerifiedBy || '',
+              managerVerifiedAt: o.managerVerifiedAt || null,
+              verificationClaimedBy: o.verificationClaimedBy || null,
+              verificationClaimedByName: o.verificationClaimedByName || '',
+              verificationClaimedAt: o.verificationClaimedAt || null,
+              carriedOverAt: o.carriedOverAt || null,
+              carriedOverDays: Number(o.carriedOverDays || 0),
               cancelReason: o.cancelReason || existing?.cancelReason || '',
               cancelledBy: o.cancelledBy || existing?.cancelledBy || '',
               cancelledAt: o.cancelledAt || existing?.cancelledAt || null,
@@ -593,9 +610,11 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
               rescheduleRequestedDate: o.rescheduleRequestedDate || '',
               paymentMethod: o.paymentMethod || 'Cash',
               paymentStatus: o.paymentStatus || 'Unpaid',
+              payment_status: o.paymentStatus || 'Unpaid',
               paymentOption: o.paymentOption || existing?.paymentOption || '',
-              amountPaid: o.amountPaid ?? existing?.amountPaid ?? 0,
-              remainingBalance: o.remainingBalance ?? existing?.remainingBalance ?? o.amount,
+              // NEVER replace missing authoritative amountPaid with misleading 0
+              amountPaid: o.amountPaid ?? existing?.amountPaid ?? null,
+              remainingBalance: o.remainingBalance ?? existing?.remainingBalance ?? null,
               downPaymentRequired: o.downPaymentRequired ?? existing?.downPaymentRequired ?? 0,
               paymentAccountSnapshot: o.paymentAccountSnapshot || existing?.paymentAccountSnapshot || null,
               paymentReferenceReview: o.paymentReferenceReview || '',
@@ -621,11 +640,13 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     };
     syncFromApi();
     window.addEventListener('focus', syncFromApi);
+    window.addEventListener(ORDER_VERIFICATION_EVENT, syncFromApi);
     const pollId = setInterval(() => {
       if (document.visibilityState === 'visible') syncFromApi();
     }, 5000);
     return () => {
       window.removeEventListener('focus', syncFromApi);
+      window.removeEventListener(ORDER_VERIFICATION_EVENT, syncFromApi);
       clearInterval(pollId);
     };
   }, [isApiMode, currentStaffId, currentUserId, staffSession?.employeeId]);
@@ -1035,29 +1056,33 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     return false;
   };
 
+  const isClosedHistoryOrder = (o) =>
+    ['delivered', 'picked', 'walkin_completed'].includes(o.stage) || isOrderCancelled(o);
+
   const completedStaff = useMemo(
     () =>
       consolidateOrderHistory(
-        orders.filter(
-          (o) =>
-            isOwnedByCurrentStaff(o) &&
-            (['delivered', 'picked', 'walkin_completed', 'failed'].includes(o.stage) || isOrderCancelled(o))
-        )
+        orders.filter((o) => isOwnedByCurrentStaff(o) && isClosedHistoryOrder(o))
       ),
     [orders, currentStaffId, currentUserId, staffSession?.employeeId, staffSession?.label]
   );
+  // Active assigned tasks ONLY (includes failed non-cancelled visits needing redelivery/attention,
+  // excludes closed/cancelled/manager_review and unassigned ready/pickup orders).
   const mine = orders.filter(
     (o) =>
       !isOrderCancelled(o) &&
+      !isClosedHistoryOrder(o) &&
+      o.stage !== 'manager_review' &&
       (o.claimedBy === currentStaffId ||
         (staffSession?.employeeId && o.assignedEmployeeId && String(o.assignedEmployeeId) === String(staffSession.employeeId)) ||
         (currentUserId && o.assignedUserId && String(o.assignedUserId) === String(currentUserId))) &&
-      ['collectionClaimed', 'collectionTransit', 'refilling', 'delivery', 'out', 'ready', 'pickup'].includes(o.stage)
+      ['collectionClaimed', 'collectionTransit', 'refilling', 'delivery', 'out', 'failed'].includes(o.stage)
   );
-  const heldForManager = orders.filter((o) => !isOrderCancelled(o) && (o.stage === 'manager_review' || isOrderPendingManagerVerification(o)));
+  const heldForManager = orders.filter(
+    (o) => !isOrderCancelled(o) && !isClosedHistoryOrder(o) && (o.stage === 'manager_review' || isOrderPendingManagerVerification(o))
+  );
   const needsPaymentReview = orders.filter((o) => {
-    if (isOrderCancelled(o) || o.stage === 'manager_review' || isOrderPendingManagerVerification(o)) return false;
-    if (['delivered', 'picked', 'walkin_completed', 'failed'].includes(o.stage)) return false;
+    if (isOrderCancelled(o) || isClosedHistoryOrder(o) || o.stage === 'manager_review' || isOrderPendingManagerVerification(o)) return false;
     const gate = isOrderEligibleForFulfillment(o);
     return gate.gateType === 'payment_unverified' || gate.gateType === 'payment_correction_required';
   });
@@ -1068,6 +1093,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
   const pickup = orders.filter((o) => o.stage === 'pickup' && isFulfillmentEligible(o));
   const count = {
     all: collection.length + pending.length + ready.length + pickup.length,
+    forApproval: heldForManager.length,
     assigned: mine.length,
     paymentReview: needsPaymentReview.length,
     collection: collection.length,
@@ -1648,14 +1674,80 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     }
   };
 
+  const handleClaimAndReviewOrder = async (order) => {
+    if (!online) {
+      setNotice('Offline Mode — Order approval requires an active server connection.');
+      return;
+    }
+    if (!order?.id || claimingApprovalId) return;
+    setClaimingApprovalId(order.id);
+    try {
+      const res = await managementDataAdapter.claimOrderVerification?.(order.id, {
+        employeeId: staffSession?.employeeId || currentStaffId,
+        employeeName: staffDisplayName,
+        role: 'staff'
+      });
+      const updated = res?.order ? { ...order, ...res.order } : {
+        ...order,
+        verificationClaimedBy: staffSession?.employeeId || currentStaffId,
+        verificationClaimedByName: staffDisplayName,
+        verificationClaimedAt: new Date().toISOString()
+      };
+      setOrders((prev) => prev.map((item) => (item.id === order.id ? { ...item, ...updated } : item)));
+      setApprovalOrder(updated);
+    } catch (err) {
+      setNotice(formatUserFacingSupabaseError(err, 'claim-order-verification'));
+    } finally {
+      setClaimingApprovalId('');
+    }
+  };
+
+  const handleSubmitOrderApprovalDecision = async (order, decision, reason) => {
+    if ((decision === 'approve' || decision === 'reject') && !staffPermissions.can_approve_orders) {
+      throw new Error('Your Staff account does not have delegated order-approval permission. Escalate to Manager instead.');
+    }
+    const res = await reviewFlaggedOrderVerification({
+      order,
+      decision,
+      reason,
+      actorName: staffDisplayName,
+      actorRole: 'staff',
+      isDemo: !isApiMode,
+      updateOrderFn: (id, patch) => managementDataAdapter.updateOrder(id, patch)
+    });
+    const nextOrder = res?.order ? { ...order, ...res.order } : order;
+    const isCollectReturn = String(nextOrder.service || '') === 'Collect & Return (Same Bottles)' || Boolean(order.collectionRequired);
+    const nextStage =
+      decision === 'reject'
+        ? 'failed'
+        : decision === 'escalate'
+          ? 'manager_review'
+          : isCollectReturn && !(Number(nextOrder.actualEmptiesCollected) > 0)
+            ? 'collection'
+            : 'pending';
+    update(
+      [order.id],
+      {
+        status: decision === 'reject' ? 'Cancelled' : decision === 'approve' ? (nextOrder.status || 'Confirmed') : order.status,
+        managerVerificationStatus: decision === 'approve' ? 'approved' : decision === 'reject' ? 'rejected' : 'pending',
+        manager_verification_status: decision === 'approve' ? 'approved' : decision === 'reject' ? 'rejected' : 'pending',
+        verificationClaimedBy: null,
+        verificationClaimedByName: '',
+        verificationClaimedAt: null,
+        stage: nextStage
+      },
+      decision === 'approve'
+        ? `Approved ${formatOrderTitle(order.customer, order.id)} — released automatically when payment requirements are met.`
+        : decision === 'escalate'
+          ? `Escalated ${formatOrderTitle(order.customer, order.id)} to Manager for approval.`
+          : `Rejected ${formatOrderTitle(order.customer, order.id)} (${reason}).`
+    );
+  };
+
   const historyConsolidated = useMemo(
     () =>
       consolidateOrderHistory(
-        orders.filter(
-          (o) =>
-            isOwnedByCurrentStaff(o) &&
-            (['delivered', 'picked', 'walkin_completed', 'failed'].includes(o.stage) || isOrderCancelled(o))
-        )
+        orders.filter((o) => isOwnedByCurrentStaff(o) && isClosedHistoryOrder(o))
       ),
     [orders, currentStaffId, currentUserId, staffSession?.employeeId, staffSession?.label]
   );
@@ -1670,24 +1762,26 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
             ? ['collectionClaimed', 'collectionTransit'].includes(o.stage)
             : taskFilter === 'refill'
               ? o.stage === 'refilling'
-              : ['delivery', 'out'].includes(o.stage)
+              : ['delivery', 'out', 'failed'].includes(o.stage)
       )
       : page === 'history'
         ? historyConsolidated.filter((o) => matchesHistoryProcessFilter(o, historyFilter) && (!historyDate || completedDateOf(o) === historyDate))
         : page === 'queue'
           ? tab === 'all'
             ? [...collection, ...pending, ...ready, ...pickup]
-            : tab === 'assigned'
-              ? mine
-              : tab === 'payment_review'
-                ? needsPaymentReview
-                : tab === 'collection'
-                  ? collection
-                  : tab === 'refill'
-                    ? pending
-                    : tab === 'delivery'
-                      ? ready
-                      : pickup
+            : tab === 'for_approval'
+              ? heldForManager
+              : tab === 'assigned'
+                ? mine
+                : tab === 'payment_review'
+                  ? needsPaymentReview
+                  : tab === 'collection'
+                    ? collection
+                    : tab === 'refill'
+                      ? pending
+                      : tab === 'delivery'
+                        ? ready
+                        : pickup
           : [];
 
   const stageGroup = (o) =>
@@ -1793,8 +1887,11 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     ]
     : [
       { id: 'all', label: 'Available', count: count.all, icon: FiClipboard },
-      { id: 'assigned', label: 'Assigned to Me', count: count.assigned, icon: FiCheckSquare },
+      ...((count.forApproval > 0 || staffPermissions.can_approve_orders)
+        ? [{ id: 'for_approval', label: 'For Approval', count: count.forApproval, icon: FiShield }]
+        : []),
       ...(count.paymentReview > 0 ? [{ id: 'payment_review', label: 'Needs Payment Review', count: count.paymentReview, icon: FiAlertTriangle }] : []),
+      { id: 'assigned', label: 'My Tasks', count: count.assigned, icon: FiCheckSquare },
       { id: 'collection', label: 'Collection', count: count.collection, icon: FiPackage },
       { id: 'refill', label: 'Preparation', count: count.refill, icon: FiDroplet },
       { id: 'delivery', label: 'Delivery', count: count.delivery, icon: FiTruck },
@@ -2264,7 +2361,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
               {page === 'queue' && (
                 <CustomerCancellationRequests orders={orders} onReview={reviewCustomerCancellation} />
               )}
-              {page === 'queue' && heldForManager.length > 0 && (
+              {page === 'queue' && heldForManager.length > 0 && tab !== 'for_approval' && (
                 <div
                   className="staffapp-sheet-info"
                   role="status"
@@ -2280,8 +2377,11 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                   }}
                 >
                   <span>
-                    <strong>{heldForManager.length} order{heldForManager.length === 1 ? '' : 's'} held in Pending Manager Verification</strong> (high-value / anti-spam check) — excluded from active preparation and dispatch until approved by Manager/Admin.
+                    <strong>{heldForManager.length} order{heldForManager.length === 1 ? '' : 's'} awaiting approval</strong> (high-value / anti-spam check) — review or escalate in For Approval.
                   </span>
+                  <button type="button" className="staffapp-secondary" onClick={() => chooseCategory('for_approval')}>
+                    <FiShield aria-hidden="true" /> Open For Approval ({heldForManager.length})
+                  </button>
                 </div>
               )}
               {(page === 'queue' || page === 'tasks') && (
@@ -2332,11 +2432,44 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                         </button>
                       );
                     })}
-                    <label className="ab-history-date-filter">
-                      <span>Completed date</span>
-                      <input type="date" value={historyDate} onChange={(event) => setHistoryDate(event.target.value)} aria-label="Show completed history for date" />
-                    </label>
-                    {historyDate && <button type="button" className="ab-history-chip" onClick={() => setHistoryDate('')}>All dates</button>}
+                    <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <button
+                        type="button"
+                        className={'ab-history-chip' + (historyDate ? ' is-active' : '')}
+                        aria-expanded={historyDateOpen}
+                        onClick={() => setHistoryDateOpen((v) => !v)}
+                      >
+                        <FiCalendar size={13} aria-hidden="true" /> {historyDate || 'Filter Date'}
+                      </button>
+                      {historyDate && (
+                        <button
+                          type="button"
+                          className="ab-history-chip"
+                          onClick={() => {
+                            setHistoryDate('');
+                            setHistoryDateOpen(false);
+                          }}
+                        >
+                          All dates
+                        </button>
+                      )}
+                      {historyDateOpen && (
+                        <div className="staffapp-panel" style={{ position: 'absolute', top: '110%', left: 0, zIndex: 20, padding: '8px 10px', minWidth: 210 }}>
+                          <label className="ab-history-date-filter" style={{ margin: 0 }}>
+                            <span>Completed date</span>
+                            <input
+                              type="date"
+                              value={historyDate}
+                              onChange={(event) => {
+                                setHistoryDate(event.target.value);
+                                setHistoryDateOpen(false);
+                              }}
+                              aria-label="Show completed history for date"
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </div>
                   </div>
                   {isApiMode && (
                     <section className="staffapp-panel" aria-label="My personal activity timeline" style={{ marginBottom: 14 }}>
@@ -2473,6 +2606,19 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                         </div>
                       )}
                       <OrderMetaStrip order={o} compact />
+                      {(tab === 'payment_review' || tab === 'for_approval') && o.reference && (
+                        <div className="staffapp-compact-row" style={{ fontSize: 12.5, padding: '4px 8px', borderRadius: 8, background: 'rgba(15,23,42,0.04)' }}>
+                          <span>Payment Ref ({o.paymentMethod}): <code className="tnum" style={{ fontWeight: 700 }}>{o.reference}</code></span>
+                        </div>
+                      )}
+                      {tab === 'for_approval' && (
+                        <div className="staffapp-compact-row" style={{ fontSize: 12, color: '#92400e' }}>
+                          <span>{extractVerificationReasons(o).join(' · ') || 'Flagged for high-value / anti-spam approval'}</span>
+                          {o.verificationClaimedByName && (
+                            <span className="mgmt-pill">Claimed by {o.verificationClaimedByName}</span>
+                          )}
+                        </div>
+                      )}
                       <div className="staffapp-compact-row staffapp-compact-meta">
                         <span>{orderItems(o)} · <b className="tnum">{formatMoney(o.amount)}</b></span>
                         <span className={elapsed(o, clock).mins > 15 && !['delivered', 'picked', 'walkin_completed', 'failed'].includes(o.stage) ? 'staffapp-overdue' : ''}>
@@ -2489,6 +2635,21 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                             <FiMapPin /> Map
                           </button>
                         )}
+                        {page === 'queue' && tab === 'for_approval' && (
+                          <button
+                            type="button"
+                            className="staffapp-primary"
+                            disabled={!online || claimingApprovalId === o.id}
+                            onClick={() => handleClaimAndReviewOrder(o)}
+                          >
+                            <FiShield aria-hidden="true" />{' '}
+                            {!online
+                              ? 'Offline (Read-Only)'
+                              : claimingApprovalId === o.id
+                                ? 'Claiming…'
+                                : 'Claim & Review'}
+                          </button>
+                        )}
                         {page === 'queue' && tab === 'assigned' && taskAction(o)}
                         {page === 'queue' && tab === 'payment_review' && (
                           staffPermissions.can_verify_payment && o.reference && !o.paymentReferenceReview ? (
@@ -2501,22 +2662,22 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                             </span>
                           )
                         )}
-                        {page === 'queue' && tab !== 'assigned' && tab !== 'payment_review' && o.stage === 'collection' && (
+                        {page === 'queue' && tab !== 'assigned' && tab !== 'payment_review' && tab !== 'for_approval' && o.stage === 'collection' && (
                           <button type="button" className="staffapp-primary" disabled={!online} onClick={() => claimSingleCollection(o.id)}>
                             {!online ? 'Offline (Read-Only)' : 'Start Collection'}
                           </button>
                         )}
-                        {page === 'queue' && tab !== 'assigned' && tab !== 'payment_review' && o.stage === 'pending' && (
+                        {page === 'queue' && tab !== 'assigned' && tab !== 'payment_review' && tab !== 'for_approval' && o.stage === 'pending' && (
                           <button type="button" className="staffapp-primary" disabled={!online} onClick={() => claimRefill(o.id)}>
                             {!online ? 'Offline (Read-Only)' : 'Start Preparation'}
                           </button>
                         )}
-                        {page === 'queue' && tab !== 'assigned' && tab !== 'payment_review' && o.stage === 'pickup' && (
+                        {page === 'queue' && tab !== 'assigned' && tab !== 'payment_review' && tab !== 'for_approval' && o.stage === 'pickup' && (
                           <button type="button" className="staffapp-primary" disabled={!online} onClick={() => completePickup(o.id)}>
                             {!online ? 'Offline (Read-Only)' : 'Confirm Pickup'}
                           </button>
                         )}
-                        {page === 'queue' && tab !== 'assigned' && tab !== 'payment_review' && o.stage === 'ready' && (
+                        {page === 'queue' && tab !== 'assigned' && tab !== 'payment_review' && tab !== 'for_approval' && o.stage === 'ready' && (
                           <button type="button" className="staffapp-primary" disabled={!online} onClick={() => claimSingleDelivery(o.id)}>
                             {!online ? 'Offline (Read-Only)' : 'Start Delivery'}
                           </button>
@@ -2770,6 +2931,15 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
           </button>
         ))}
       </nav>
+
+      <OrderApprovalModal
+        order={approvalOrder}
+        canApprove={Boolean(staffPermissions.can_approve_orders)}
+        actorName={staffDisplayName}
+        actorRole="staff"
+        onClose={() => setApprovalOrder(null)}
+        onSubmitDecision={handleSubmitOrderApprovalDecision}
+      />
 
       {advancedOpen && (
         <div className="staffapp-filter-backdrop" onClick={() => setAdvancedOpen(false)}>

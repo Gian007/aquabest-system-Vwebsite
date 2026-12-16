@@ -205,7 +205,7 @@
 .staffapp .staffapp-compact-meta{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:#60728a;line-height:1.5;}
 .staffapp .staffapp-compact-meta>span:first-child{font-weight:700;color:#486583;}
 .staffapp .staffapp-compact-meta .staffapp-overdue{background:#fff2d9;color:#915b09;border-radius:7px;padding:3px 6px;font-weight:800;}
-.staffapp .staffapp-compact-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0;}
+.staffapp .staffapp-compact-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:8px;margin:0;}
 .staffapp .staffapp-compact-actions .staffapp-primary,.staffapp .staffapp-compact-actions .staffapp-secondary{min-height:42px;padding:9px 12px;font-size:12px;}
 .staffapp .staffapp-compact-actions .staffapp-primary{max-width:60%;margin-left:auto;}
 .staffapp .staffapp-compact-actions .staffapp-secondary{flex-shrink:0;}

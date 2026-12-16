@@ -288,6 +288,34 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
         saveDemoWorkspace(ws, storage);
         return { expense: updated };
       },
+      claimOrderVerification: async (orderId, { employeeId = 'demo-staff', employeeName = 'Staff', role = 'staff' } = {}) => {
+        const ws = loadDemoWorkspace(storage);
+        let claimed = null;
+        const nowMs = Date.now();
+        ws.orders = (ws.orders || []).map((o) => {
+          if (o.id !== orderId) return o;
+          const existingClaimBy = o.verificationClaimedBy || null;
+          const existingClaimAt = o.verificationClaimedAt ? Date.parse(o.verificationClaimedAt) : 0;
+          const isLockedByOther =
+            existingClaimBy &&
+            existingClaimBy !== employeeId &&
+            existingClaimAt > nowMs - 30 * 60 * 1000 &&
+            role === 'staff';
+          if (isLockedByOther) {
+            throw new Error(`Order ${o.id} is currently claimed for review by ${o.verificationClaimedByName || 'another employee'}.`);
+          }
+          claimed = {
+            ...o,
+            verificationClaimedBy: employeeId,
+            verificationClaimedByName: employeeName,
+            verificationClaimedAt: new Date(nowMs).toISOString()
+          };
+          return claimed;
+        });
+        if (!claimed) throw new Error('Order not found for verification.');
+        saveDemoWorkspace(ws, storage);
+        return { claimed: true, fallback: false, order: claimed };
+      },
       resetDemoData: () => {
         const fresh = { mode: 'demo', ...cloneDemoDataset() };
         saveDemoWorkspace(fresh, storage);
@@ -335,6 +363,7 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
     reviewPaymentReference: (id, reference, decision, reason) => supabaseDataAdapter.reviewPaymentReference(id, reference, decision, reason),
     submitPaymentReference: (id, reference) => supabaseDataAdapter.submitPaymentReference(id, reference),
     claimOrderTasks: (ids, kind) => supabaseDataAdapter.claimOrderTasks(ids, kind),
+    claimOrderVerification: (orderId) => supabaseDataAdapter.claimOrderVerification(orderId),
     loadCashRemittances: (opts) => supabaseDataAdapter.loadCashRemittances(opts),
     loadCashHandoverBatches: (opts) => supabaseDataAdapter.loadCashHandoverBatches(opts),
     verifyLegacyCashHandoverGroup: (payload) => supabaseDataAdapter.verifyLegacyCashHandoverGroup(payload),

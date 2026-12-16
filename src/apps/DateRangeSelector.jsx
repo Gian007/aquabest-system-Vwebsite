@@ -85,6 +85,8 @@ export default function DateRangeSelector({
   const handleStep = step => {
     const next = stepDateSelection(value, step, todayStr);
     onChange(next);
+    setOpen(false);
+    setCustomMode(false);
   };
 
   const displayLabel = formatDateRangeDisplay(value || { preset: 'today', startDate: todayStr, endDate: todayStr });

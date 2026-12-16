@@ -298,23 +298,28 @@ export function getOrderVerificationStatus(order, { storage } = {}) {
     return explicitDone === 'rejected' ? 'rejected' : explicitDone === 'approved' ? 'approved' : 'none';
   }
 
+  // 1. Authoritative database decision ALWAYS takes precedence over localStorage or historical note tags
+  const dbStatus = String(order.managerVerificationStatus || order.manager_verification_status || '').trim().toLowerCase();
+  if (dbStatus === 'approved' || dbStatus === 'rejected') {
+    return dbStatus;
+  }
+  if (dbStatus === 'pending') {
+    return 'pending';
+  }
+  if (rawStatus === MANAGER_VERIFICATION_STATUS_LABEL) return 'pending';
+
+  // 2. Fallback to local review cache ONLY when database column is absent/none (e.g., demo mode or pre-migration DB)
   const localMap = readLocalReviewMap(storage);
   const localRec = localMap[order.id];
   if (localRec?.status === 'approved' || localRec?.status === 'rejected') {
     return localRec.status;
   }
 
-  const dbStatus = String(order.managerVerificationStatus || order.manager_verification_status || '').trim().toLowerCase();
-  if (dbStatus === 'pending' || dbStatus === 'approved' || dbStatus === 'rejected') {
-    return dbStatus;
-  }
-  if (rawStatus === MANAGER_VERIFICATION_STATUS_LABEL) return 'pending';
-
+  // 3. Legacy note-tag fallback when neither DB column nor local decision exists
   const notes = String(order.notes || '');
-  if (/\[Manager Verification Approved/i.test(notes)) return 'approved';
-  if (/\[Manager Verification Rejected/i.test(notes)) return 'rejected';
+  if (/\[(?:Manager|Order) Verification Approved/i.test(notes)) return 'approved';
+  if (/\[(?:Manager|Order) Verification Rejected/i.test(notes)) return 'rejected';
   if (/\[Manager Verification Required:/i.test(notes) || localRec?.status === 'pending') {
-    // Once a supervisor moves it past Pending Confirmation / Confirmed into active Preparing/Ready/Out for Delivery, consider it cleared
     if (['Preparing', 'Ready', 'Out for Delivery'].includes(rawStatus)) return 'approved';
     return 'pending';
   }
@@ -336,19 +341,33 @@ export async function reviewFlaggedOrderVerification({
   storage
 }) {
   if (!order?.id) throw new Error('Order record is required.');
-  const cleanDecision = String(decision || '').toLowerCase() === 'reject' ? 'reject' : 'approve';
+  const rawDecision = String(decision || '').toLowerCase();
+  const cleanDecision = rawDecision === 'reject' ? 'reject' : rawDecision === 'escalate' ? 'escalate' : 'approve';
   const cleanReason = String(reason || '').trim();
-  if (cleanDecision === 'reject' && !cleanReason) {
-    throw new Error('Enter a reason before rejecting this flagged order.');
+  if ((cleanDecision === 'reject' || cleanDecision === 'escalate') && !cleanReason) {
+    throw new Error(
+      cleanDecision === 'escalate'
+        ? 'Enter a reason before escalating this order to a Manager.'
+        : 'Enter a reason before rejecting this flagged order.'
+    );
   }
 
   const shortRef = formatShortOrderId(order.orderNumber || order.id);
   const nowIso = new Date().toISOString();
-  const nextStatus = cleanDecision === 'approve' ? 'Confirmed' : 'Cancelled';
-  const nextVerificationStatus = cleanDecision === 'approve' ? 'approved' : 'rejected';
-  const tag = cleanDecision === 'approve'
-    ? `[Manager Verification Approved by ${actorName}${cleanReason ? `: ${cleanReason}` : ''}]`
-    : `[Manager Verification Rejected by ${actorName}: ${cleanReason}]`;
+  const nextStatus =
+    cleanDecision === 'approve'
+      ? (order.status === 'Pending Confirmation' ? 'Confirmed' : order.status || 'Confirmed')
+      : cleanDecision === 'reject'
+        ? 'Cancelled'
+        : (order.status || 'Pending Confirmation');
+  const nextVerificationStatus =
+    cleanDecision === 'approve' ? 'approved' : cleanDecision === 'reject' ? 'rejected' : 'pending';
+  const tag =
+    cleanDecision === 'approve'
+      ? `[Order Verification Approved by ${actorName}${cleanReason ? `: ${cleanReason}` : ''}]`
+      : cleanDecision === 'escalate'
+        ? `[Escalated to Manager by ${actorName}: ${cleanReason}]`
+        : `[Order Verification Rejected by ${actorName}: ${cleanReason}]`;
   const mergedNotes = [String(order.notes || '').trim(), tag].filter(Boolean).join(' | ');
 
   let updatedOrder = null;
@@ -372,27 +391,35 @@ export async function reviewFlaggedOrderVerification({
   }
 
   if (!synced && typeof updateOrderFn === 'function') {
-    const patch = cleanDecision === 'approve'
-      ? {
-          status: 'Confirmed',
-          managerVerificationStatus: 'approved',
-          managerVerifiedBy: actorName,
-          managerVerifiedAt: nowIso,
-          managerVerificationNote: cleanReason,
-          notes: mergedNotes
-        }
-      : {
-          status: 'Cancelled',
-          managerVerificationStatus: 'rejected',
-          managerVerifiedBy: actorName,
-          managerVerifiedAt: nowIso,
-          managerVerificationNote: cleanReason,
-          cancelReason: `Rejected during Manager Verification: ${cleanReason}`,
-          cancelledBy: actorName,
-          cancelledAt: nowIso,
-          actualCashCollected: 0,
-          notes: mergedNotes
-        };
+    const patch =
+      cleanDecision === 'approve'
+        ? {
+            status: nextStatus,
+            managerVerificationStatus: 'approved',
+            managerVerifiedBy: actorName,
+            managerVerifiedAt: nowIso,
+            managerVerificationNote: cleanReason,
+            notes: mergedNotes
+          }
+        : cleanDecision === 'escalate'
+          ? {
+              managerVerificationStatus: 'pending',
+              verificationEscalatedAt: nowIso,
+              verificationEscalationNote: cleanReason,
+              notes: mergedNotes
+            }
+          : {
+              status: 'Cancelled',
+              managerVerificationStatus: 'rejected',
+              managerVerifiedBy: actorName,
+              managerVerifiedAt: nowIso,
+              managerVerificationNote: cleanReason,
+              cancelReason: `Rejected during Order Verification: ${cleanReason}`,
+              cancelledBy: actorName,
+              cancelledAt: nowIso,
+              actualCashCollected: 0,
+              notes: mergedNotes
+            };
     const res = await updateOrderFn(order.id, patch);
     updatedOrder = res?.order || { ...order, ...patch };
     synced = true;
@@ -404,6 +431,7 @@ export async function reviewFlaggedOrderVerification({
       status: nextVerificationStatus,
       reason: cleanReason,
       actorName,
+      actorRole,
       reviewedAt: nowIso
     },
     { storage }
@@ -411,15 +439,22 @@ export async function reviewFlaggedOrderVerification({
 
   await recordAuditEvent?.({
     category: 'Operations',
-    action: cleanDecision === 'approve' ? 'manager_verification_approved' : 'manager_verification_rejected',
+    action:
+      cleanDecision === 'approve'
+        ? 'manager_verification_approved'
+        : cleanDecision === 'escalate'
+          ? 'order_verification_escalated'
+          : 'manager_verification_rejected',
     entityType: 'order',
     entityId: order.id,
     actorName,
     actorRole,
     description:
       cleanDecision === 'approve'
-        ? `Approved flagged order ${shortRef} for refilling & dispatch${cleanReason ? ` (${cleanReason})` : ''}`
-        : `Rejected flagged order ${shortRef} (${cleanReason})`,
+        ? `Approved flagged order ${shortRef} for operations${cleanReason ? ` (${cleanReason})` : ''}`
+        : cleanDecision === 'escalate'
+          ? `Escalated flagged order ${shortRef} to Manager (${cleanReason})`
+          : `Rejected flagged order ${shortRef} (${cleanReason})`,
     details: {
       orderRef: shortRef,
       decision: cleanDecision,

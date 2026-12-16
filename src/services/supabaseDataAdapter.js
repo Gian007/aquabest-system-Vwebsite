@@ -30,10 +30,27 @@ function normalizeOwnership(rawOwnership = 'own', rawArrangement = 'refill') {
   return 'own';
 }
 
-function mapOrderRowToUi(row, itemsByOrderId = new Map()) {
+export function mapOrderRowToUi(row, itemsByOrderId = new Map()) {
   const methodKey = normalizePaymentMethodKey(row.payment_method);
   const methodLabel = getPaymentMethodMeta(methodKey).label;
   const items = itemsByOrderId.get(row.id) || [];
+  const totalCents = Number(row.total_cents) || 0;
+  const hasAmountPaidCents = row.amount_paid_cents !== undefined && row.amount_paid_cents !== null;
+  const hasRemainingCents = row.remaining_balance_cents !== undefined && row.remaining_balance_cents !== null;
+  const hasDownPaymentCents = row.down_payment_required_cents !== undefined && row.down_payment_required_cents !== null;
+  const payStatus = row.payment_status || 'Unpaid';
+  const isPaidRow = String(payStatus).trim().toLowerCase() === 'paid';
+
+  // Authoritative centavo mapping: NEVER fabricate paid amounts for unverified orders,
+  // and NEVER turn an authoritative Paid order into ₱0 paid when a pre-migration row has amount_paid_cents = 0/NULL.
+  const amountPaidCents = hasAmountPaidCents
+    ? (isPaidRow && Number(row.amount_paid_cents) === 0 && totalCents > 0 ? totalCents : Number(row.amount_paid_cents))
+    : (isPaidRow ? totalCents : null);
+  const remainingBalanceCents = hasRemainingCents
+    ? (isPaidRow && Number(row.remaining_balance_cents) === totalCents && amountPaidCents === totalCents ? 0 : Number(row.remaining_balance_cents))
+    : (amountPaidCents != null ? Math.max(0, totalCents - amountPaidCents) : null);
+  const downPaymentRequiredCents = hasDownPaymentCents ? Math.max(0, Number(row.down_payment_required_cents)) : 0;
+
   return {
     id: row.id,
     orderNumber: row.order_number || row.id,
@@ -47,19 +64,36 @@ function mapOrderRowToUi(row, itemsByOrderId = new Map()) {
     source: row.source || 'Walk-in',
     service: row.service || 'Walk-in',
     status: row.status || 'Pending Confirmation',
-    paymentStatus: row.payment_status || 'Unpaid',
+    paymentStatus: payStatus,
+    payment_status: payStatus,
+    paymentOption: row.payment_option || '',
+    payment_option: row.payment_option || '',
     paymentMethod: methodLabel,
     paymentMethodKey: methodKey,
     method: methodLabel,
     reference: row.payment_reference || '',
+    paymentReference: row.payment_reference || '',
     paymentReferenceReview: row.payment_reference_review || '',
+    payment_reference_review: row.payment_reference_review || '',
     paymentReferenceReviewReason: row.payment_reference_review_reason || '',
     paymentSnapshot: row.payment_account_snapshot || {},
-    amount: (Number(row.total_cents) || 0) / 100,
+    paymentAccountSnapshot: row.payment_account_snapshot || {},
+    amount: totalCents / 100,
+    totalAmount: totalCents / 100,
+    amountPaid: amountPaidCents != null ? amountPaidCents / 100 : null,
+    amount_paid_cents: amountPaidCents,
+    remainingBalance: remainingBalanceCents != null ? remainingBalanceCents / 100 : null,
+    remaining_balance_cents: remainingBalanceCents,
+    downPaymentRequired: downPaymentRequiredCents / 100,
+    down_payment_required_cents: downPaymentRequiredCents,
+    downPaymentPercent: row.down_payment_percent != null ? Number(row.down_payment_percent) : 0,
+    isRush: Boolean(row.is_rush),
+    rushFee: row.rush_fee_cents != null ? Number(row.rush_fee_cents) / 100 : 0,
+    rushFeePercent: row.rush_fee_percent != null ? Number(row.rush_fee_percent) : 0,
     deliveryFee: (Number(row.delivery_fee_cents) || 0) / 100,
     deliveryDistanceKm: row.delivery_distance_km != null ? Number(row.delivery_distance_km) : null,
     deliveryFeeBreakdown: row.delivery_fee_breakdown || '',
-    totalCents: Number(row.total_cents) || 0,
+    totalCents,
     ownership: row.ownership || 'own',
     arrangement: row.arrangement || 'refill',
     assigned: row.assigned_staff || 'Unassigned',
@@ -94,10 +128,19 @@ function mapOrderRowToUi(row, itemsByOrderId = new Map()) {
     bottleChanges: Array.isArray(row.bottle_changes) ? row.bottle_changes : [],
     requiresManagerVerification: Boolean(row.requires_manager_verification),
     managerVerificationStatus: row.manager_verification_status || '',
+    manager_verification_status: row.manager_verification_status || '',
     managerVerificationReasons: Array.isArray(row.manager_verification_reasons) ? row.manager_verification_reasons : [],
     managerVerifiedBy: row.manager_verified_by || '',
     managerVerifiedAt: row.manager_verified_at || null,
     managerVerificationNote: row.manager_verification_note || '',
+    verificationClaimedBy: row.verification_claimed_by || null,
+    verificationClaimedByName: row.verification_claimed_by_name || '',
+    verificationClaimedAt: row.verification_claimed_at || null,
+    verificationEscalatedAt: row.verification_escalated_at || null,
+    verificationEscalationNote: row.verification_escalation_note || '',
+    carriedOverAt: row.carried_over_at || null,
+    carriedOverDays: Number(row.carried_over_days || 0),
+    eodClassification: row.eod_classification || '',
     items: items.map((it) => ({
       sizeId: it.product_id,
       quantity: Number(it.quantity) || 0,
@@ -106,7 +149,11 @@ function mapOrderRowToUi(row, itemsByOrderId = new Map()) {
       unit_cost_snapshot_cents: it.unit_cost_snapshot_cents == null ? null : Number(it.unit_cost_snapshot_cents),
       product_name_snapshot: it.product_name_snapshot || '',
       ownership: it.ownership || row.ownership || 'own',
-      arrangement: it.arrangement || row.arrangement || 'refill'
+      arrangement: it.arrangement || row.arrangement || 'refill',
+      isCustomRefill: Boolean(it.is_custom_refill),
+      customCapacityLiters: it.custom_capacity_liters != null ? Number(it.custom_capacity_liters) : null,
+      totalLiters: it.total_liters != null ? Number(it.total_liters) : null,
+      waterType: it.water_type_snapshot || ''
     }))
   };
 }
@@ -1095,6 +1142,10 @@ export const supabaseDataAdapter = {
     if (patch.preferredDeliveryDate !== undefined) dbPatch.preferred_delivery_date = patch.preferredDeliveryDate || null;
     if (patch.rescheduleRequestedDate !== undefined) dbPatch.reschedule_requested_date = patch.rescheduleRequestedDate || null;
     if (patch.redeliveryOfOrderId !== undefined) dbPatch.redelivery_of_order_id = String(patch.redeliveryOfOrderId || '').trim();
+    if (patch.managerVerificationStatus !== undefined) dbPatch.manager_verification_status = patch.managerVerificationStatus;
+    if (patch.managerVerifiedBy !== undefined) dbPatch.manager_verified_by = String(patch.managerVerifiedBy || '').trim();
+    if (patch.managerVerifiedAt !== undefined) dbPatch.manager_verified_at = patch.managerVerifiedAt || null;
+    if (patch.managerVerificationNote !== undefined) dbPatch.manager_verification_note = String(patch.managerVerificationNote || '').trim();
 
     if (shouldVerifyPayment) {
       // Phase B3: Read authoritative order state BEFORE mutating status so a failed payment verification
@@ -1567,6 +1618,19 @@ export const supabaseDataAdapter = {
     if (error) throw new Error(formatSupabaseError(error, 'reassign_carried_over_order'));
     if (!data?.id) throw new Error('The reassignment was not saved. Refresh and try again.');
     return { order: mapOrderRowToUi(data) };
+  },
+
+  async claimOrderVerification(orderId) {
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
+    const { data, error } = await supabase.rpc('claim_order_verification', { p_order_id: orderId });
+    if (error) {
+      const missingRpc = error.code === 'PGRST202' || /claim_order_verification/i.test(String(error.message || ''));
+      if (missingRpc) {
+        return { claimed: true, fallback: true, order: null };
+      }
+      throw new Error(formatSupabaseError(error, 'claim_order_verification'));
+    }
+    return { claimed: true, fallback: false, order: data ? mapOrderRowToUi(data) : null };
   },
 
   async verifyCashHandoverBatch({ batchId, countedCents, note = '', reportDiscrepancy = false }) {

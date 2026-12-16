@@ -44,6 +44,12 @@ export const OPERATIONAL_PERMISSION_META = Object.freeze([
     label: 'Electronic Payment Verification',
     description: 'Verify customer electronic payment references (GCash, BPI, BDO) to release orders. Disabled by default for Staff unless explicitly granted by Admin.',
     applicableRoles: ['staff', 'manager']
+  },
+  {
+    key: 'can_approve_orders',
+    label: 'Flagged Order Verification & Approval',
+    description: 'Approve or reject high-value (≥ ₱300) or anti-spam flagged orders in the For Approval queue. Disabled by default for Staff unless explicitly granted by Admin.',
+    applicableRoles: ['staff', 'manager']
   }
 ]);
 
@@ -52,7 +58,8 @@ export const ADMIN_FORBIDDEN_OPERATIONS = Object.freeze({
   can_prepare: false,
   can_handle_bottles: false,
   can_deliver: false,
-  can_verify_payment: false
+  can_verify_payment: false,
+  can_approve_orders: false
 });
 
 export function normalizePrimaryRole(role) {
@@ -77,7 +84,8 @@ export function getRoleDefaultPermissions(role) {
       can_prepare: false,
       can_handle_bottles: true,
       can_deliver: false,
-      can_verify_payment: true
+      can_verify_payment: true,
+      can_approve_orders: true
     };
   }
   if (normalized === 'staff') {
@@ -86,7 +94,8 @@ export function getRoleDefaultPermissions(role) {
       can_prepare: true,
       can_handle_bottles: true,
       can_deliver: true,
-      can_verify_payment: false
+      can_verify_payment: false,
+      can_approve_orders: false
     };
   }
   return { ...ADMIN_FORBIDDEN_OPERATIONS };

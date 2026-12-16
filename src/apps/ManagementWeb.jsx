@@ -360,6 +360,8 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
   const [financeRefundsOnly, setFinanceRefundsOnly] = useState(false);
   const [orderProcessFilter, setOrderProcessFilter] = useState('All');
   const [orderDateFilter, setOrderDateFilter] = useState('all');
+  const [orderDateMenuOpen, setOrderDateMenuOpen] = useState(false);
+  const [paymentTxFilter, setPaymentTxFilter] = useState('all'); // 'all' | 'pending' | 'completed'
   const [orderSearch, setOrderSearch] = useState('');
   const [selected, setSelected] = useState(null);
   const [notification, setNotification] = useState('');
@@ -1207,7 +1209,10 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
       consolidatedOrders.filter((o) => {
         const effStatus = getEffectiveOrderStatus(o);
         const cancelled = isOrderCancelled(o);
-        const orderDateKey = String(o.date || o.business_date || String(o.created_at || o.createdAt || '').slice(0, 10)).slice(0, 10);
+        const rawDateSrc = o.business_date || o.date || o.created_at || o.createdAt || '';
+        const orderDateKey = /^\d{4}-\d{2}-\d{2}/.test(String(rawDateSrc))
+          ? String(rawDateSrc).slice(0, 10)
+          : (rawDateSrc ? new Date(rawDateSrc).toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }) : '');
         const matchesDate = orderDateFilter === 'all' || orderDateKey === orderDateFilter;
         const matchesStatus =
           filter === 'All' ||
@@ -2174,27 +2179,48 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                     aria-label="Search orders"
                   />
                 </label>
-                <div className="ab-trips-date-controls">
+                <div className="ab-trips-date-controls" style={{ position: 'relative' }}>
                   <button
                     type="button"
                     className={'ab-table-btn' + (orderDateFilter === 'all' ? ' primary' : '')}
-                    onClick={() => setOrderDateFilter('all')}
+                    onClick={() => {
+                      setOrderDateFilter('all');
+                      setOrderDateMenuOpen(false);
+                    }}
                   >
                     All Dates
                   </button>
                   <button
                     type="button"
                     className={'ab-table-btn' + (orderDateFilter === today() ? ' primary' : '')}
-                    onClick={() => setOrderDateFilter(today())}
+                    onClick={() => {
+                      setOrderDateFilter(today());
+                      setOrderDateMenuOpen(false);
+                    }}
                   >
                     <FiCalendar size={13} aria-hidden="true" /> Today
                   </button>
-                  <input
-                    type="date"
-                    aria-label="Filter orders by date"
-                    value={orderDateFilter === 'all' ? '' : orderDateFilter}
-                    onChange={(e) => setOrderDateFilter(e.target.value || 'all')}
-                  />
+                  <button
+                    type="button"
+                    className={'ab-table-btn' + (orderDateFilter !== 'all' && orderDateFilter !== today() ? ' primary' : '')}
+                    aria-expanded={orderDateMenuOpen}
+                    onClick={() => setOrderDateMenuOpen((v) => !v)}
+                  >
+                    <FiCalendar size={13} aria-hidden="true" /> {orderDateFilter !== 'all' && orderDateFilter !== today() ? orderDateFilter : 'Pick Date'}
+                  </button>
+                  {orderDateMenuOpen && (
+                    <div className="mgmt-card" style={{ position: 'absolute', top: '110%', right: 0, zIndex: 25, padding: '8px 10px', minWidth: 190 }}>
+                      <input
+                        type="date"
+                        aria-label="Filter orders by date"
+                        value={orderDateFilter === 'all' ? '' : orderDateFilter}
+                        onChange={(e) => {
+                          setOrderDateFilter(e.target.value || 'all');
+                          setOrderDateMenuOpen(false);
+                        }}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
               <div className="mgmt-controls">
@@ -2530,7 +2556,19 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                     <Stat label="Paid Total" value={formatMoney(revenue)} Icon={PesoIcon} />
                     <Stat label="Outstanding" value={formatMoney(unpaid)} Icon={FiClock} />
                   </div>
-                  {orders.slice(0, 50).map((o) => {
+                  <div className="mgmt-controls" role="tablist" aria-label="Transaction status filter" style={{ marginBottom: 12 }}>
+                    <button type="button" role="tab" aria-selected={paymentTxFilter === 'all'} className={paymentTxFilter === 'all' ? 'active' : ''} onClick={() => setPaymentTxFilter('all')}>All Transactions</button>
+                    <button type="button" role="tab" aria-selected={paymentTxFilter === 'pending'} className={paymentTxFilter === 'pending' ? 'active' : ''} onClick={() => setPaymentTxFilter('pending')}>Pending / Unsettled</button>
+                    <button type="button" role="tab" aria-selected={paymentTxFilter === 'completed'} className={paymentTxFilter === 'completed' ? 'active' : ''} onClick={() => setPaymentTxFilter('completed')}>Completed / Paid</button>
+                  </div>
+                  {orders
+                    .filter((o) => {
+                      if (paymentTxFilter === 'pending') return o.paymentStatus !== 'Paid' && !isOrderCancelled(o);
+                      if (paymentTxFilter === 'completed') return o.paymentStatus === 'Paid' && !isOrderCancelled(o);
+                      return true;
+                    })
+                    .slice(0, 80)
+                    .map((o) => {
                     const summary = computeOrderPaymentSummary(o);
                     const cashCollected = Number(o.actualCashCollected ?? o.cashCollected ?? 0) || 0;
                     return (

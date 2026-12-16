@@ -205,6 +205,9 @@ export function computeOrderPaymentSummary(order = {}) {
   let paidCents = 0;
   if (isRefunded) {
     paidCents = 0;
+  } else if (isPendingVerification) {
+    // Never count unverified payment submission as verified collected money
+    paidCents = 0;
   } else if (hasExplicitPaid) {
     const rawPaid =
       order.amountPaid != null
@@ -212,8 +215,13 @@ export function computeOrderPaymentSummary(order = {}) {
         : order.amount_paid != null
           ? Number(order.amount_paid)
           : Number(order.amount_paid_cents) / 100;
-    // Never count unverified payment submission as verified collected money
-    paidCents = isPendingVerification ? 0 : Math.min(totalCents, toCents(rawPaid));
+    const rawPaidCents = Math.min(totalCents, toCents(rawPaid));
+    // Reconcile pre-migration Paid rows where amount_paid_cents defaulted to 0 while payment_status is authoritatively 'Paid'
+    if ((payStatusLower === 'paid' || payStatusLower === 'fully paid') && rawPaidCents === 0 && totalCents > 0) {
+      paidCents = totalCents;
+    } else {
+      paidCents = rawPaidCents;
+    }
   } else if (payStatusLower === 'paid' || payStatusLower === 'fully paid') {
     paidCents = totalCents;
   } else {

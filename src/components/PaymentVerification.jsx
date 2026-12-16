@@ -261,7 +261,23 @@ export default function PaymentVerification({ orders, customers = [], verifyPaym
                   </p>
                   <p className="mgmt-sub payment-verification-reference">
                     {ref ? (
-                      <>Submitted reference: <code className="tnum" style={{ fontWeight: 700 }}>{ref}</code></>
+                      <>
+                        Submitted reference:{' '}
+                        <code
+                          className="tnum"
+                          style={{
+                            fontWeight: 800,
+                            fontSize: 13.5,
+                            padding: '2px 8px',
+                            borderRadius: 6,
+                            background: 'rgba(36, 78, 163, 0.1)',
+                            color: 'var(--a-navy, #102a5c)',
+                            letterSpacing: '0.02em'
+                          }}
+                        >
+                          {ref}
+                        </code>
+                      </>
                     ) : (
                       'Awaiting customer payment reference'
                     )}
