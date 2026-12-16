@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatUserFacingSupabaseError } from '../../services/supabaseClient.js';
 import { createPortal } from 'react-dom';
 import {
@@ -37,6 +37,8 @@ import {
 import { RequestFinancialReview } from '../../components/FinancialReviewWorkspace.jsx';
 import DigitalReceiptModal from '../../components/DigitalReceiptModal.jsx';
 import { describeCustomRefillItem, isCustomRefillItem } from '../../services/customRefillService.js';
+import CustomerOrderRatingCard from '../../components/CustomerOrderRatingCard.jsx';
+import { loadCustomerOrderReviews } from '../../services/customerReviewService.js';
 import './customerCustody.css';
 
 function orderAmountOf(order) {
@@ -190,6 +192,21 @@ export default function MyOrders({
   const [cancelNote, setCancelNote] = useState('');
   const [cancelBusy, setCancelBusy] = useState(false);
   const [cancelError, setCancelError] = useState('');
+  const [reviewsByOrder, setReviewsByOrder] = useState({});
+
+  useEffect(() => {
+    let active = true;
+    const isDemoMode = import.meta.env?.VITE_DATA_MODE === 'demo';
+    loadCustomerOrderReviews({ isDemo: isDemoMode }).then((list) => {
+      if (!active) return;
+      const map = {};
+      list.forEach((rev) => {
+        if (rev?.orderId) map[rev.orderId] = rev;
+      });
+      setReviewsByOrder(map);
+    });
+    return () => { active = false; };
+  }, [orders.length]);
   const cancelDialogRef = useRef(null);
   const cancelCloseBtnRef = useRef(null);
 
@@ -518,6 +535,17 @@ export default function MyOrders({
               )}
 
               {showRefBar && <PaymentReferenceBar order={order} onSave={onSaveReference} />}
+
+              {tab === 'completed' && !cancelled && (
+                <CustomerOrderRatingCard
+                  order={order}
+                  existingReview={reviewsByOrder[order.id] || null}
+                  isDemo={import.meta.env?.VITE_DATA_MODE === 'demo'}
+                  onSubmitted={(saved) =>
+                    setReviewsByOrder((prev) => ({ ...prev, [saved.orderId]: saved }))
+                  }
+                />
+              )}
             </div>
 
             {/* BOTTOM TINTED FOOTER — Order Total + Horizontal Action Buttons */}

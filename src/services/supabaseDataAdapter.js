@@ -1299,5 +1299,40 @@ export const supabaseDataAdapter = {
       throw new Error(`[expenses] Update affected 0 rows for ${id} (record not found or blocked by RLS policy).`);
     }
     return { expense: mapExpenseRowToUi(data) };
+  },
+
+  async listMyStaffActivityHistory(limit = 100) {
+    if (!supabaseConfigured || !supabase) return [];
+    const { data, error } = await supabase.rpc('list_my_staff_activity_history', { p_limit: limit });
+    if (error) {
+      if (error.code === 'PGRST202' || /list_my_staff_activity_history/i.test(String(error.message || ''))) return [];
+      throw new Error(formatSupabaseError(error, 'list_my_staff_activity_history'));
+    }
+    return Array.isArray(data) ? data : [];
+  },
+
+  async reassignCarriedOverOrder(orderId, targetEmployeeId, reason) {
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
+    const { data, error } = await supabase.rpc('reassign_carried_over_order', {
+      p_order_id: orderId,
+      p_target_employee_id: targetEmployeeId,
+      p_reason: String(reason || '').trim()
+    });
+    if (error) throw new Error(formatSupabaseError(error, 'reassign_carried_over_order'));
+    if (!data?.id) throw new Error('The reassignment was not saved. Refresh and try again.');
+    return { order: mapOrderRowToUi(data) };
+  },
+
+  async verifyCashHandoverBatch({ batchId, countedCents, note = '', reportDiscrepancy = false }) {
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
+    const { data, error } = await supabase.rpc('verify_cash_handover_batch', {
+      p_batch_id: batchId,
+      p_counted_cents: countedCents,
+      p_note: String(note || '').trim(),
+      p_report_discrepancy: Boolean(reportDiscrepancy)
+    });
+    if (error) throw new Error(formatSupabaseError(error, 'verify_cash_handover_batch'));
+    if (!data?.id) throw new Error('The cash handover confirmation was not saved.');
+    return data;
   }
 };

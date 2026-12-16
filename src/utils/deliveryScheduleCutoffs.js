@@ -167,39 +167,150 @@ export function getOrderScheduledDateIso(order) {
   return createdMatch ? createdMatch[1] : '';
 }
 
-// Determines whether an unfulfilled/unprocessed order should auto-cancel past the 8:00 PM Manila cutoff.
-// Only affects pending/unprocessed orders (never delivered, completed, picked up, already cancelled,
-// out for delivery, or advance orders scheduled for a future date).
-export function isOrderEligibleForEightPmAutoCancel(order, now = new Date()) {
+const FINAL_ORDER_STATUSES = new Set(['Completed', 'Delivered', 'Picked Up', 'Cancelled']);
+const FINAL_ORDER_STAGES = new Set(['delivered', 'picked', 'walkin_completed', 'failed', 'cancelled']);
+const IN_PROGRESS_STATUSES = new Set(['Preparing', 'Refilling', 'Ready', 'Out for Delivery']);
+const IN_PROGRESS_STAGES = new Set(['collectionClaimed', 'collectionTransit', 'refilling', 'ready', 'delivery', 'out', 'pickup']);
+
+export function getCarriedOverDays(order, now = new Date()) {
+  const scheduledDate = getOrderScheduledDateIso(order);
+  if (!scheduledDate) return 0;
+  const manila = getManilaNowParts(now);
+  if (scheduledDate >= manila.dateStr) return 0;
+  const [sy, sm, sd] = scheduledDate.split('-').map(Number);
+  const [ty, tm, td] = manila.dateStr.split('-').map(Number);
+  const diffMs = Date.UTC(ty, tm - 1, td) - Date.UTC(sy, sm - 1, sd);
+  return Math.max(0, Math.floor(diffMs / 86400000));
+}
+
+export function isOrderClaimedOrStarted(order) {
   if (!order || typeof order !== 'object') return false;
+  const status = String(order.status || '').trim();
+  const stage = String(order.stage || '').trim();
+  const assignedStaff = String(order.assigned || order.assigned_staff || '').trim();
+  const claimedBy = String(order.claimedBy || order.claimed_by || '').trim();
+  const assignedEmpId = order.assignedEmployeeId || order.assigned_employee_id || null;
+  const taskKind = String(order.staffTaskKind || order.staff_task_kind || '').trim();
+  const hasAssignedEmployee = Boolean(
+    assignedEmpId ||
+    claimedBy ||
+    taskKind ||
+    (assignedStaff && assignedStaff.toLowerCase() !== 'unassigned' && assignedStaff.toLowerCase() !== 'station counter')
+  );
+  const hasFulfillmentActivity =
+    IN_PROGRESS_STATUSES.has(status) ||
+    IN_PROGRESS_STAGES.has(stage) ||
+    Number(order.actualEmptiesCollected ?? order.actual_empties_collected ?? order.collectedQty ?? 0) > 0 ||
+    Boolean(order.tripId || order.trip_id);
+  return hasAssignedEmployee || hasFulfillmentActivity;
+}
+
+export function hasProtectedFinancialState(order) {
+  if (!order || typeof order !== 'object') return false;
+  const payStatus = String(order.paymentStatus || order.payment_status || '').trim();
+  const amountPaid = Number(order.amountPaid ?? order.amount_paid ?? (order.amount_paid_cents != null ? Number(order.amount_paid_cents) / 100 : 0)) || 0;
+  if (['Paid', 'Partially Paid', 'Pending Verification', 'Refunded'].includes(payStatus)) return true;
+  if (amountPaid > 0) return true;
+  const method = String(order.paymentMethod || order.payment_method || 'Cash').trim().toLowerCase();
+  const ref = String(order.reference || order.paymentReference || order.payment_reference || '').trim();
+  if (['gcash', 'bpi', 'bdo'].includes(method) && ref) return true;
+  return false;
+}
+
+/**
+ * Classifies an order under Asia/Manila End-of-Day business rules (PART 3):
+ * - 'auto_cancel_eligible' (CASE A): Same-day past 8 PM or earlier day, UNCLAIMED, UNPROCESSED, UNPAID (no digital verification/partial/paid amount).
+ * - 'carry_over_claimed'   (CASE B): Already claimed or started by Staff past cutoff — NEVER auto-cancelled; pinned in My Tasks as carried over.
+ * - 'financial_review_hold'(CASE C): Paid, Partially Paid, or Pending Digital Verification past cutoff — NEVER auto-cancelled; routed to Manager review.
+ * - 'future_scheduled'            : Scheduled for a future date — excluded from same-day cutoff.
+ * - 'closed'                      : Delivered, Picked Up, Completed, Cancelled, Walk-in counter, or Failed visit.
+ * - 'active_today'                : Normal same-day active order before 8 PM cutoff.
+ */
+export function classifyEndOfDayOrder(order, now = new Date()) {
+  if (!order || typeof order !== 'object') {
+    return { category: 'closed', daysCarriedOver: 0, scheduledDate: '', reason: 'Invalid order' };
+  }
   const status = String(order.status || '').trim();
   const stage = String(order.stage || '').trim();
   const source = String(order.source || '').trim();
   const service = String(order.service || '').trim();
 
-  if (source === 'Walk-in' && service === 'Walk-in') return false;
-  if (['Completed', 'Delivered', 'Picked Up', 'Cancelled', 'Out for Delivery', 'Ready'].includes(status)) return false;
-  if (['delivered', 'picked', 'walkin_completed', 'failed', 'out', 'ready'].includes(stage)) return false;
-
-  const isUnprocessed =
-    ['', 'Pending', 'Pending Confirmation', 'Confirmed', 'Preparing'].includes(status) ||
-    ['waiting', 'pending', 'collection', 'refilling'].includes(stage);
-  if (!isUnprocessed) return false;
-
-  // Never auto-cancel orders already paid digitally (require manual owner/refund review)
-  const paymentStatus = String(order.paymentStatus || order.payment_status || '').trim();
-  if (paymentStatus === 'Paid' || paymentStatus === 'Refunded') return false;
+  if (source === 'Walk-in' && service === 'Walk-in') {
+    return { category: 'closed', daysCarriedOver: 0, scheduledDate: '', reason: 'Walk-in counter transaction' };
+  }
+  if (FINAL_ORDER_STATUSES.has(status) || FINAL_ORDER_STAGES.has(stage)) {
+    return { category: 'closed', daysCarriedOver: 0, scheduledDate: '', reason: 'Already finalized or failed' };
+  }
 
   const manila = getManilaNowParts(now);
   const scheduledDate = getOrderScheduledDateIso(order);
-  if (!scheduledDate) return false;
+  if (!scheduledDate) {
+    return { category: 'active_today', daysCarriedOver: 0, scheduledDate: '', reason: 'No scheduled date' };
+  }
+  if (scheduledDate > manila.dateStr) {
+    return { category: 'future_scheduled', daysCarriedOver: 0, scheduledDate, reason: 'Scheduled for a future date' };
+  }
 
-  // Future advance order (e.g. tomorrow morning) -> NOT eligible
-  if (scheduledDate > manila.dateStr) return false;
-  // Earlier day still unprocessed -> eligible immediately
-  if (scheduledDate < manila.dateStr) return true;
-  // Same day -> eligible at or after 8:00 PM Manila
-  return manila.minutesOfDay >= AUTO_CANCEL_HOUR * 60 + AUTO_CANCEL_MINUTE;
+  const pastCutoff =
+    scheduledDate < manila.dateStr ||
+    (scheduledDate === manila.dateStr && manila.minutesOfDay >= AUTO_CANCEL_HOUR * 60 + AUTO_CANCEL_MINUTE);
+  const daysCarriedOver = getCarriedOverDays(order, now);
+
+  if (!pastCutoff) {
+    return { category: 'active_today', daysCarriedOver: 0, scheduledDate, reason: 'Within same-day operating window' };
+  }
+
+  // CASE B: Claimed or started by Staff — preserve assignment & mark carried over (NEVER auto-cancel)
+  if (isOrderClaimedOrStarted(order)) {
+    return {
+      category: 'carry_over_claimed',
+      daysCarriedOver: Math.max(1, daysCarriedOver),
+      scheduledDate,
+      reason: 'Claimed or in progress past station cutoff — carried over for Staff & Manager resolution'
+    };
+  }
+
+  // CASE C: Paid, Partially Paid, or Pending Digital Verification — NEVER auto-cancel without financial review
+  if (hasProtectedFinancialState(order)) {
+    return {
+      category: 'financial_review_hold',
+      daysCarriedOver: Math.max(1, daysCarriedOver),
+      scheduledDate,
+      reason: 'Paid, partially paid, or pending digital payment — requires Manager financial review'
+    };
+  }
+
+  // CASE A: Unclaimed, unprocessed, unpaid order past cutoff -> eligible for automatic expiration
+  const isUnclaimedPending =
+    ['', 'Pending', 'Pending Confirmation', 'Confirmed'].includes(status) &&
+    !IN_PROGRESS_STAGES.has(stage);
+  if (isUnclaimedPending) {
+    return {
+      category: 'auto_cancel_eligible',
+      daysCarriedOver,
+      scheduledDate,
+      reason: AUTO_CANCEL_REASON
+    };
+  }
+
+  return {
+    category: 'carry_over_claimed',
+    daysCarriedOver: Math.max(1, daysCarriedOver),
+    scheduledDate,
+    reason: 'Active unfinished order past cutoff'
+  };
+}
+
+export function isOrderCarriedOver(order, now = new Date()) {
+  const cls = classifyEndOfDayOrder(order, now);
+  return cls.category === 'carry_over_claimed' || cls.category === 'financial_review_hold';
+}
+
+// Determines whether an unfulfilled/unprocessed order should auto-cancel past the 8:00 PM Manila cutoff.
+// Strictly follows CASE A only: never cancels claimed/started orders (CASE B), paid/partially-paid/pending-digital
+// orders (CASE C), future-scheduled orders, delivered/completed orders, or failed visits.
+export function isOrderEligibleForEightPmAutoCancel(order, now = new Date()) {
+  return classifyEndOfDayOrder(order, now).category === 'auto_cancel_eligible';
 }
 
 export function isAutoCancelledPastCutoff(order) {

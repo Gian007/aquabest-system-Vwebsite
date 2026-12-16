@@ -324,6 +324,20 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
   const [taskFilter, setTaskFilter] = useState('all');
   const [historyFilter, setHistoryFilter] = useState('All');
   const [historyDate, setHistoryDate] = useState('');
+  const [myActivityEvents, setMyActivityEvents] = useState([]);
+
+  useEffect(() => {
+    if (page !== 'history' || !isApiMode) return undefined;
+    let active = true;
+    managementDataAdapter.listMyStaffActivityHistory?.(60)
+      .then((rows) => {
+        if (active && Array.isArray(rows)) setMyActivityEvents(rows);
+      })
+      .catch(() => {
+        // RPC requires migration 202612160005; gracefully degrade to scoped personal order history
+      });
+    return () => { active = false; };
+  }, [page, isApiMode]);
   const [search, setSearch] = useState('');
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -956,24 +970,36 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     }
   };
 
+  const isOwnedByCurrentStaff = (o) => {
+    if (!o || typeof o !== 'object') return false;
+    if (staffSession?.employeeId && o.assignedEmployeeId && String(o.assignedEmployeeId) === String(staffSession.employeeId)) return true;
+    if (currentUserId && o.assignedUserId && String(o.assignedUserId) === String(currentUserId)) return true;
+    if (o.claimedBy && o.claimedBy === currentStaffId) return true;
+    if (o.deliveredBy && o.deliveredBy === currentStaffId) return true;
+    if (o.releasedBy && o.releasedBy === currentStaffId) return true;
+    if (o.collectedBy && o.collectedBy === currentStaffId) return true;
+    if (o.cancelledBy && o.cancelledBy === (staffSession?.label || currentStaffId)) return true;
+    return false;
+  };
+
   const completedStaff = useMemo(
     () =>
       consolidateOrderHistory(
         orders.filter(
           (o) =>
-            (o.deliveredBy === currentStaffId ||
-              o.tripId ||
-              o.releasedBy === currentStaffId ||
-              o.cancelledBy === (staffSession?.label || currentStaffId) ||
-              o.stage === 'walkin_completed' ||
-              isOrderCancelled(o)) &&
+            isOwnedByCurrentStaff(o) &&
             (['delivered', 'picked', 'walkin_completed', 'failed'].includes(o.stage) || isOrderCancelled(o))
         )
       ),
-    [orders, currentStaffId, staffSession?.label]
+    [orders, currentStaffId, currentUserId, staffSession?.employeeId, staffSession?.label]
   );
   const mine = orders.filter(
-    (o) => !isOrderCancelled(o) && o.claimedBy === currentStaffId && ['collectionClaimed', 'collectionTransit', 'refilling', 'delivery', 'out', 'ready', 'pickup'].includes(o.stage)
+    (o) =>
+      !isOrderCancelled(o) &&
+      (o.claimedBy === currentStaffId ||
+        (staffSession?.employeeId && o.assignedEmployeeId && String(o.assignedEmployeeId) === String(staffSession.employeeId)) ||
+        (currentUserId && o.assignedUserId && String(o.assignedUserId) === String(currentUserId))) &&
+      ['collectionClaimed', 'collectionTransit', 'refilling', 'delivery', 'out', 'ready', 'pickup'].includes(o.stage)
   );
   const heldForManager = orders.filter((o) => !isOrderCancelled(o) && (o.stage === 'manager_review' || isOrderPendingManagerVerification(o)));
   const needsPaymentReview = orders.filter((o) => {
@@ -1515,12 +1541,12 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
           proofStorage: 'indexeddb',
           proofSavedAt: new Date().toISOString(),
           remarks,
-          remittance: exactCash > 0 ? 'Awaiting Remittance' : 'Prepaid / No Cash'
+          remittance: exactCash > 0 ? 'Pending' : 'Prepaid / No Cash'
         },
         syncResult?.queued
-          ? `Delivered · ${cameraOrder} moved to Completed Orders (${exactCash > 0 ? `${formatMoney(exactCash)} cash balance` : 'Prepaid'}) — queued for sync on reconnect.`
+          ? `Delivered · ${cameraOrder} completed (${exactCash > 0 ? `${formatMoney(exactCash)} cash recorded` : 'Prepaid'}) — queued for sync on reconnect.`
           : exactCash > 0
-            ? `Delivered · ${cameraOrder} completed (${formatMoney(exactCash)} cash collected — submit remittance in Completed Orders).`
+            ? `Delivered · ${cameraOrder} completed (${formatMoney(exactCash)} cash recorded automatically — awaiting Manager handover confirmation).`
             : `Delivered · ${cameraOrder} completed (Prepaid — ₱0.00 cash to collect).`
       );
       setUnseenCompletedCount((n) => n + 1);
@@ -1573,10 +1599,12 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     () =>
       consolidateOrderHistory(
         orders.filter(
-          (o) => ['delivered', 'picked', 'walkin_completed', 'failed'].includes(o.stage) || isOrderCancelled(o)
+          (o) =>
+            isOwnedByCurrentStaff(o) &&
+            (['delivered', 'picked', 'walkin_completed', 'failed'].includes(o.stage) || isOrderCancelled(o))
         )
       ),
-    [orders]
+    [orders, currentStaffId, currentUserId, staffSession?.employeeId, staffSession?.label]
   );
 
   const detailOrder = orders.find((o) => o.id === detail);
@@ -1664,7 +1692,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
       home: 'Dashboard',
       queue: 'Operations Queue',
       tasks: 'My Tasks',
-      history: 'Completed History',
+      history: 'Activity History',
       pos: 'POS · Sales & Order Encoding',
       customers: 'Customers & Borrowed Bottles',
       more: 'More',
@@ -1864,18 +1892,19 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                 icon: FiTruck,
                 items: [
                   ['queue', 'Operations Queue', 'Available tasks, assigned work & review', FiDroplet, count.all + count.assigned],
-                  ['tasks', 'My Tasks', 'Active trips, preparation & COD handovers', FiClipboard, mine.length],
-                  ['pos', 'POS', 'Walk-in counter & drop-off sales', FiShoppingCart, 0]
+                  ['tasks', 'My Tasks', 'Carried-over, active trips & handovers', FiClipboard, mine.length],
+                  ['history', 'Activity History', 'Your personal task & delivery log', FiActivity, unseenCompletedCount],
+                  ...(canStaffPos ? [['pos', 'POS', 'Walk-in counter & drop-off sales', FiShoppingCart, 0]] : [])
                 ]
               },
               {
                 id: 'records',
-                label: 'Records & Alerts',
-                icon: FiActivity,
+                label: 'More & Utilities',
+                icon: FiMenu,
                 items: [
-                  ['history', 'Completed History', 'Walk-in receipts, pickups & deliveries', FiActivity, unseenCompletedCount],
-                  ['customers', 'Customers', 'Profiles, orders & borrowed bottles', FiUsers, 0],
-                  ['notifications', 'Notifications', 'Task alerts, overdue & batch warnings', FiBell, notificationUnread]
+                  ['notifications', 'Notifications', 'Task alerts, overdue & batch warnings', FiBell, notificationUnread],
+                  ['customers', 'Customers', 'Operational customer lookup', FiUsers, 0],
+                  ['more', 'More', 'Settings & workspace utilities', FiSettings, 0]
                 ]
               },
               {
@@ -2235,26 +2264,51 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                 <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search Order Ref (e.g. AB-411086), customer, gallon label or address" aria-label="Search orders" />
               </label>
               {page === 'history' && (
-                <div className="ab-history-filter-bar" role="group" aria-label="Filter completed history by process and completion date">
-                  {HISTORY_PROCESS_FILTERS.map((chip) => {
-                    const count = historyConsolidated.filter((o) => matchesHistoryProcessFilter(o, chip) && (!historyDate || completedDateOf(o) === historyDate)).length;
-                    return (
-                      <button
-                        key={chip}
-                        type="button"
-                        className={'ab-history-chip' + (historyFilter === chip ? ' is-active' : '')}
-                        onClick={() => setHistoryFilter(chip)}
-                      >
-                        {chip} <span className="tnum">({count})</span>
-                      </button>
-                    );
-                  })}
-                  <label className="ab-history-date-filter">
-                    <span>Completed date</span>
-                    <input type="date" value={historyDate} onChange={(event) => setHistoryDate(event.target.value)} aria-label="Show completed history for date" />
-                  </label>
-                  {historyDate && <button type="button" className="ab-history-chip" onClick={() => setHistoryDate('')}>All dates</button>}
-                </div>
+                <>
+                  <div className="ab-history-filter-bar" role="group" aria-label="Filter completed history by process and completion date">
+                    {HISTORY_PROCESS_FILTERS.map((chip) => {
+                      const count = historyConsolidated.filter((o) => matchesHistoryProcessFilter(o, chip) && (!historyDate || completedDateOf(o) === historyDate)).length;
+                      return (
+                        <button
+                          key={chip}
+                          type="button"
+                          className={'ab-history-chip' + (historyFilter === chip ? ' is-active' : '')}
+                          onClick={() => setHistoryFilter(chip)}
+                        >
+                          {chip} <span className="tnum">({count})</span>
+                        </button>
+                      );
+                    })}
+                    <label className="ab-history-date-filter">
+                      <span>Completed date</span>
+                      <input type="date" value={historyDate} onChange={(event) => setHistoryDate(event.target.value)} aria-label="Show completed history for date" />
+                    </label>
+                    {historyDate && <button type="button" className="ab-history-chip" onClick={() => setHistoryDate('')}>All dates</button>}
+                  </div>
+                  {myActivityEvents.length > 0 && (
+                    <section className="staffapp-panel" aria-label="My personal activity timeline" style={{ marginBottom: 14 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                        <strong style={{ fontSize: 13.5 }}>My Activity Log ({myActivityEvents.length})</strong>
+                        <small className="staffapp-muted">Scoped strictly to your account</small>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
+                        {myActivityEvents.slice(0, 20).map((ev) => (
+                          <div key={ev.event_id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 12.5, padding: '6px 8px', borderRadius: 8, background: 'rgba(15,23,42,0.03)' }}>
+                            <span>
+                              <strong style={{ textTransform: 'capitalize' }}>{String(ev.event_type || ev.action || 'activity').replace(/_/g, ' ')}</strong>
+                              {ev.order_ref ? ` · ${ev.order_ref}` : ''}
+                              {ev.customer_name ? ` (${ev.customer_name})` : ''}
+                              {ev.summary ? ` — ${ev.summary}` : ''}
+                            </span>
+                            <small className="staffapp-muted tnum" style={{ whiteSpace: 'nowrap' }}>
+                              {formatShortTimestamp(ev.occurred_at)}
+                            </small>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                </>
               )}
               {page === 'tasks' && (
                 <StaffTripWorkspace
@@ -2443,11 +2497,12 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
 
           {page === 'more' && (
             <div className="staffapp-more">
-              <button type="button" onClick={() => show('queue')}><FiDroplet /> <span><strong>Operations Queue</strong><small>Open preparation, collection &amp; delivery tasks</small></span></button>
+              {canStaffPos && (
+                <button type="button" onClick={() => show('pos')}><FiShoppingCart /> <span><strong>POS Counter</strong><small>Walk-in counter &amp; drop-off sales</small></span></button>
+              )}
               <button type="button" onClick={() => show('customers')}><FiUsers /> <span><strong>Customers &amp; Borrowed Bottles</strong><small>Customer profiles, order history &amp; Bottle IDs</small></span></button>
-              <button type="button" onClick={() => show('settings')}><FiSettings /> <span><strong>Customize Dashboard</strong><small>Widgets and Quick POS items</small></span></button>
-              <button type="button" onClick={() => show('history')}><FiActivity /> <span><strong>Completed History</strong><small>Walk-in receipts, pickups &amp; deliveries</small></span></button>
               <button type="button" onClick={() => show('notifications')}><FiBell /> <span><strong>Notifications</strong><small>Task alerts, 15m overdue &amp; batch warnings</small></span></button>
+              <button type="button" onClick={() => show('settings')}><FiSettings /> <span><strong>Customize Dashboard</strong><small>Widgets and Quick POS items</small></span></button>
               <button type="button" onClick={onLogout}><FiLogOut /> <span><strong>Log Out</strong><small>Exit business workspace</small></span></button>
             </div>
           )}
@@ -2617,14 +2672,26 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
       <nav className={'staffapp-bottom' + (bottomNavVisible ? '' : ' is-hidden')} aria-label="Staff navigation">
         {[
           ['home', 'Home', FiHome],
+          ['queue', 'Queue', FiDroplet],
           ['tasks', 'My Tasks', FiClipboard],
-          ...(canStaffPos ? [['pos', 'POS', FiShoppingCart]] : [['queue', 'Queues', FiDroplet]]),
+          ['history', 'History', FiActivity],
           ['more', 'More', FiMenu]
         ].map(([id, label, Icon]) => (
-          <button type="button" key={id} className={page === id || (id === 'more' && ['settings', 'history', 'notifications', 'customers', ...(canStaffPos ? ['queue'] : [])].includes(page)) ? 'active' : ''} onClick={() => show(id)}>
+          <button
+            type="button"
+            key={id}
+            className={
+              page === id ||
+              (id === 'more' && ['settings', 'notifications', 'customers', 'pos'].includes(page))
+                ? 'active'
+                : ''
+            }
+            onClick={() => show(id)}
+          >
             <span className="staffapp-nav-icon">
               <Icon />
               {id === 'tasks' && mine.length > 0 && <em>{compactCount(mine.length)}</em>}
+              {id === 'queue' && count.all > 0 && <em>{compactCount(count.all)}</em>}
             </span>
             <small>{label}</small>
           </button>

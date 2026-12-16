@@ -187,6 +187,8 @@ export default function ManagerSimplified({
   go,
   orders = [],
   trips: workspaceTrips = [],
+  stock = [],
+  remittances = [],
   employees = [],
   onOpenOrder,
   onChangeOrder,
@@ -1281,25 +1283,77 @@ export default function ManagerSimplified({
 
   return (
     <div className="manager-control manager-simple">
-      {page === 'dashboard' && (
+      {page === 'dashboard' && (() => {
+        const ordersTodayCount = allOpsOrders.filter((o) => matchesIsoDate(o.date || o.created_at || o.createdAt, todayStr)).length;
+        const waitingCount = queue.filter((o) => ['waiting', 'collection', 'pending'].includes(o.stage)).length;
+        const inProgressCount = queue.filter((o) => ['collectionClaimed', 'collectionTransit', 'refilling', 'delivery', 'out'].includes(o.stage)).length;
+        const carriedOverCount = queue.filter((o) => isUnfinishedCarriedOverOrder(o, todayStr)).length;
+        const deliveredTodayCount = allOpsOrders.filter(
+          (o) => !isOrderCancelled(o) && ['delivered', 'picked', 'walkin_completed'].includes(o.stage) && matchesIsoDate(o.completed_at || o.deliveredAt || o.date, todayStr)
+        ).length;
+        const pendingPayVerifyCount = orders.filter(
+          (o) => !isOrderCancelled(o) && (o.paymentStatus === 'Pending Verification' || isOrderPendingManagerVerification(o))
+        ).length;
+        const pendingCashHandoverCount = Array.isArray(remittances) && remittances.length > 0
+          ? remittances.filter((r) => String(r.status || '').toLowerCase() !== 'verified').length
+          : orders.filter(
+              (o) => !isOrderCancelled(o) && ['Delivered', 'Completed'].includes(o.status) && Number(o.actualCashCollected ?? o.cashCollected ?? 0) > 0 && String(o.remittance || '').toLowerCase() !== 'verified'
+            ).length;
+        const lowInventoryCount = (Array.isArray(stock) ? stock : []).filter(
+          (item) => Number(item?.quantity ?? 0) <= Number(item?.minimum ?? item?.min ?? 10)
+        ).length;
+
+        return (
         <>
           <div className="manager-control-title">
             <span>{isOwner ? 'ADMIN WORKSPACE' : 'MANAGER WORKSPACE'}</span>
-            <h1>Dashboard</h1>
-            <p>{buildWelcomeGreeting(displayName, isOwner ? 'owner' : 'manager')} · Active refills, deliveries, collections, and COD remittance checks at Milan Residenze.</p>
+            <h1>Good day, {displayName || (isOwner ? 'Admin' : 'Manager')}</h1>
+            <p>{buildWelcomeGreeting(displayName, isOwner ? 'owner' : 'manager')} · Live station overview for orders, deliveries, payments, cash handovers, and stock.</p>
           </div>
           <div className="manager-control-kpis">
-            <Metric label="Pending Orders" value={pending.length} Icon={FiClipboard} />
-            <Metric label="In Progress" value={queue.filter((o) => ['collectionClaimed', 'collectionTransit', 'refilling', 'delivery', 'out'].includes(o.stage)).length} Icon={FiDroplet} />
-            <Metric label="Out for Delivery" value={queue.filter((o) => o.stage === 'out').length} Icon={FiTruck} />
-            <Metric label="Issues to Review" value={issues.length} Icon={FiAlertCircle} />
+            <button type="button" className="manager-control-metric" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => go('queue')}>
+              <div className="manager-control-metric-top"><span>Orders Today</span><FiClipboard /></div>
+              <strong className="tnum">{ordersTodayCount}</strong>
+            </button>
+            <button type="button" className="manager-control-metric" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => go('queue')}>
+              <div className="manager-control-metric-top"><span>Waiting Orders</span><FiClock /></div>
+              <strong className="tnum">{waitingCount}</strong>
+            </button>
+            <button type="button" className="manager-control-metric" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => go('queue')}>
+              <div className="manager-control-metric-top"><span>In Progress</span><FiDroplet /></div>
+              <strong className="tnum">{inProgressCount}</strong>
+            </button>
+            <button type="button" className="manager-control-metric" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => go('queue')}>
+              <div className="manager-control-metric-top"><span>Carried Over</span><FiAlertCircle /></div>
+              <strong className="tnum">{carriedOverCount}</strong>
+            </button>
+            <button type="button" className="manager-control-metric" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => go('orders')}>
+              <div className="manager-control-metric-top"><span>Delivered Today</span><FiCheckCircle /></div>
+              <strong className="tnum">{deliveredTodayCount}</strong>
+            </button>
+            <button type="button" className="manager-control-metric" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => go('approvals')}>
+              <div className="manager-control-metric-top"><span>Pending Payment Verification</span><PesoIcon /></div>
+              <strong className="tnum">{pendingPayVerifyCount}</strong>
+            </button>
+            <button type="button" className="manager-control-metric" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => go('remittance')}>
+              <div className="manager-control-metric-top"><span>Cash Handover Pending</span><FiTruck /></div>
+              <strong className="tnum">{pendingCashHandoverCount}</strong>
+            </button>
+            <button type="button" className="manager-control-metric" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => go('verification')}>
+              <div className="manager-control-metric-top"><span>Delivery Issues</span><FiAlertCircle /></div>
+              <strong className="tnum">{issues.length}</strong>
+            </button>
+            <button type="button" className="manager-control-metric" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => go('inventory')}>
+              <div className="manager-control-metric-top"><span>Low Inventory Alerts</span><FiPackage /></div>
+              <strong className="tnum">{lowInventoryCount}</strong>
+            </button>
           </div>
           <div className="manager-control-actions">
-            <button type="button" onClick={() => go('queue')}><FiClipboard /> Operations Queue <FiArrowRight /></button>
-            <button type="button" onClick={() => go('staff')}><FiUsers /> Staff Monitoring <FiArrowRight /></button>
-            <button type="button" onClick={() => go('collections')}><FiTruck /> Trips &amp; Pickups <FiArrowRight /></button>
-            <button type="button" onClick={() => go('verification')}><FiCheckCircle /> Delivery Verification <FiArrowRight /></button>
-            <button type="button" onClick={() => go('remittance')}><PesoIcon /> Cash Remittance <FiArrowRight /></button>
+            <button type="button" onClick={() => go('queue')}><FiClipboard /> Orders Workspace <FiArrowRight /></button>
+            <button type="button" onClick={() => go('collections')}><FiTruck /> Delivery Operations <FiArrowRight /></button>
+            <button type="button" onClick={() => go('approvals')}><FiCheckCircle /> Payment Verification <FiArrowRight /></button>
+            <button type="button" onClick={() => go('remittance')}><PesoIcon /> Cash Handover <FiArrowRight /></button>
+            <button type="button" onClick={() => go('staff')}><FiUsers /> Team Workload <FiArrowRight /></button>
             <button type="button" onClick={() => go('inventory')}><FiPackage /> Inventory &amp; Bottles <FiArrowRight /></button>
           </div>
           {renderRolloverPanel()}
@@ -1328,21 +1382,22 @@ export default function ManagerSimplified({
             compact
             onNavigateVerification={() => go('approvals')}
           />
-          <div className="manager-dash-section">
-            <div className="manager-control-sectionhead">
-              <h2>Work in Progress</h2>
-              <button type="button" onClick={() => go('queue')}>View All <FiArrowRight /></button>
-            </div>
-            {cards(pending.slice(0, 4), 'No active tasks in the operations queue.')}
-          </div>
           {issues.length > 0 && (
             <div className="manager-dash-section">
-              <h2>Needs Attention</h2>
-              {cards(issues.slice(0, 2), '')}
+              <h2>Requires Attention</h2>
+              {cards(issues.slice(0, 3), '')}
             </div>
           )}
+          <div className="manager-dash-section">
+            <div className="manager-control-sectionhead">
+              <h2>Today&apos;s Operations</h2>
+              <button type="button" onClick={() => go('queue')}>View All <FiArrowRight /></button>
+            </div>
+            {cards(pending.slice(0, 5), 'No active tasks in today\'s operations queue.')}
+          </div>
         </>
-      )}
+        );
+      })()}
 
       {page === 'queue' && (
         <section className="manager-queue-page staffapp">

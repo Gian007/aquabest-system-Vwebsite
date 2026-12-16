@@ -3,7 +3,7 @@ import {
   FiHome, FiMonitor, FiClipboard, FiMenu, FiDroplet, FiTruck,
   FiPackage, FiCreditCard, FiBarChart2, FiUsers, FiPlus, FiMinus, FiArrowRight,
   FiCheckCircle, FiClock, FiX, FiAlertTriangle, FiActivity,
-  FiEdit3, FiSave, FiLogOut, FiBell, FiChevronDown, FiChevronRight, FiChevronsLeft, FiChevronsRight, FiLayers, FiSliders, FiMapPin, FiFileText, FiSearch, FiMessageSquare, FiRefreshCcw, FiCalendar
+  FiEdit3, FiSave, FiLogOut, FiBell, FiChevronDown, FiChevronRight, FiChevronsLeft, FiChevronsRight, FiLayers, FiSliders, FiMapPin, FiFileText, FiSearch, FiMessageSquare, FiRefreshCcw, FiCalendar, FiShoppingCart
 } from 'react-icons/fi';
 import PesoIcon from '../components/PesoIcon.jsx';
 import logo from '../assets/AquaBest logo.png';
@@ -88,8 +88,11 @@ import {
 import {
   AUTO_CANCEL_ACTOR,
   AUTO_CANCEL_REASON,
+  classifyEndOfDayOrder,
   isOrderEligibleForEightPmAutoCancel
 } from '../utils/deliveryScheduleCutoffs.js';
+import CashHandoverPanel from '../components/CashHandoverPanel.jsx';
+import CustomerFeedbackAnalytics from '../components/CustomerFeedbackAnalytics.jsx';
 import PaymentMethodSelector from '../components/PaymentMethodSelector.jsx';
 import { PaymentMethodIcon, formatPaymentMethodLabel } from '../components/PaymentMethodIcons.jsx';
 import ProductVisualBadge from '../components/ProductVisualBadge.jsx';
@@ -134,86 +137,95 @@ const managerModules = [
 const SIDEBAR_MODULE_DESC = {
   dashboard: 'Daily operations overview',
   pos: 'Sales & order encoding (Walk-in / Phone)',
-  queue: 'Refill, collection & delivery workflow',
-  orders: 'Review, assign & confirm orders',
-  customers: 'Customer profiles, history & borrowed bottles',
-  collections: 'Trips, stops & bottle collections',
-  verification: 'Verify delivery outcomes & proofs',
-  remittance: 'Count & verify COD cash handovers',
-  inventory: 'Bottle IDs, stock & bottle loans',
-  payments: 'Cash, GCash, BPI & BDO balances',
+  queue: 'Active, scheduled, carried-over & order history',
+  orders: 'Orders, schedules, carried-over & history',
+  customers: 'Profiles, borrowed bottles & customer ratings',
+  collections: 'Trips, pickups, verification & delivery issues',
+  verification: 'Verify delivery outcomes, proofs & issues',
+  remittance: 'Grouped physical cash handovers & variances',
+  inventory: 'Bottle IDs, water stock & lent containers',
+  payments: 'Verification, records, handovers, refunds & reports',
   'payment-settings': 'Admin QR codes & station payment accounts',
-  reports: 'Revenue, expenses, net profit & PDF',
-  staff: 'Staff workload & activity',
-  employees: 'Four-role access & team directory',
-  approvals: 'Review GCash and bank references',
-  settings: 'Operating schedule, rules & layout',
-  audit: 'Administrative & activity history',
-  products: 'Verified station pricing catalog'
+  reports: 'Revenue, collections, handovers & reports',
+  staff: 'Staff workload, performance & activity',
+  employees: 'Four-role access & granular permissions',
+  approvals: 'Verification, records, handovers, refunds & reports',
+  settings: 'Products, payment accounts, rush & station rules',
+  audit: 'Administrative & financial audit history',
+  products: 'Configurable container sizes & pricing'
 };
 
-const getSidebarGroups = (isOwner, canManagerPos = false) => [
-  {
-    id: 'customer-mgmt',
-    label: 'Customer Management',
-    icon: FiUsers,
-    items: [
-      ['customers', 'Customers', FiUsers],
-      ['payments', isOwner ? 'Payment Monitoring' : 'Payments', PesoIcon],
-      ...(isOwner ? [['payment-settings', 'Payment Settings', FiCreditCard]] : [])
-    ]
-  },
-  {
-    id: 'operations',
-    label: isOwner ? 'Operations Monitoring' : 'Operations & Fulfillment',
-    icon: FiLayers,
-    items: isOwner
-      ? [
-          ['orders', 'Order Monitoring', FiClipboard],
-          ['collections', 'Delivery Monitoring', FiTruck],
-          ['inventory', 'Inventory & Bottles', FiPackage]
-        ]
-      : [
-          ...(canManagerPos ? [['pos', 'POS', FiMonitor]] : []),
-          ['queue', 'Operations Queue', FiClipboard],
-          ['orders', 'Orders & History', FiClipboard],
-          ['collections', 'Trips & Pickups', FiTruck],
-          ['inventory', 'Inventory & Bottles', FiPackage],
-          ['verification', 'Delivery Verification', FiCheckCircle]
-        ]
-  },
-  {
-    id: 'finance',
-    label: 'Finance & Reporting',
-    icon: FiBarChart2,
-    items: isOwner
-      ? [
-          ['reports', 'Sales Reports', FiBarChart2],
-          ['remittance', 'Remittance Monitoring', PesoIcon]
-        ]
-      : [
-          ['reports', 'Sales Reports', FiBarChart2],
-          ['remittance', 'Cash Remittance', PesoIcon],
-          ['approvals', 'Payment Verification', FiCreditCard]
-        ]
-  },
-  {
-    id: 'administration',
-    label: 'Administration',
-    icon: FiSliders,
-    items: [
-      ['staff', 'Staff Monitoring', FiUsers],
-      ...(isOwner
-        ? [
-            ['employees', 'Employees & Permissions', FiUsers],
-            ['products', 'Products & Gallon Sizes', FiPackage],
-            ['settings', 'Business Settings', FiEdit3],
+// Consolidated Primary Navigation (PART 4.1 Manager & PART 4.2 Owner/Admin)
+// Preserves all sub-modules via compact workspace tab bars without redundant sidebar entries.
+const getSidebarGroups = (isOwner, canManagerPos = false) =>
+  isOwner
+    ? [
+        {
+          id: 'monitoring',
+          label: 'Monitoring & Finance',
+          icon: FiLayers,
+          items: [
+            ['orders', 'Business Monitoring', FiClipboard],
+            ['reports', 'Finance & Reports', FiBarChart2]
+          ]
+        },
+        {
+          id: 'administration',
+          label: 'Administration',
+          icon: FiSliders,
+          items: [
+            ['employees', 'Team & Permissions', FiUsers],
+            ['settings', 'Business Setup', FiEdit3],
             ['audit', 'Audit Logs', FiActivity]
           ]
-        : [])
-    ]
+        }
+      ]
+    : [
+        {
+          id: 'operations',
+          label: 'Operations',
+          icon: FiLayers,
+          items: [
+            ['queue', 'Orders', FiClipboard],
+            ['collections', 'Delivery Operations', FiTruck],
+            ...(canManagerPos ? [['pos', 'POS', FiMonitor]] : [])
+          ]
+        },
+        {
+          id: 'finance',
+          label: 'Finance & Customers',
+          icon: FiBarChart2,
+          items: [
+            ['approvals', 'Finance', PesoIcon],
+            ['customers', 'Customers', FiUsers]
+          ]
+        },
+        {
+          id: 'station',
+          label: 'Station & Team',
+          icon: FiPackage,
+          items: [
+            ['inventory', 'Inventory', FiPackage],
+            ['staff', 'Team', FiUsers]
+          ]
+        }
+      ];
+
+const isSidebarItemActiveForPage = (id, page, isOwner) => {
+  if (page === id) return true;
+  if (isOwner) {
+    if (id === 'orders') return ['orders', 'collections', 'customers', 'inventory', 'queue'].includes(page);
+    if (id === 'reports') return ['reports', 'payments', 'approvals', 'remittance'].includes(page);
+    if (id === 'employees') return ['employees', 'staff'].includes(page);
+    if (id === 'settings') return ['settings', 'products', 'payment-settings', 'customize-dashboard', 'dashboard-settings'].includes(page);
+    return false;
   }
-];
+  if (id === 'queue') return ['queue', 'orders'].includes(page);
+  if (id === 'collections') return ['collections', 'verification'].includes(page);
+  if (id === 'approvals') return ['approvals', 'payments', 'remittance', 'reports'].includes(page);
+  if (id === 'settings') return ['settings', 'customize-dashboard', 'dashboard-settings'].includes(page);
+  return false;
+};
 
 const MGMT_ACTIVITY_NOTICES_KEY = 'aquabest-mgmt-activity-notices-v1';
 const userStorageKey = (base, userId) => `${base}:${userId || 'unassigned'}`;
@@ -335,10 +347,14 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
   const [containerMovements, setContainerMovements] = useState(() => (initialDemo ? initialDemo.containerMovements : []));
   const [employees, setEmployees] = useState(() => (initialDemo ? initialDemo.employees : []));
   const [customers, setCustomers] = useState([]);
+  const [cashRemittances, setCashRemittances] = useState([]);
   const [stockError, setStockError] = useState('');
   const [sale, setSale] = useState(initialSale);
   const [posWaterFilter, setPosWaterFilter] = useState('All');
   const [filter, setFilter] = useState('All');
+  const [ordersBucket, setOrdersBucket] = useState('all'); // 'all' | 'scheduled' | 'carried_over' | 'issues' | 'history'
+  const [customerSubTab, setCustomerSubTab] = useState('directory'); // 'directory' | 'feedback'
+  const [financeRefundsOnly, setFinanceRefundsOnly] = useState(false);
   const [orderProcessFilter, setOrderProcessFilter] = useState('All');
   const [orderDateFilter, setOrderDateFilter] = useState('all');
   const [orderSearch, setOrderSearch] = useState('');
@@ -465,6 +481,9 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
     if (isDemo) {
       const ws = await managementDataAdapter.loadWorkspace();
       applyWorkspace(ws);
+      managementDataAdapter.loadCashRemittances?.().then((rows) => {
+        if (Array.isArray(rows)) setCashRemittances(rows);
+      }).catch(() => {});
       setBackendStatus('demo');
       setBackendError('');
       return true;
@@ -473,6 +492,9 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
       await managementDataAdapter.autoCancelOverdueOrdersPast8pm?.().catch(() => {});
       const ws = await managementDataAdapter.loadWorkspace();
       applyWorkspace(ws);
+      managementDataAdapter.loadCashRemittances?.().then((rows) => {
+        if (Array.isArray(rows)) setCashRemittances(rows);
+      }).catch(() => {});
       const nextStatus = ws.backendStatus || 'online';
       setBackendStatus(nextStatus);
       setBackendError(ws.backendError || '');
@@ -1078,6 +1100,43 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
     setTrips((prev) => prev.map((t) => (t.id === tripId ? { ...t, remittance: decision } : t)));
   };
 
+  const handleVerifyCashHandoverGroup = async (group, { countedCents, reason = '', reportDiscrepancy = false }) => {
+    if (isOwner) return;
+    if (!isDemo) {
+      if (group.batchId) {
+        await managementDataAdapter.verifyCashHandoverBatch({
+          batchId: group.batchId,
+          countedCents,
+          note: reason,
+          reportDiscrepancy
+        });
+      } else {
+        // Backward-compatible fallback for legacy unbatched order-level cash_remittances rows
+        const linkedRemits = group.orders.map((entry) => entry.remit).filter((r) => r?.id);
+        for (const r of linkedRemits) {
+          const shareCents = reportDiscrepancy ? Math.min(countedCents, r.expected_cash_cents) : r.expected_cash_cents;
+          await managementDataAdapter.reviewCashRemittance(r.id, shareCents, reason, reportDiscrepancy);
+        }
+      }
+      await syncFromBackend();
+      return;
+    }
+    const nextStatus = reportDiscrepancy || countedCents !== group.expectedCents ? 'Discrepancy' : 'Verified';
+    const orderIds = new Set(group.orders.map((entry) => entry.order.id));
+    setOrders((prev) =>
+      prev.map((o) => (orderIds.has(o.id) ? { ...o, remittance: nextStatus, remittanceReviewNote: reason } : o))
+    );
+    managementDataAdapter.recordAuditEvent?.({
+      category: 'Cash',
+      action: nextStatus === 'Verified' ? 'cash_handover_verified' : 'cash_handover_discrepancy',
+      entityType: 'cash_handover_batch',
+      entityId: group.key,
+      description: `${nextStatus === 'Verified' ? 'Confirmed' : 'Flagged discrepancy on'} cash handover from ${group.staffName} (${formatMoney(countedCents / 100)} counted vs ${formatMoney(group.expectedPhp)} expected)${reason ? `: ${reason}` : ''}`,
+      actorName: displayName || 'Manager',
+      actorRole: 'manager'
+    });
+  };
+
   const handleRecordBottleReturnStockIn = async ({ productId = 'purified_round5', quantity = 0, reason = '' }) => {
     const qty = Math.floor(Number(quantity) || 0);
     if (qty <= 0) return;
@@ -1108,14 +1167,26 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
               : filter === 'Delivered / Completed' || filter === 'Completed'
                 ? !cancelled && ['Completed', 'Delivered', 'Picked Up'].includes(effStatus)
                 : effStatus === filter);
+        const matchesBucket =
+          ordersBucket === 'all' ||
+          (ordersBucket === 'scheduled'
+            ? classifyEndOfDayOrder(o).category === 'future_scheduled'
+            : ordersBucket === 'carried_over'
+              ? ['carry_over_claimed', 'financial_review_hold'].includes(classifyEndOfDayOrder(o).category)
+              : ordersBucket === 'issues'
+                ? Boolean(o.issueReason || o.issue || o.stage === 'failed' || o.paymentReferenceReview || o.cancellationRequestStatus === 'Pending')
+                : ordersBucket === 'history'
+                  ? cancelled || ['Completed', 'Delivered', 'Picked Up'].includes(effStatus)
+                  : true);
         return (
+          matchesBucket &&
           matchesDate &&
           matchesStatus &&
           matchesHistoryProcessFilter(o, orderProcessFilter) &&
           matchesOrderSearch(o, orderSearch)
         );
       }),
-    [consolidatedOrders, filter, orderDateFilter, orderProcessFilter, orderSearch]
+    [consolidatedOrders, ordersBucket, filter, orderDateFilter, orderProcessFilter, orderSearch]
   );
 
   const popupNotices = useMemo(() => {
@@ -1326,11 +1397,7 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
 
             {sidebarGroups.map((group) => {
               const GroupIcon = group.icon;
-              const hasActiveChild = group.items.some(
-                ([id]) =>
-                  page === id ||
-                  (id === 'settings' && (page === 'customize-dashboard' || page === 'dashboard-settings'))
-              );
+              const hasActiveChild = group.items.some(([id]) => isSidebarItemActiveForPage(id, page, isOwner));
               const isOpen = sidebar.collapsed ? true : (openGroups[group.id] ?? true);
               return (
                 <div className={'mgmt-side-group ' + (hasActiveChild ? 'has-active' : '')} key={group.id}>
@@ -1354,15 +1421,17 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
                   {isOpen && (
                     <div className="mgmt-side-group-items">
                       {group.items.map(([id, label, Icon]) => {
-                        const isItemActive =
-                          page === id ||
-                          (id === 'settings' && (page === 'customize-dashboard' || page === 'dashboard-settings'));
+                        const isItemActive = isSidebarItemActiveForPage(id, page, isOwner);
                         return (
                           <button
                             type="button"
                             key={id}
                             className={'mgmt-sidebtn mgmt-sidebtn-sub ' + (isItemActive ? 'active' : '')}
-                            onClick={() => go(id)}
+                            onClick={() => {
+                              setFinanceRefundsOnly(false);
+                              if (id === 'orders') setOrdersBucket('all');
+                              go(id);
+                            }}
                             title={label}
                             aria-label={label}
                           >
@@ -1426,13 +1495,92 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
             </div>
           )}
 
-          {((isManager && ['dashboard', 'queue', 'collections', 'staff', 'remittance'].includes(page)) ||
-            (isOwner && ['queue', 'collections', 'staff', 'remittance'].includes(page))) && (
+          {/* Consolidated Workspace Sub-Navigation Tabs (PART 4 — Manager & Owner) */}
+          {isManager && ['queue', 'orders'].includes(page) && (
+            <div className="mgmt-controls" role="tablist" aria-label="Orders workspace tabs" style={{ marginBottom: 12 }}>
+              <button type="button" role="tab" aria-selected={page === 'queue'} className={page === 'queue' ? 'active' : ''} onClick={() => { setOrdersBucket('all'); go('queue'); }}>Active Today</button>
+              <button type="button" role="tab" aria-selected={page === 'orders' && ordersBucket === 'scheduled'} className={page === 'orders' && ordersBucket === 'scheduled' ? 'active' : ''} onClick={() => { setOrdersBucket('scheduled'); setFilter('All'); go('orders'); }}>Scheduled</button>
+              <button type="button" role="tab" aria-selected={page === 'orders' && ordersBucket === 'carried_over'} className={page === 'orders' && ordersBucket === 'carried_over' ? 'active' : ''} onClick={() => { setOrdersBucket('carried_over'); setFilter('All'); go('orders'); }}>Carried Over</button>
+              <button type="button" role="tab" aria-selected={page === 'orders' && ordersBucket === 'issues'} className={page === 'orders' && ordersBucket === 'issues' ? 'active' : ''} onClick={() => { setOrdersBucket('issues'); setFilter('All'); go('orders'); }}>Issues</button>
+              <button type="button" role="tab" aria-selected={page === 'orders' && (ordersBucket === 'history' || ordersBucket === 'all')} className={page === 'orders' && (ordersBucket === 'history' || ordersBucket === 'all') ? 'active' : ''} onClick={() => { setOrdersBucket('history'); setFilter('All'); go('orders'); }}>History</button>
+            </div>
+          )}
+
+          {isManager && ['collections', 'verification'].includes(page) && (
+            <div className="mgmt-controls" role="tablist" aria-label="Delivery Operations tabs" style={{ marginBottom: 12 }}>
+              <button type="button" role="tab" aria-selected={page === 'collections'} className={page === 'collections' ? 'active' : ''} onClick={() => go('collections')}>Trips &amp; Pickups</button>
+              <button type="button" role="tab" aria-selected={page === 'verification'} className={page === 'verification' ? 'active' : ''} onClick={() => go('verification')}>Verification</button>
+              <button type="button" role="tab" aria-selected={false} onClick={() => { setOrdersBucket('issues'); setFilter('All'); go('orders'); }}>Issues</button>
+            </div>
+          )}
+
+          {isManager && ['approvals', 'payments', 'remittance', 'reports'].includes(page) && (
+            <div className="mgmt-controls" role="tablist" aria-label="Finance tabs" style={{ marginBottom: 12 }}>
+              <button type="button" role="tab" aria-selected={page === 'approvals'} className={page === 'approvals' ? 'active' : ''} onClick={() => { setFinanceRefundsOnly(false); go('approvals'); }}>Payment Verification</button>
+              <button type="button" role="tab" aria-selected={page === 'payments' && !financeRefundsOnly} className={page === 'payments' && !financeRefundsOnly ? 'active' : ''} onClick={() => { setFinanceRefundsOnly(false); go('payments'); }}>Payment Records</button>
+              <button type="button" role="tab" aria-selected={page === 'remittance'} className={page === 'remittance' ? 'active' : ''} onClick={() => { setFinanceRefundsOnly(false); go('remittance'); }}>Cash Handover</button>
+              <button type="button" role="tab" aria-selected={page === 'payments' && financeRefundsOnly} className={page === 'payments' && financeRefundsOnly ? 'active' : ''} onClick={() => { setFinanceRefundsOnly(true); go('payments'); }}>Refunds &amp; Adjustments</button>
+              <button type="button" role="tab" aria-selected={page === 'reports'} className={page === 'reports' ? 'active' : ''} onClick={() => { setFinanceRefundsOnly(false); go('reports'); }}>Reports</button>
+            </div>
+          )}
+
+          {isOwner && ['orders', 'collections', 'customers', 'inventory', 'queue'].includes(page) && (
+            <div className="mgmt-controls" role="tablist" aria-label="Business Monitoring tabs" style={{ marginBottom: 12 }}>
+              <button type="button" role="tab" aria-selected={page === 'orders'} className={page === 'orders' ? 'active' : ''} onClick={() => { setOrdersBucket('all'); go('orders'); }}>Orders</button>
+              <button type="button" role="tab" aria-selected={page === 'collections'} className={page === 'collections' ? 'active' : ''} onClick={() => go('collections')}>Delivery</button>
+              <button type="button" role="tab" aria-selected={page === 'customers'} className={page === 'customers' ? 'active' : ''} onClick={() => go('customers')}>Customers &amp; Feedback</button>
+              <button type="button" role="tab" aria-selected={page === 'inventory'} className={page === 'inventory' ? 'active' : ''} onClick={() => go('inventory')}>Inventory</button>
+              <button type="button" role="tab" aria-selected={page === 'queue'} className={page === 'queue' ? 'active' : ''} onClick={() => go('queue')}>Carried Over &amp; Queue</button>
+            </div>
+          )}
+
+          {isOwner && ['reports', 'payments', 'approvals', 'remittance'].includes(page) && (
+            <div className="mgmt-controls" role="tablist" aria-label="Owner Finance & Reports tabs" style={{ marginBottom: 12 }}>
+              <button type="button" role="tab" aria-selected={page === 'reports'} className={page === 'reports' ? 'active' : ''} onClick={() => { setFinanceRefundsOnly(false); go('reports'); }}>Reports</button>
+              <button type="button" role="tab" aria-selected={page === 'payments' && !financeRefundsOnly} className={page === 'payments' && !financeRefundsOnly ? 'active' : ''} onClick={() => { setFinanceRefundsOnly(false); go('payments'); }}>Payment Records</button>
+              <button type="button" role="tab" aria-selected={page === 'approvals'} className={page === 'approvals' ? 'active' : ''} onClick={() => { setFinanceRefundsOnly(false); go('approvals'); }}>Payment Verification</button>
+              <button type="button" role="tab" aria-selected={page === 'remittance'} className={page === 'remittance' ? 'active' : ''} onClick={() => { setFinanceRefundsOnly(false); go('remittance'); }}>Cash Handovers</button>
+              <button type="button" role="tab" aria-selected={page === 'payments' && financeRefundsOnly} className={page === 'payments' && financeRefundsOnly ? 'active' : ''} onClick={() => { setFinanceRefundsOnly(true); go('payments'); }}>Refunds &amp; Adjustments</button>
+            </div>
+          )}
+
+          {isOwner && ['products', 'payment-settings', 'settings'].includes(page) && (
+            <div className="mgmt-controls" role="tablist" aria-label="Business Setup tabs" style={{ marginBottom: 12 }}>
+              <button type="button" role="tab" aria-selected={page === 'products'} className={page === 'products' ? 'active' : ''} onClick={() => go('products')}>Products &amp; Sizes</button>
+              <button type="button" role="tab" aria-selected={page === 'payment-settings'} className={page === 'payment-settings' ? 'active' : ''} onClick={() => go('payment-settings')}>Payment Settings</button>
+              <button type="button" role="tab" aria-selected={page === 'settings'} className={page === 'settings' ? 'active' : ''} onClick={() => go('settings')}>Station &amp; Rules</button>
+            </div>
+          )}
+
+          {page === 'remittance' && (
+            <>
+              <Heading
+                kicker={isOwner ? 'Finance Oversight' : 'Automated Cash Handover'}
+                title={isOwner ? 'Cash Handover Summary' : 'Cash Handover Verification'}
+                subtitle={
+                  isOwner
+                    ? 'Read-only daily cash collection totals, outstanding handovers, verified totals, and discrepancies.'
+                    : 'Delivered cash collections are grouped automatically by employee, trip, and business date. Confirm physical cash receipt or flag discrepancies.'
+                }
+              />
+              <CashHandoverPanel
+                orders={orders}
+                remittances={cashRemittances}
+                isOwner={isOwner}
+                onVerifyGroup={handleVerifyCashHandoverGroup}
+              />
+            </>
+          )}
+
+          {((isManager && ['dashboard', 'queue', 'collections', 'staff'].includes(page)) ||
+            (isOwner && ['queue', 'collections', 'staff'].includes(page))) && (
             <ManagerSimplified
               page={page}
               go={go}
               orders={orders}
               trips={trips}
+              stock={stock}
+              remittances={cashRemittances}
               employees={employeesWithAvatars}
               isOwner={isOwner}
               displayName={displayName}
@@ -1505,14 +1653,35 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
           )}
 
           {page === 'customers' && (
-            <CustomerDirectory
-              customers={customers}
-              orders={orders}
-              lentAssets={lentAssets}
-              actorName={displayName || (isOwner ? 'Admin' : 'Manager')}
-              onRecordBottleReturnStockIn={handleRecordBottleReturnStockIn}
-              onNotice={setNotification}
-            />
+            <>
+              <div className="mgmt-controls" role="tablist" aria-label="Customers & Feedback tabs" style={{ marginBottom: 12 }}>
+                <button type="button" role="tab" aria-selected={customerSubTab === 'directory'} className={customerSubTab === 'directory' ? 'active' : ''} onClick={() => setCustomerSubTab('directory')}>
+                  Customer Directory
+                </button>
+                <button type="button" role="tab" aria-selected={customerSubTab === 'feedback'} className={customerSubTab === 'feedback' ? 'active' : ''} onClick={() => setCustomerSubTab('feedback')}>
+                  Customer Feedback &amp; Ratings
+                </button>
+              </div>
+              {customerSubTab === 'feedback' ? (
+                <>
+                  <Heading
+                    kicker="Customer Insights"
+                    title="Customer Ratings &amp; Feedback"
+                    subtitle="Verified post-completion ratings for Delivery Service, Water Quality, and Staff Service."
+                  />
+                  <CustomerFeedbackAnalytics isDemo={isDemo} />
+                </>
+              ) : (
+                <CustomerDirectory
+                  customers={customers}
+                  orders={orders}
+                  lentAssets={lentAssets}
+                  actorName={displayName || (isOwner ? 'Admin' : 'Manager')}
+                  onRecordBottleReturnStockIn={handleRecordBottleReturnStockIn}
+                  onNotice={setNotification}
+                />
+              )}
+            </>
           )}
 
           {page === 'pos' && (() => {
@@ -2259,35 +2428,60 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
 
           {page === 'payments' && (
             <>
-              <Heading kicker="Multi-channel collections" title="Payments" subtitle="Track Cash, GCash, BPI, and BDO collections separately from fulfillment." />
-              <button type="button" className="mgmt-btn secondary" onClick={() => go('approvals')}>Open Payment Verification <FiArrowRight /></button>
-              <FinancialReviewWorkspace isOwner={isOwner} isDemo={isDemo} onWrite={syncFromBackend} />
-              <div className="mgmt-stats">
-                <Stat label="Paid Total" value={formatMoney(revenue)} Icon={PesoIcon} />
-                <Stat label="Outstanding" value={formatMoney(unpaid)} Icon={FiClock} />
-              </div>
-              {orders.slice(0, 50).map((o) => (
-                <div className="mgmt-card mgmt-order" key={o.id}>
-                  <div className="mgmt-order-head">
-                    <strong className="ab-order-title" title={`${o.id} · ${o.customer}`}>
-                      {formatOrderTitle(o.customer, o.id)}
-                    </strong>
-                    <Pill>{o.paymentStatus}</Pill>
+              <Heading
+                kicker="Finance &amp; Collections"
+                title={financeRefundsOnly ? 'Refunds & Financial Adjustments' : 'Payment Records'}
+                subtitle={
+                  financeRefundsOnly
+                    ? 'Review paid cancellations, manual refunds, and financial adjustments with full audit traceability.'
+                    : 'Track exact order totals, down payments, amounts paid, remaining balances, references, and cash collected.'
+                }
+              />
+              {financeRefundsOnly ? (
+                <FinancialReviewWorkspace isOwner={isOwner} isDemo={isDemo} onWrite={syncFromBackend} />
+              ) : (
+                <>
+                  <div className="mgmt-stats">
+                    <Stat label="Paid Total" value={formatMoney(revenue)} Icon={PesoIcon} />
+                    <Stat label="Outstanding" value={formatMoney(unpaid)} Icon={FiClock} />
                   </div>
-                  {o.gallonLabel && (
-                    <div className="gallon-tag-row">
-                      <span className="gallon-tag">{o.gallonLabel}</span>
-                    </div>
-                  )}
-                  <p className="tnum" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <PaymentMethodIcon method={o.paymentMethod || 'Cash'} size={17} />
-                    <span>{o.source} · {formatPaymentMethodLabel(o.paymentMethod || 'Cash')} · {formatMoney(o.amount)}</span>
-                  </p>
-                  {o.paymentStatus !== 'Paid' && o.status !== 'Cancelled' && (
-                    <button type="button" className="mgmt-btn secondary" onClick={() => openOrder(o)}>View Order <FiArrowRight /></button>
-                  )}
-                </div>
-              ))}
+                  {orders.slice(0, 50).map((o) => {
+                    const summary = computeOrderPaymentSummary(o);
+                    const cashCollected = Number(o.actualCashCollected ?? o.cashCollected ?? 0) || 0;
+                    return (
+                      <div className="mgmt-card mgmt-order" key={o.id}>
+                        <div className="mgmt-order-head">
+                          <strong className="ab-order-title" title={`${o.id} · ${o.customer}`}>
+                            {formatOrderTitle(o.customer, o.id)}
+                          </strong>
+                          <Pill>{o.paymentStatus}</Pill>
+                        </div>
+                        {o.gallonLabel && (
+                          <div className="gallon-tag-row">
+                            <span className="gallon-tag">{o.gallonLabel}</span>
+                          </div>
+                        )}
+                        <p className="tnum" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                          <PaymentMethodIcon method={o.paymentMethod || 'Cash'} size={17} />
+                          <span><strong>{formatPaymentMethodLabel(o.paymentMethod || 'Cash')}</strong> · Total: <strong>{formatMoney(summary.totalAmount)}</strong></span>
+                          {summary.requiredDownPayment > 0 && <span>· Down Payment: <strong>{formatMoney(summary.requiredDownPayment)}</strong></span>}
+                          <span>· Paid: <strong>{formatMoney(summary.amountPaid)}</strong></span>
+                          <span>· Remaining: <strong>{formatMoney(summary.remainingBalance)}</strong></span>
+                          {cashCollected > 0 && <span>· Cash Collected: <strong>{formatMoney(cashCollected)}</strong></span>}
+                        </p>
+                        {(o.reference || o.paymentReference) && (
+                          <p className="mgmt-sub tnum" style={{ margin: '2px 0 6px' }}>
+                            Reference: <code>{o.reference || o.paymentReference}</code>
+                          </p>
+                        )}
+                        {o.paymentStatus !== 'Paid' && o.status !== 'Cancelled' && (
+                          <button type="button" className="mgmt-btn secondary" onClick={() => openOrder(o)}>View Order <FiArrowRight /></button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </>
+              )}
             </>
           )}
 
@@ -2314,18 +2508,22 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
               <Heading
                 kicker="Manager access"
                 title="More Modules"
-                subtitle="Open another operational workspace."
+                subtitle="Secondary operational tools."
               />
               <div className="mgmt-more">
-                {managerModules
-                  .filter(([id]) => !['dashboard', 'orders', 'queue', 'reports'].includes(id) && (id !== 'pos' || canManagerPos))
-                  .map(([id, label, Icon]) => (
-                    <button type="button" key={id} onClick={() => go(id)}>
-                      <Icon />
-                      <strong>{label}</strong>
-                      <small>{SIDEBAR_MODULE_DESC[id] || 'Open module'}</small>
-                    </button>
-                  ))}
+                {[
+                  ['customers', 'Customers', FiUsers],
+                  ['inventory', 'Inventory', FiPackage],
+                  ['staff', 'Team', FiUsers],
+                  ...(canManagerPos ? [['pos', 'POS', FiShoppingCart]] : []),
+                  ['notifications', 'Notifications', FiBell]
+                ].map(([id, label, Icon]) => (
+                  <button type="button" key={id} onClick={() => go(id)}>
+                    <Icon />
+                    <strong>{label}</strong>
+                    <small>{SIDEBAR_MODULE_DESC[id] || 'Open module'}</small>
+                  </button>
+                ))}
                 <button type="button" onClick={logout}><FiLogOut /><strong>Log Out</strong><small>Exit business workspace</small></button>
               </div>
             </>
@@ -2349,35 +2547,41 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
       <nav className={'mgmt-bottom' + (bottomNavVisible ? '' : ' is-hidden')} aria-label="Primary management navigation">
         {(isOwner
           ? [
-              ['dashboard', 'Home', FiHome],
-              ['reports', 'Reports', FiBarChart2],
-              ['orders', 'Monitoring', FiClipboard],
+              ['dashboard', 'Dashboard', FiHome],
+              ['orders', 'Monitoring', FiLayers],
+              ['reports', 'Finance', FiBarChart2],
+              ['employees', 'Team', FiUsers],
               ['more', 'More', FiMenu]
             ]
           : [
-              ['dashboard', 'Home', FiHome],
-              ['orders', 'Orders', FiClipboard],
-              ['queue', 'Operations', FiTruck],
-              ['reports', 'Reports', FiBarChart2],
+              ['dashboard', 'Dashboard', FiHome],
+              ['queue', 'Orders', FiClipboard],
+              ['collections', 'Delivery', FiTruck],
+              ['approvals', 'Finance', PesoIcon],
               ['more', 'More', FiMenu]
             ]
-        ).map(([id, label, Icon]) => (
-          <button
-            type="button"
-            key={id}
-            className={
-              page === id ||
-              (id === 'more' &&
-                !(isOwner ? ['dashboard', 'reports', 'orders'] : ['dashboard', 'orders', 'queue', 'reports']).includes(page))
-                ? 'active'
-                : ''
-            }
-            onClick={() => go(id)}
-          >
-            <Icon />
-            {label}
-          </button>
-        ))}
+        ).map(([id, label, Icon]) => {
+          const isPrimaryActive =
+            id === 'more'
+              ? isOwner
+                ? ['more', 'settings', 'products', 'payment-settings', 'audit', 'notifications'].includes(page)
+                : ['more', 'customers', 'inventory', 'staff', 'pos', 'notifications'].includes(page)
+              : isSidebarItemActiveForPage(id, page, isOwner);
+          return (
+            <button
+              type="button"
+              key={id}
+              className={isPrimaryActive ? 'active' : ''}
+              onClick={() => {
+                setFinanceRefundsOnly(false);
+                go(id);
+              }}
+            >
+              <Icon />
+              {label}
+            </button>
+          );
+        })}
       </nav>
 
       {stockOpen && (

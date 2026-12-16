@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FiCamera, FiCheckCircle, FiClipboard, FiFileText, FiMapPin, FiTruck, FiWifiOff, FiXCircle } from 'react-icons/fi';
+import { FiAlertTriangle, FiCamera, FiCheckCircle, FiClipboard, FiClock, FiFileText, FiMapPin, FiPlay, FiTruck, FiWifiOff, FiXCircle } from 'react-icons/fi';
 import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import PesoIcon from '../components/PesoIcon.jsx';
 import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
 import { formatMoney, formatOrderTitle } from '../data/managerDemo.js';
 import { consolidateOrderHistory, isOrderCancelled } from '../utils/orderStatusWorkflow.js';
+import {
+  classifyEndOfDayOrder,
+  getOrderScheduledDateIso
+} from '../utils/deliveryScheduleCutoffs.js';
 
 const labelFor = (o) =>
   o.stage === 'collectionClaimed' || o.stage === 'collectionTransit' ? 'Collect' : o.stage === 'refilling' ? 'Preparation' : 'Delivery';
@@ -86,9 +90,30 @@ export default function StaffTripWorkspace({
   const delivered = tripOrders.filter((o) => o.stage === 'delivered');
   const waiting = tripOrders.filter((o) => o.stage === 'out');
   const failed = tripOrders.filter((o) => o.stage === 'failed');
-  const available = visibleAssigned.filter((o) => o.stage === 'delivery');
+  const carriedOverAssigned = useMemo(
+    () =>
+      visibleAssigned
+        .map((o) => ({ order: o, eod: classifyEndOfDayOrder(o) }))
+        .filter(({ eod }) => eod.category === 'carry_over_claimed' || eod.category === 'financial_review_hold')
+        .sort((a, b) => (b.eod.daysCarriedOver || 0) - (a.eod.daysCarriedOver || 0)),
+    [visibleAssigned]
+  );
+  const carriedOverIdSet = useMemo(() => new Set(carriedOverAssigned.map(({ order }) => order.id)), [carriedOverAssigned]);
+  const available = visibleAssigned.filter((o) => o.stage === 'delivery' && !carriedOverIdSet.has(o.id));
   const selectedValid = available.filter((o) => selected.includes(o.id));
-  const otherTasks = visibleAssigned.filter((o) => o.stage !== 'out');
+  const otherTasks = visibleAssigned.filter((o) => o.stage !== 'out' && !carriedOverIdSet.has(o.id));
+  const resumeCarriedOverTask = (order) => {
+    if (!order) return;
+    if (order.stage === 'out') {
+      onComplete?.(order.id);
+      return;
+    }
+    if (order.stage === 'delivery') {
+      onDispatch?.([order.id]);
+      return;
+    }
+    onDetails?.(order.id);
+  };
   const completedOrders = useMemo(
     () =>
       consolidateOrderHistory(
@@ -108,26 +133,117 @@ export default function StaffTripWorkspace({
 
   return (
     <div className="staffapp-trip-workspace">
-      <div className="staffapp-trip-switch" role="group" aria-label="Task status">
-        <button type="button" className={tab === 'active' ? 'active' : ''} onClick={() => setTab('active')}>
-          Active ({assigned.length})
-        </button>
-        <button
-          type="button"
-          className={(tab === 'completed' ? 'active' : '') + (unseenCompletedCount > 0 ? ' has-new' : '')}
-          onClick={() => {
-            setTab('completed');
-            onViewedCompleted?.();
-          }}
-        >
-          <span>Completed ({completedOrders.length})</span>
-          {unseenCompletedCount > 0 && (
-            <em className="staffapp-completed-new-pill">+{unseenCompletedCount} new</em>
-          )}
-        </button>
-      </div>
+      <section className="staffapp-panel" aria-label="My Tasks summary" style={{ marginBottom: 12, padding: '12px 14px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div>
+            <strong style={{ fontSize: 13, letterSpacing: '0.04em', textTransform: 'uppercase' }}>MY TASKS</strong>
+            <p className="staffapp-muted" style={{ margin: '2px 0 0', fontSize: 12.5 }}>
+              <strong className="tnum">{assigned.length}</strong> active assigned task{assigned.length === 1 ? '' : 's'}
+              {carriedOverAssigned.length > 0 ? (
+                <> · <strong style={{ color: '#b42318' }} className="tnum">{carriedOverAssigned.length} unfinished / carried over requiring attention</strong></>
+              ) : (
+                ' · All tasks on schedule'
+              )}
+            </p>
+          </div>
+          <div className="staffapp-trip-switch" role="group" aria-label="Task status" style={{ margin: 0 }}>
+            <button type="button" className={tab === 'active' ? 'active' : ''} onClick={() => setTab('active')}>
+              Active ({assigned.length})
+            </button>
+            <button
+              type="button"
+              className={(tab === 'completed' ? 'active' : '') + (unseenCompletedCount > 0 ? ' has-new' : '')}
+              onClick={() => {
+                setTab('completed');
+                onViewedCompleted?.();
+              }}
+            >
+              <span>Completed ({completedOrders.length})</span>
+              {unseenCompletedCount > 0 && (
+                <em className="staffapp-completed-new-pill">+{unseenCompletedCount} new</em>
+              )}
+            </button>
+          </div>
+        </div>
+      </section>
       {tab === 'active' ? (
         <>
+          {carriedOverAssigned.length > 0 && (
+            <section
+              className="staffapp-panel"
+              aria-label="Unfinished and carried-over tasks"
+              style={{
+                marginBottom: 14,
+                padding: '14px',
+                border: '1.5px solid rgba(180, 35, 24, 0.45)',
+                background: 'rgba(254, 242, 242, 0.85)'
+              }}
+            >
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
+                <h2 style={{ margin: 0, fontSize: 14, color: '#991b1b', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <FiAlertTriangle aria-hidden="true" /> UNFINISHED / CARRIED-OVER TASKS ({carriedOverAssigned.length})
+                </h2>
+                <span className="mgmt-pill warn" style={{ background: '#fee2e2', color: '#991b1b', borderColor: '#fca5a5' }}>
+                  Requires Immediate Action
+                </span>
+              </div>
+              <div style={{ display: 'grid', gap: 10 }}>
+                {carriedOverAssigned.map(({ order: o, eod }) => {
+                  const origDate = getOrderScheduledDateIso(o) || String(o.date || o.createdAt || '').slice(0, 10) || 'Previous day';
+                  const qty = o.quantity || o.items?.reduce((n, i) => n + (Number(i.quantity) || 0), 0) || 1;
+                  return (
+                    <article
+                      key={`carry-${o.id}`}
+                      className="staffapp-task-mini"
+                      style={{
+                        border: '1px solid rgba(217, 119, 6, 0.5)',
+                        background: 'var(--a-surface, #ffffff)'
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                          <span className="mgmt-pill warn" style={{ background: '#dc2626', color: '#fff', borderColor: '#dc2626', fontWeight: 800 }}>
+                            OVERDUE
+                          </span>
+                          <span className="mgmt-pill warn" style={{ background: '#fef3c7', color: '#92400e', borderColor: '#f59e0b', fontWeight: 700 }}>
+                            <FiClock size={11} aria-hidden="true" /> CARRIED OVER · {eod.daysCarriedOver}d
+                          </span>
+                          <span className="staffapp-mini-type">{labelFor(o)}</span>
+                        </div>
+                        <strong className="ab-order-title" title={`${o.id} · ${o.customer}`}>
+                          {formatOrderTitle(o.customer, o.id)}
+                        </strong>
+                        {o.gallonLabel && (
+                          <div className="gallon-tag-row">
+                            <span className="gallon-tag">{o.gallonLabel}</span>
+                          </div>
+                        )}
+                        <OrderMetaStrip order={o} compact />
+                        <small style={{ display: 'block' }}>
+                          Original date: <strong className="tnum">{origDate}</strong> · {o.service || 'Delivery'} · <strong className="tnum">{qty} container{qty === 1 ? '' : 's'}</strong>
+                        </small>
+                        <small style={{ display: 'block' }}>
+                          Last activity: <strong>{stageLabel(o)}</strong> · Assigned: <strong>{o.claimedBy || o.assigned || 'Assigned to you'}</strong>
+                        </small>
+                      </div>
+                      <div className="staffapp-mini-actions">
+                        <button type="button" className="staffapp-primary" onClick={() => resumeCarriedOverTask(o)}>
+                          <FiPlay aria-hidden="true" /> Resume Task
+                        </button>
+                        <button type="button" className="staffapp-secondary" onClick={() => onDetails(o.id)}>Details</button>
+                        {onOpenMap && (o.address || o.latitude != null) && (
+                          <button type="button" className="staffapp-secondary ab-map-trigger-btn" onClick={() => onOpenMap(o)}>
+                            <FiMapPin /> Map
+                          </button>
+                        )}
+                        {onAction(o)}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          )}
           {activeTrip && (
             <section className="staffapp-trip-panel">
               <div className="staffapp-trip-head">
@@ -250,7 +366,7 @@ export default function StaffTripWorkspace({
             </section>
           )}
           <section className="staffapp-task-remaining">
-            <h2>Other Assigned Tasks <small>{otherTasks.filter((o) => o.stage !== 'delivery').length}</small></h2>
+            <h2>ACTIVE TASKS <small>{otherTasks.filter((o) => o.stage !== 'delivery').length}</small></h2>
             {otherTasks
               .filter((o) => o.stage !== 'delivery')
               .map((o) => (
@@ -293,7 +409,7 @@ export default function StaffTripWorkspace({
         <>
           <section className="staffapp-task-remaining">
             <div className="staffapp-completed-heading">
-              <h2>Completed Orders &amp; COD Remittance</h2>
+              <h2>Completed Orders &amp; Automatic Cash Handover</h2>
               <label>
                 <span>Completed date</span>
                 <input type="date" value={completedDate} onChange={(event) => setCompletedDate(event.target.value)} aria-label="Show completed tasks for date" />
@@ -301,8 +417,17 @@ export default function StaffTripWorkspace({
               {completedDate && <button type="button" className="staffapp-secondary" onClick={() => setCompletedDate('')}>All dates</button>}
             </div>
             {completedOrders.map((o) => {
-              const needsRemit = o.stage === 'delivered' && Number(o.cashCollected || 0) > 0 && !o.remittanceId && !['Submitted to Manager', 'Verified'].includes(o.remittance);
-              const needsResponse = ['Correction Requested','Rejected'].includes(o.remittance);
+              const cashAmt = Number(o.cashCollected || 0);
+              const hasCash = o.stage === 'delivered' && cashAmt > 0;
+              const remStatus = String(o.remittance || '').trim();
+              const needsResponse = ['Correction Requested', 'Rejected', 'Discrepancy'].includes(remStatus);
+              const cashHandoverLabel = !hasCash
+                ? (o.proofStorage === 'indexeddb' ? 'Photo proof saved on device' : 'Completed · No cash handover needed')
+                : remStatus === 'Verified'
+                  ? 'Cash Handover Verified by Manager'
+                  : needsResponse
+                    ? `Discrepancy / Response Required (${remStatus})`
+                    : 'Cash Recorded Automatically — Awaiting Manager Handover Confirmation';
               const isJustCompleted = Boolean(recentCompletedId && o.id === recentCompletedId);
               return (
                 <article className={'staffapp-task-mini ab-history-card' + (isJustCompleted ? ' is-just-completed' : '')} key={o.id}>
@@ -321,14 +446,10 @@ export default function StaffTripWorkspace({
                     <OrderMetaStrip order={o} compact />
                     <small>
                       {isOrderCancelled(o) ? 'Cancelled' : o.stage === 'delivered' ? 'Delivered' : o.stage === 'walkin_completed' ? 'Walk-in Counter' : 'Picked Up'} ·{' '}
-                      <span className="tnum">{formatMoney(isOrderCancelled(o) ? 0 : o.stage === 'walkin_completed' ? o.amount : o.cashCollected || 0)}</span>
+                      <span className="tnum">{formatMoney(isOrderCancelled(o) ? 0 : o.stage === 'walkin_completed' ? o.amount : cashAmt)}</span>
                     </small>
                     <small>
-                      {o.stage === 'delivered' && Number(o.cashCollected || 0) > 0
-                        ? `Remittance: ${o.remittance || 'Awaiting Remittance'}`
-                        : o.proofStorage === 'indexeddb'
-                          ? 'Photo proof saved on device'
-                          : 'Completed'}
+                      {cashHandoverLabel}
                     </small>
                   </div>
                   <div className="ab-history-actions-left">
@@ -338,19 +459,17 @@ export default function StaffTripWorkspace({
                         <FiFileText /> Receipt
                       </button>
                     )}
-                    {needsRemit && onSubmitRemittance && (
-                      <button type="button" className="staffapp-primary" onClick={() => onSubmitRemittance(o.id)}>
-                        <PesoIcon /> Submit Remittance
-                      </button>
+                    {hasCash && remStatus === 'Verified' && (
+                      <span className="staffapp-payment-badge"><FiCheckCircle /> Verified</span>
                     )}
-                    {(o.remittance === 'Submitted to Manager' || o.remittance === 'Pending') && (
-                      <span className="staffapp-payment-badge"><FiCheckCircle /> Awaiting review</span>
+                    {hasCash && remStatus !== 'Verified' && !needsResponse && (
+                      <span className="staffapp-payment-badge"><PesoIcon /> Awaiting Manager Confirmation</span>
                     )}
-                    {onRemittanceFollowup && o.remittanceId && o.remittance !== 'Verified' && (
+                    {onRemittanceFollowup && o.remittanceId && remStatus !== 'Verified' && (
                       <button type="button" className="staffapp-secondary" disabled={handoverBusy} onClick={() => {
                         setHandoverError('');
                         setHandoverNote({ id: o.id, reason: '' });
-                      }}>{needsResponse ? 'Respond to review' : 'Report discrepancy'}</button>
+                      }}>{needsResponse ? 'Respond to discrepancy' : 'Report discrepancy'}</button>
                     )}
                   </div>
                   {o.remittanceReviewNote && <p className="staffapp-muted">{o.remittanceReviewNote}</p>}

@@ -306,6 +306,10 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
     cancelCustomerOrder: (id, opts) => supabaseDataAdapter.cancelCustomerOrder(id, opts),
     reviewCustomerCancellation: (id, decision, note) => supabaseDataAdapter.reviewCustomerCancellation(id, decision, note),
     autoCancelOverdueOrdersPast8pm: () => supabaseDataAdapter.autoCancelOverdueOrdersPast8pm(),
+    listMyStaffActivityHistory: (limit) => supabaseDataAdapter.listMyStaffActivityHistory(limit),
+    reassignCarriedOverOrder: (orderId, targetEmployeeId, reason) =>
+      supabaseDataAdapter.reassignCarriedOverOrder(orderId, targetEmployeeId, reason),
+    verifyCashHandoverBatch: (payload) => supabaseDataAdapter.verifyCashHandoverBatch(payload),
     recordInventoryMovement: (input) => supabaseDataAdapter.recordInventoryMovement(input),
     createExpense: (payload) => supabaseDataAdapter.createExpense(payload),
     updateExpense: (id, patch) => supabaseDataAdapter.updateExpense(id, patch),
