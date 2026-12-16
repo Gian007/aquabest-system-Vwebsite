@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
-import { FiAlertTriangle, FiCheckCircle, FiCreditCard, FiShield, FiXCircle } from 'react-icons/fi';
-import { formatMoney, formatOrderTitle } from '../data/managerDemo.js';
+import { useEffect, useMemo, useState } from 'react';
+import { FiAlertTriangle, FiCheckCircle, FiCreditCard, FiEye, FiShield, FiXCircle } from 'react-icons/fi';
+import { formatMoney, formatOrderTitle, formatShortTimestamp } from '../data/managerDemo.js';
 import { isDigitalPaymentMethod, loadPaymentConfigs, normalizePaymentMethodKey } from '../services/paymentConfigService.js';
 import { isOrderCancelled } from '../utils/orderStatusWorkflow.js';
 import { computeOrderPaymentSummary } from '../utils/paymentBalance.js';
 import { formatPaymentMethodLabel } from './PaymentMethodIcons.jsx';
+import ProfileAvatar from './ProfileAvatar.jsx';
+import UnifiedOrderDetailModal from './UnifiedOrderDetailModal.jsx';
 import { formatUserFacingSupabaseError } from '../services/supabaseClient.js';
 import {
   extractVerificationReasons,
@@ -28,14 +30,31 @@ const getPaymentDestinationLabel = (order, configs) => {
   return 'Station configured receiving account';
 };
 
-export default function PaymentVerification({ orders, verifyPayment, reviewReference, reviewFlaggedOrder, openRemittance, isDemo, isOwner = false }) {
+export default function PaymentVerification({ orders, customers = [], verifyPayment, reviewReference, reviewFlaggedOrder, openRemittance, isDemo, isOwner = false }) {
   const [date, setDate] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [review, setReview] = useState(null);
   const [flagReview, setFlagReview] = useState(null);
+  const [detailOrder, setDetailOrder] = useState(null);
   const [status, setStatus] = useState('');
   const [paymentConfigs, setPaymentConfigs] = useState(null);
+
+  const customerAvatarByKey = useMemo(() => {
+    const map = new Map();
+    (Array.isArray(customers) ? customers : []).forEach((c) => {
+      if (!c?.avatarUrl) return;
+      if (c.id) map.set(`id:${c.id}`, c.avatarUrl);
+      if (c.name) map.set(`name:${String(c.name).trim().toLowerCase()}`, c.avatarUrl);
+    });
+    return map;
+  }, [customers]);
+
+  const resolveCustomerAvatar = (order) =>
+    order?.customerAvatarUrl ||
+    (order?.customerId ? customerAvatarByKey.get(`id:${order.customerId}`) : '') ||
+    (order?.customer ? customerAvatarByKey.get(`name:${String(order.customer).trim().toLowerCase()}`) : '') ||
+    '';
 
   useEffect(() => {
     let active = true;
@@ -219,34 +238,50 @@ export default function PaymentVerification({ orders, verifyPayment, reviewRefer
             ? Math.max(0, paySummary.totalAmount - paySummary.requiredDownPayment)
             : 0;
           const destination = getPaymentDestinationLabel(order, paymentConfigs);
+          const customerAvatar = resolveCustomerAvatar(order);
           return (
             <div className="mgmt-row payment-verification-row" key={order.id}>
-              <div>
-                <strong className="mgmt-row-title ab-order-title">{formatOrderTitle(order.customer, order.id)}</strong>
-                <p className="mgmt-sub">
-                  <strong>{formatPaymentMethodLabel(order.paymentMethod)}</strong> ·{' '}
-                  <span className="tnum">
-                    Expected now: <strong>{formatMoney(expectedNow)}</strong>
-                    {isDownPayment
-                      ? ` (Down Payment of ${formatMoney(paySummary.totalAmount)} · ${formatMoney(remainingAfterVerify)} balance on delivery)`
-                      : ' (Full Payment)'}
-                  </span>
-                </p>
-                <p className="mgmt-sub payment-verification-reference">
-                  {ref ? (
-                    <>Submitted reference: <code className="tnum" style={{ fontWeight: 700 }}>{ref}</code></>
-                  ) : (
-                    'Awaiting customer payment reference'
-                  )}
-                </p>
-                <p className="mgmt-sub">
-                  Receiving account: <strong>{destination}</strong> · Status: <strong>{order.paymentStatus || 'Pending Verification'}</strong>
-                </p>
-                <p className="mgmt-sub" style={{ fontSize: 11.5, opacity: 0.85 }}>
-                  Match reference number, exact amount, and receiving account against actual bank/e-wallet records before confirming.
-                </p>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+                <ProfileAvatar
+                  name={order.customer || 'Customer'}
+                  src={customerAvatar}
+                  className="ab-avatar-badge"
+                />
+                <div>
+                  <strong className="mgmt-row-title ab-order-title">{formatOrderTitle(order.customer, order.id)}</strong>
+                  <p className="mgmt-sub">
+                    Order Date: <strong className="tnum">{formatShortTimestamp(order.created_at || order.createdAt || order.date)}</strong> ·{' '}
+                    <strong>{formatPaymentMethodLabel(order.paymentMethod)}</strong> ·{' '}
+                    <span className="tnum">
+                      Expected now: <strong>{formatMoney(expectedNow)}</strong>
+                      {isDownPayment
+                        ? ` (Down Payment of ${formatMoney(paySummary.totalAmount)} · ${formatMoney(remainingAfterVerify)} balance on delivery)`
+                        : ' (Full Payment)'}
+                    </span>
+                  </p>
+                  <p className="mgmt-sub payment-verification-reference">
+                    {ref ? (
+                      <>Submitted reference: <code className="tnum" style={{ fontWeight: 700 }}>{ref}</code></>
+                    ) : (
+                      'Awaiting customer payment reference'
+                    )}
+                  </p>
+                  <p className="mgmt-sub">
+                    Receiving account: <strong>{destination}</strong> · Status: <strong>{order.paymentStatus || 'Pending Verification'}</strong>
+                  </p>
+                  <p className="mgmt-sub" style={{ fontSize: 11.5, opacity: 0.85 }}>
+                    Match reference number, exact amount, and receiving account against actual bank/e-wallet records before confirming.
+                  </p>
+                </div>
               </div>
               <div className="mgmt-order-actions">
+                <button
+                  type="button"
+                  className="mgmt-btn secondary"
+                  onClick={() => setDetailOrder(order)}
+                >
+                  <FiEye aria-hidden="true" /> View Details
+                </button>
                 <button type="button" className="mgmt-btn" disabled={Boolean(busy) || !ref || Boolean(review)} onClick={() => verify(order)}>
                   <FiCheckCircle aria-hidden="true" />{' '}
                   {busy === order.id && !review
@@ -302,19 +337,35 @@ export default function PaymentVerification({ orders, verifyPayment, reviewRefer
           </h2>
           {flagged.map((order) => (
             <div className="mgmt-row payment-verification-row" key={`flagged-${order.id}`}>
-              <div>
-                <strong className="mgmt-row-title ab-order-title">{formatOrderTitle(order.customer, order.id)}</strong>
-                <p className="mgmt-sub">{formatPaymentMethodLabel(order.paymentMethod)} · <span className="tnum">{formatMoney(order.amount)}</span> · Ref: {getOrderReference(order) || 'None'}</p>
-                <p className="mgmt-sub">
-                  <strong>{order.paymentReferenceReview === 'rejected' ? 'Rejected' : 'Correction requested'}:</strong>{' '}
-                  {order.paymentReferenceReviewReason || 'Awaiting updated customer submission.'}
-                </p>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                <ProfileAvatar name={order.customer || 'Customer'} src={resolveCustomerAvatar(order)} className="ab-avatar-badge" />
+                <div>
+                  <strong className="mgmt-row-title ab-order-title">{formatOrderTitle(order.customer, order.id)}</strong>
+                  <p className="mgmt-sub">{formatPaymentMethodLabel(order.paymentMethod)} · <span className="tnum">{formatMoney(order.amount)}</span> · Ref: {getOrderReference(order) || 'None'}</p>
+                  <p className="mgmt-sub">
+                    <strong>{order.paymentReferenceReview === 'rejected' ? 'Rejected' : 'Correction requested'}:</strong>{' '}
+                    {order.paymentReferenceReviewReason || 'Awaiting updated customer submission.'}
+                  </p>
+                </div>
               </div>
-              <span className="mgmt-pill warn">{order.paymentReferenceReview === 'rejected' ? 'Rejected' : 'Awaiting Correction'}</span>
+              <div className="mgmt-order-actions">
+                <button type="button" className="mgmt-btn secondary" onClick={() => setDetailOrder(order)}>
+                  <FiEye aria-hidden="true" /> View Details
+                </button>
+                <span className="mgmt-pill warn">{order.paymentReferenceReview === 'rejected' ? 'Rejected' : 'Awaiting Correction'}</span>
+              </div>
             </div>
           ))}
         </div>
       )}
+
+      <UnifiedOrderDetailModal
+        order={detailOrder}
+        readOnly
+        isDemo={isDemo}
+        actorRole={isOwner ? 'owner' : 'manager'}
+        onClose={() => setDetailOrder(null)}
+      />
     </section>
   );
 }

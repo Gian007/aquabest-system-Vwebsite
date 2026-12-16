@@ -1070,7 +1070,7 @@ export default function ManagerSimplified({
     const work = allOpsOrders.flatMap((o) =>
       [
         o.collectedAt ? { id: `${o.id}-collected`, employee: o.collectedBy || o.claimedBy || 'Staff', action: 'Collected containers', orderId: o.id, quantity: Number(o.collectedQty) || quantity(o), at: o.collectedAt } : null,
-        o.refillCompletedAt ? { id: `${o.id}-refilled`, employee: o.refilledBy || 'Staff', action: 'Refill completed', orderId: o.id, quantity: quantity(o), at: o.refillCompletedAt } : null,
+        o.refillCompletedAt ? { id: `${o.id}-refilled`, employee: o.refilledBy || 'Staff', action: 'Preparation completed', orderId: o.id, quantity: quantity(o), at: o.refillCompletedAt } : null,
         o.deliveredAt ? { id: `${o.id}-delivered`, employee: o.deliveredBy || o.assigned || 'Staff', action: 'Delivery completed', orderId: o.id, quantity: quantity(o), at: o.deliveredAt } : null,
         o.releasedAt ? { id: `${o.id}-released`, employee: o.releasedBy || 'Staff', action: 'Pickup completed', orderId: o.id, quantity: quantity(o), at: o.releasedAt } : null
       ].filter(Boolean)
@@ -1404,7 +1404,7 @@ export default function ManagerSimplified({
           <div className="staffapp-title manager-queue-title">
             <div>
               <h1>Operations Queue</h1>
-              <p>Active orders only (Collection, Refill, Ready, Out for Delivery). Delivered and Cancelled orders move immediately to Orders &amp; History.</p>
+              <p>Active orders only (Collection, Preparation, Ready, Out for Delivery). Delivered and Cancelled orders move immediately to Orders &amp; History.</p>
             </div>
             <button type="button" className="ab-table-btn" onClick={() => go('orders')}>
               Completed &amp; Cancelled History <FiArrowRight size={13} aria-hidden="true" />

@@ -5,6 +5,7 @@ import { managementDataAdapter } from '../services/managementDataAdapter.js';
 import { formatUserFacingSupabaseError, supabase } from '../services/supabaseClient.js';
 import { getLocalProof } from './staffProofStorage.js';
 import { formatMoney, formatOrderTitle, formatShortTimestamp } from '../data/managerDemo.js';
+import BottleHandoverPanel from '../components/BottleHandoverPanel.jsx';
 import './managerControl.css';
 import './managerSimplified.css';
 import './managerReview.css';
@@ -80,7 +81,14 @@ function summary(o) {
 const labelFor = (status) =>
   status === 'verified' ? 'Verified' : status === 'action_required' ? 'Action Required' : status === 'resolved' ? 'Resolved' : 'Pending Review';
 
-export default function ManagerDeliveryVerification({ managerOrders = [], onNotice }) {
+export default function ManagerDeliveryVerification({
+  managerOrders = [],
+  bottleHandoverBatches = [],
+  bottleHandoverUnsupported = false,
+  onVerifyBottleHandover,
+  onRefreshBottleHandovers,
+  onNotice
+}) {
   const [staffOrders, setStaffOrders] = useState(() => read(STAFF_DEMO_KEYS.orders, []));
   const [reviews, setReviews] = useState(() => {
     const saved = read(KEY, {});
@@ -460,6 +468,14 @@ export default function ManagerDeliveryVerification({ managerOrders = [], onNoti
           </section>
         </div>
       )}
+
+      <BottleHandoverPanel
+        batches={bottleHandoverBatches}
+        unsupported={bottleHandoverUnsupported}
+        role="manager"
+        onVerifyHandover={onVerifyBottleHandover}
+        onRefresh={onRefreshBottleHandovers}
+      />
     </div>
   );
 }

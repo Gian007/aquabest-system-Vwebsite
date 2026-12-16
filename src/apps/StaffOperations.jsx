@@ -27,6 +27,8 @@ import OrderChatDrawer from '../components/OrderChatDrawer.jsx';
 import CustomerCancellationRequests from '../components/CustomerCancellationRequests.jsx';
 import OrderMetaStrip from '../components/OrderMetaStrip.jsx';
 import CustomerDirectory from './CustomerDirectory.jsx';
+import BottleHandoverPanel from '../components/BottleHandoverPanel.jsx';
+import { clearOfflineOutboxOnLogout } from '../services/offlineOutbox.js';
 import { saveLocalProof, getLocalProof } from './staffProofStorage.js';
 import { AQUABEST_PRODUCTS, INITIAL_LENT_ASSETS, formatMoney, formatOrderTitle, formatShortTimestamp, resolveProduct } from '../data/managerDemo.js';
 import {
@@ -325,16 +327,67 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
   const [historyFilter, setHistoryFilter] = useState('All');
   const [historyDate, setHistoryDate] = useState('');
   const [myActivityEvents, setMyActivityEvents] = useState([]);
+  const [myActivityLoading, setMyActivityLoading] = useState(false);
+  const [myActivityError, setMyActivityError] = useState('');
+  const [bottleHandoverBatches, setBottleHandoverBatches] = useState([]);
+  const [bottleHandoverUnsupported, setBottleHandoverUnsupported] = useState(false);
+
+  const staffOwnerContext = useMemo(
+    () => ({
+      authUserId: currentUserId || '',
+      employeeId: staffSession?.employeeId || ''
+    }),
+    [currentUserId, staffSession?.employeeId]
+  );
+
+  const completeStaffTaskWithOwner = (event) =>
+    managementDataAdapter.completeMyTaskWithOfflineSupport({
+      ...event,
+      ownerAuthUserId: staffOwnerContext.authUserId,
+      ownerEmployeeId: staffOwnerContext.employeeId
+    });
+
+  const handleStaffLogout = () => {
+    clearOfflineOutboxOnLogout(staffOwnerContext);
+    onLogout?.();
+  };
+
+  const refreshMyBottleHandovers = async () => {
+    if (!isApiMode) return;
+    try {
+      const res = await managementDataAdapter.loadBottleHandoverBatches?.({ limit: 100 });
+      if (res) {
+        setBottleHandoverBatches(Array.isArray(res.batches) ? res.batches : []);
+        setBottleHandoverUnsupported(Boolean(res.unsupported));
+      }
+    } catch {
+      // Non-blocking
+    }
+  };
+
+  useEffect(() => {
+    if (page !== 'tasks' || !isApiMode) return undefined;
+    refreshMyBottleHandovers();
+    return undefined;
+  }, [page, isApiMode]);
 
   useEffect(() => {
     if (page !== 'history' || !isApiMode) return undefined;
     let active = true;
-    managementDataAdapter.listMyStaffActivityHistory?.(60)
+    setMyActivityLoading(true);
+    setMyActivityError('');
+    managementDataAdapter.listMyStaffActivityHistory?.(80)
       .then((rows) => {
-        if (active && Array.isArray(rows)) setMyActivityEvents(rows);
+        if (active) setMyActivityEvents(Array.isArray(rows) ? rows : []);
       })
-      .catch(() => {
-        // RPC requires migration 202612160005; gracefully degrade to scoped personal order history
+      .catch((err) => {
+        if (active) {
+          setMyActivityEvents([]);
+          setMyActivityError(formatUserFacingSupabaseError(err, 'staff-activity-history'));
+        }
+      })
+      .finally(() => {
+        if (active) setMyActivityLoading(false);
       });
     return () => { active = false; };
   }, [page, isApiMode]);
@@ -430,7 +483,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     if (!isApiMode) return undefined;
     const syncFromApi = async () => {
       try {
-        await managementDataAdapter.autoCancelOverdueOrdersPast8pm?.().catch(() => {});
+        // Phase C2: Staff 5s browser polling is strictly read-only — never triggers station-wide EOD mutations.
         const ws = await managementDataAdapter.loadWorkspace();
         let remittanceByOrder = new Map();
         try {
@@ -1191,7 +1244,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
       return;
     }
     if (collectionForm.mode === 'site') {
-      const syncRes = await managementDataAdapter.completeMyTaskWithOfflineSupport({
+      const syncRes = await completeStaffTaskWithOwner({
         client_event_id: makeClientEventId('collect-site', o.id),
         type: 'collection_site',
         orderId: o.id,
@@ -1210,7 +1263,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
       setCollectionError('Station received quantity must match the collected quantity.');
       return;
     } else {
-      const syncRes = await managementDataAdapter.completeMyTaskWithOfflineSupport({
+      const syncRes = await completeStaffTaskWithOwner({
         client_event_id: makeClientEventId('collect-station', o.id),
         type: 'collection_station',
         orderId: o.id,
@@ -1273,7 +1326,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     cancelRefillOverdueWarning(id);
     overdueWarnedRef.current.delete(id);
     triggerHaptic('success');
-    const res = await managementDataAdapter.completeMyTaskWithOfflineSupport({
+    const res = await completeStaffTaskWithOwner({
       client_event_id: makeClientEventId('refill', id),
       type: 'refill_complete',
       orderId: id,
@@ -1306,7 +1359,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     }
     if (isApiMode) {
       try {
-        await managementDataAdapter.completeMyTaskWithOfflineSupport({
+        await completeStaffTaskWithOwner({
           client_event_id: makeClientEventId('pickup', id), type: 'pickup_complete', orderId: id, requireOnline: true
         });
       } catch (error) {
@@ -1345,7 +1398,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     }
     setOrders((prev) => prev.map((o) => (valid.includes(o.id) ? { ...o, stage: 'out', tripId, dispatchedAt: now(), updatedAt: now() } : o)));
     valid.forEach((oid) => {
-      managementDataAdapter.completeMyTaskWithOfflineSupport({
+      completeStaffTaskWithOwner({
         client_event_id: makeClientEventId('dispatch', oid),
         type: 'delivery_dispatch',
         orderId: oid,
@@ -1367,7 +1420,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     if (reason === null || !reason.trim()) return;
     const message = `Delivery issue recorded for ${id}.`;
     try {
-      const result = await managementDataAdapter.completeMyTaskWithOfflineSupport({
+      const result = await completeStaffTaskWithOwner({
         client_event_id: makeClientEventId('delivery-issue', id),
         type: 'delivery_issue',
         orderId: id,
@@ -1399,7 +1452,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
     const nextSteps = [...new Set([...getOrderProcessSteps(targetOrd), 'Cancelled'])];
     setCancellingOrder(true);
     try {
-      const syncResult = await managementDataAdapter.completeMyTaskWithOfflineSupport({
+      const syncResult = await completeStaffTaskWithOwner({
         client_event_id: makeClientEventId('cancel', cancelTargetId),
         type: 'delivery_cancel',
         orderId: cancelTargetId,
@@ -1510,7 +1563,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
       const deliveredQty = getOrderQuantity(targetOrd);
       const proofDataUrl = await normalizeProofPhotoToDataUrl(photo);
       const nextPaymentStatus = exactCash > 0 || targetOrd.paymentStatus === 'Paid' ? 'Paid' : targetOrd.paymentStatus;
-      const syncResult = await managementDataAdapter.completeMyTaskWithOfflineSupport({
+      const syncResult = await completeStaffTaskWithOwner({
         client_event_id: makeClientEventId('delivery', cameraOrder),
         type: 'delivery_complete',
         orderId: cameraOrder,
@@ -1838,7 +1891,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                 </div>
               </div>
             )}
-            <button type="button" className="mgmt-header-logout" onClick={onLogout} aria-label="Log out of business workspace" title="Log out of business workspace">
+            <button type="button" className="mgmt-header-logout" onClick={handleStaffLogout} aria-label="Log out of business workspace" title="Log out of business workspace">
               <FiLogOut aria-hidden="true" />
               <span>Log Out</span>
             </button>
@@ -1975,7 +2028,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
           <button
             type="button"
             className="mgmt-sidebtn mgmt-logout-link"
-            onClick={onLogout}
+            onClick={handleStaffLogout}
             title="Log Out"
             aria-label="Log Out"
           >
@@ -2004,7 +2057,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
             online={online}
             onOnlineChange={setOnline}
             onReconnectSync={async () => {
-              const res = await managementDataAdapter.flushOutbox();
+              const res = await managementDataAdapter.flushOutbox(staffOwnerContext);
               if (res.syncedCount > 0) {
                 const msg = `Synced ${res.syncedCount} offline My Tasks completion(s) to Supabase.`;
                 setNotice(msg);
@@ -2285,58 +2338,78 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
                     </label>
                     {historyDate && <button type="button" className="ab-history-chip" onClick={() => setHistoryDate('')}>All dates</button>}
                   </div>
-                  {myActivityEvents.length > 0 && (
+                  {isApiMode && (
                     <section className="staffapp-panel" aria-label="My personal activity timeline" style={{ marginBottom: 14 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                         <strong style={{ fontSize: 13.5 }}>My Activity Log ({myActivityEvents.length})</strong>
                         <small className="staffapp-muted">Scoped strictly to your account</small>
                       </div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
-                        {myActivityEvents.slice(0, 20).map((ev) => (
-                          <div key={ev.event_id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 12.5, padding: '6px 8px', borderRadius: 8, background: 'rgba(15,23,42,0.03)' }}>
-                            <span>
-                              <strong style={{ textTransform: 'capitalize' }}>{String(ev.event_type || ev.action || 'activity').replace(/_/g, ' ')}</strong>
-                              {ev.order_ref ? ` · ${ev.order_ref}` : ''}
-                              {ev.customer_name ? ` (${ev.customer_name})` : ''}
-                              {ev.summary ? ` — ${ev.summary}` : ''}
-                            </span>
-                            <small className="staffapp-muted tnum" style={{ whiteSpace: 'nowrap' }}>
-                              {formatShortTimestamp(ev.occurred_at)}
-                            </small>
-                          </div>
-                        ))}
-                      </div>
+                      {myActivityLoading ? (
+                        <p className="staffapp-muted" role="status">Loading your activity history…</p>
+                      ) : myActivityError ? (
+                        <p className="mgmt-notice" role="alert">{myActivityError}</p>
+                      ) : myActivityEvents.length === 0 ? (
+                        <p className="staffapp-muted" style={{ margin: 0 }}>No recorded personal activity events yet.</p>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 240, overflowY: 'auto' }}>
+                          {myActivityEvents.slice(0, 30).map((ev) => (
+                            <div key={ev.event_id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 12.5, padding: '6px 8px', borderRadius: 8, background: 'rgba(15,23,42,0.03)' }}>
+                              <span>
+                                <strong style={{ textTransform: 'capitalize' }}>{String(ev.event_type || ev.action || 'activity').replace(/_/g, ' ')}</strong>
+                                {ev.order_ref ? ` · ${ev.order_ref}` : ''}
+                                {ev.customer_name ? ` (${ev.customer_name})` : ''}
+                                {ev.summary ? ` — ${ev.summary}` : ''}
+                              </span>
+                              <small className="staffapp-muted tnum" style={{ whiteSpace: 'nowrap' }}>
+                                {ev.occurred_at ? formatShortTimestamp(ev.occurred_at) : 'Recorded'}
+                              </small>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </section>
                   )}
                 </>
               )}
               {page === 'tasks' && (
-                <StaffTripWorkspace
-                  assigned={mine}
-                  visibleAssigned={filtered}
-                  completed={completedStaff}
-                  trips={trips}
-                  online={online}
-                  onDispatch={dispatchDeliveries}
-                  onComplete={startProof}
-                  onAction={taskAction}
-                  onDetails={setDetail}
-                  onCloseTrip={closeTrip}
-                  onIssue={reportDeliveryIssue}
-                  onCancelOrder={openCancelOrder}
-                  onSubmitRemittance={submitRemittance}
-                  onRemittanceFollowup={isApiMode ? async (order, action, reason) => {
-                    const row = await managementDataAdapter.recordRemittanceFollowup(order.remittanceId, order.remittance, action, reason);
-                    setOrders(previous => previous.map(item => item.id === order.id
-                      ? { ...item, remittance: row.status, remittanceReviewNote: row.followup_note } : item));
-                  } : undefined}
-                  onOpenMap={setMapOrder}
-                  onViewReceipt={setReceiptOrder}
-                  requestedTab={requestedTasksTab}
-                  unseenCompletedCount={unseenCompletedCount}
-                  recentCompletedId={recentDelivered?.id || ''}
-                  onViewedCompleted={() => setUnseenCompletedCount(0)}
-                />
+                <>
+                  <StaffTripWorkspace
+                    assigned={mine}
+                    visibleAssigned={filtered}
+                    completed={completedStaff}
+                    trips={trips}
+                    online={online}
+                    onDispatch={dispatchDeliveries}
+                    onComplete={startProof}
+                    onAction={taskAction}
+                    onDetails={setDetail}
+                    onCloseTrip={closeTrip}
+                    onIssue={reportDeliveryIssue}
+                    onCancelOrder={openCancelOrder}
+                    onSubmitRemittance={submitRemittance}
+                    onRemittanceFollowup={isApiMode ? async (order, action, reason) => {
+                      const row = await managementDataAdapter.recordRemittanceFollowup(order.remittanceId, order.remittance, action, reason);
+                      setOrders(previous => previous.map(item => item.id === order.id
+                        ? { ...item, remittance: row.status, remittanceReviewNote: row.followup_note } : item));
+                    } : undefined}
+                    onOpenMap={setMapOrder}
+                    onViewReceipt={setReceiptOrder}
+                    requestedTab={requestedTasksTab}
+                    unseenCompletedCount={unseenCompletedCount}
+                    recentCompletedId={recentDelivered?.id || ''}
+                    onViewedCompleted={() => setUnseenCompletedCount(0)}
+                  />
+                  <BottleHandoverPanel
+                    batches={bottleHandoverBatches}
+                    unsupported={bottleHandoverUnsupported}
+                    role="staff"
+                    onSubmitHandover={async (payload) => {
+                      await managementDataAdapter.submitBottleHandover(payload);
+                      await refreshMyBottleHandovers();
+                    }}
+                    onRefresh={refreshMyBottleHandovers}
+                  />
+                </>
               )}
               {page !== 'tasks' && (
                 <div className="staffapp-list">
@@ -2503,7 +2576,7 @@ export default function StaffOperations({ onLogout, onSessionUpdate, staffSessio
               <button type="button" onClick={() => show('customers')}><FiUsers /> <span><strong>Customers &amp; Borrowed Bottles</strong><small>Customer profiles, order history &amp; Bottle IDs</small></span></button>
               <button type="button" onClick={() => show('notifications')}><FiBell /> <span><strong>Notifications</strong><small>Task alerts, 15m overdue &amp; batch warnings</small></span></button>
               <button type="button" onClick={() => show('settings')}><FiSettings /> <span><strong>Customize Dashboard</strong><small>Widgets and Quick POS items</small></span></button>
-              <button type="button" onClick={onLogout}><FiLogOut /> <span><strong>Log Out</strong><small>Exit business workspace</small></span></button>
+              <button type="button" onClick={handleStaffLogout}><FiLogOut /> <span><strong>Log Out</strong><small>Exit business workspace</small></span></button>
             </div>
           )}
 

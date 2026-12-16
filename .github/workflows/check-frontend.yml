@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [feat/mobile-order-flow-3steps]
+    branches: [main, feat/mobile-order-flow-3steps]
 
 permissions:
   contents: read
@@ -22,3 +22,4 @@ jobs:
       - run: npm run build:pages
       - run: npm run lint
       - run: npm run test:frontend
+      - run: npm run validate:demo

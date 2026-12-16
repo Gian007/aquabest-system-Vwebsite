@@ -13,6 +13,8 @@ import {
 export default function CustomerFeedbackAnalytics({ isDemo = false }) {
   const [reviews, setReviews] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [reloadTick, setReloadTick] = useState(0);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [serviceType, setServiceType] = useState('All');
@@ -22,9 +24,15 @@ export default function CustomerFeedbackAnalytics({ isDemo = false }) {
     let active = true;
     const fetchAll = async () => {
       setLoading(true);
+      setLoadError('');
       try {
-        const list = await loadCustomerOrderReviews({ isDemo });
+        const list = await loadCustomerOrderReviews({ isDemo, throwOnError: true });
         if (active) setReviews(list);
+      } catch (err) {
+        if (active) {
+          setReviews([]);
+          setLoadError(err?.message || 'Could not load customer feedback from the station server.');
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -36,7 +44,7 @@ export default function CustomerFeedbackAnalytics({ isDemo = false }) {
       active = false;
       window.removeEventListener(CUSTOMER_REVIEWS_EVENT, onUpdated);
     };
-  }, [isDemo]);
+  }, [isDemo, reloadTick]);
 
   const analytics = useMemo(
     () => computeCustomerReviewAnalytics(reviews, { startDate, endDate, serviceType, staffName }),
@@ -108,12 +116,21 @@ export default function CustomerFeedbackAnalytics({ isDemo = false }) {
         </div>
       </div>
 
+      {loadError && (
+        <div className="mgmt-notice" role="alert" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+          <span>{loadError}</span>
+          <button type="button" className="mgmt-btn secondary" onClick={() => setReloadTick((t) => t + 1)}>Retry</button>
+        </div>
+      )}
+
       <div className="mgmt-card">
         <h2 style={{ fontSize: 15, margin: '0 0 10px', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <FiStar size={15} aria-hidden="true" /> Rating Distribution
         </h2>
         {loading ? (
           <p className="mgmt-sub">Loading customer feedback…</p>
+        ) : loadError ? (
+          <p className="mgmt-sub" style={{ margin: 0 }}>Unable to load ratings right now. Retry above.</p>
         ) : analytics.totalReviews === 0 ? (
           <p className="mgmt-sub" style={{ margin: 0 }}>
             No customer reviews submitted yet for this filter. Ratings appear automatically after customers rate completed orders.

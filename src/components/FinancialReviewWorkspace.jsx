@@ -113,7 +113,7 @@ function ReviewDecisionForm({ row, busy, onDecide }) {
   );
 }
 
-export function FinancialReviewWorkspace({ isOwner, isDemo = false, onWrite }) {
+export function FinancialReviewWorkspace({ isOwner, isDemo = false, defaultOpen = true, onWrite }) {
   const [reviews, setReviews] = useState(null);
   const [error, setError] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
@@ -121,7 +121,7 @@ export function FinancialReviewWorkspace({ isOwner, isDemo = false, onWrite }) {
   useEffect(() => {
     let active = true;
     loadFinancialReviews().then((rows) => { if (active) setReviews(rows); })
-      .catch((err) => { if (active) setError(formatUserFacingSupabaseError(err, 'financial-review-load')); });
+      .catch((err) => { if (active) { setReviews([]); setError(formatUserFacingSupabaseError(err, 'financial-review-load')); } });
     return () => { active = false; };
   }, []);
 
@@ -163,10 +163,13 @@ export function FinancialReviewWorkspace({ isOwner, isDemo = false, onWrite }) {
     finally { setBusy(''); }
   };
 
+  const pendingReviews = (reviews || []).filter((r) => r.status === 'Pending');
+  const resolvedReviews = (reviews || []).filter((r) => r.status !== 'Pending');
+
   return (
-    <details className="mgmt-card ab-financial-review">
+    <details className="mgmt-card ab-financial-review" open={defaultOpen}>
       <summary style={{ cursor: 'pointer', fontWeight: 750 }}>
-        Refund and paid cancellation reviews ({reviews ? reviews.length : '…'})
+        Refund, paid cancellation &amp; adjustment reviews ({reviews ? reviews.length : '…'})
       </summary>
       <p className="mgmt-sub" style={{ marginTop: 8 }}>
         The Owner records manual decisions and refunds already processed outside the app. Original receipts stay intact and stock is not automatically reversed.
@@ -179,26 +182,41 @@ export function FinancialReviewWorkspace({ isOwner, isDemo = false, onWrite }) {
         <summary style={{ cursor: 'pointer', fontWeight: 650 }}>Request a financial review</summary>
         <RequestFinancialReview supervisor onSaved={update} />
       </details>
-      {reviews?.length === 0 && <p className="mgmt-sub">No refund or paid-cancellation review requests recorded.</p>}
-      {reviews?.map((row) => (
-        <article className="mgmt-card" key={row.id} style={{ marginTop: 10 }}>
-          <strong>{row.order_id} · {TYPES[row.kind] || row.kind} · {row.status}</strong>
-          <p className="mgmt-sub">{row.request_reason} · Original payment <span className="tnum">{formatMoney((Number(row.original_amount_cents) || 0) / 100)}</span></p>
-          {row.status !== 'Pending' && (
-            <p className="mgmt-sub">
-              Recorded credit <strong className="tnum">{formatMoney((Number(row.credit_cents) || 0) / 100)}</strong> · Remaining <strong className="tnum">{formatMoney((Number(row.resulting_amount_cents) || 0) / 100)}</strong>
-              {row.manual_reference ? ` · Ref: ${row.manual_reference}` : ''}
-              {row.decision_reason ? ` · ${row.decision_reason}` : ''}
-            </p>
-          )}
-          {isOwner && row.status === 'Pending' && (
-            <ReviewDecisionForm row={row} busy={Boolean(busy)} onDecide={decide} />
-          )}
-          {!isOwner && row.status === 'Pending' && (
-            <p className="mgmt-sub">Awaiting Owner review and manual decision.</p>
-          )}
-        </article>
-      ))}
+      {reviews !== null && !error && reviews.length === 0 && (
+        <p className="mgmt-sub">No pending or resolved refund, paid-cancellation, or financial adjustment records yet.</p>
+      )}
+      {pendingReviews.length > 0 && (
+        <div style={{ marginTop: 10 }}>
+          <strong style={{ fontSize: 13.5, display: 'block', marginBottom: 6 }}>Pending Reviews ({pendingReviews.length})</strong>
+          {pendingReviews.map((row) => (
+            <article className="mgmt-card" key={row.id} style={{ marginTop: 8 }}>
+              <strong>{row.order_id} · {TYPES[row.kind] || row.kind} · {row.status}</strong>
+              <p className="mgmt-sub">{row.request_reason} · Original payment <span className="tnum">{formatMoney((Number(row.original_amount_cents) || 0) / 100)}</span></p>
+              {isOwner ? (
+                <ReviewDecisionForm row={row} busy={Boolean(busy)} onDecide={decide} />
+              ) : (
+                <p className="mgmt-sub">Awaiting Owner review and manual decision.</p>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+      {resolvedReviews.length > 0 && (
+        <div style={{ marginTop: 14 }}>
+          <strong style={{ fontSize: 13.5, display: 'block', marginBottom: 6 }}>Resolved History ({resolvedReviews.length})</strong>
+          {resolvedReviews.map((row) => (
+            <article className="mgmt-card" key={row.id} style={{ marginTop: 8 }}>
+              <strong>{row.order_id} · {TYPES[row.kind] || row.kind} · {row.status}</strong>
+              <p className="mgmt-sub">{row.request_reason} · Original payment <span className="tnum">{formatMoney((Number(row.original_amount_cents) || 0) / 100)}</span></p>
+              <p className="mgmt-sub">
+                Recorded credit <strong className="tnum">{formatMoney((Number(row.credit_cents) || 0) / 100)}</strong> · Remaining <strong className="tnum">{formatMoney((Number(row.resulting_amount_cents) || 0) / 100)}</strong>
+                {row.manual_reference ? ` · Ref: ${row.manual_reference}` : ''}
+                {row.decision_reason ? ` · ${row.decision_reason}` : ''}
+              </p>
+            </article>
+          ))}
+        </div>
+      )}
     </details>
   );
 }

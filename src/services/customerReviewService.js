@@ -107,7 +107,7 @@ export function mapCustomerReviewRow(row) {
   };
 }
 
-export async function loadCustomerOrderReviews({ isDemo = false, storage } = {}) {
+export async function loadCustomerOrderReviews({ isDemo = false, storage, throwOnError = false } = {}) {
   const demoList = readDemoReviews(storage).map(mapCustomerReviewRow).filter(Boolean);
   if (isDemo || !supabaseConfigured || !supabase) {
     return demoList;
@@ -119,11 +119,22 @@ export async function loadCustomerOrderReviews({ isDemo = false, storage } = {})
       .order('created_at', { ascending: false })
       .limit(250);
     if (error) {
-      if (error.code === '42P01' || error.code === 'PGRST205') return [];
+      if (error.code === '42P01' || error.code === 'PGRST205') {
+        if (throwOnError) {
+          throw new Error('Customer feedback table is pending database migration (202612160007_customer_order_reviews.sql).');
+        }
+        return [];
+      }
+      if (throwOnError) {
+        throw new Error(formatUserFacingSupabaseError(error, 'customer_order_reviews'));
+      }
       return [];
     }
     return (Array.isArray(data) ? data : []).map(mapCustomerReviewRow).filter(Boolean);
-  } catch {
+  } catch (err) {
+    if (throwOnError) {
+      throw err instanceof Error ? err : new Error(formatUserFacingSupabaseError(err, 'customer_order_reviews'));
+    }
     return [];
   }
 }

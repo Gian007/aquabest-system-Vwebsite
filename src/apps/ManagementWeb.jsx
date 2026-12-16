@@ -17,8 +17,6 @@ import {
 } from '../services/productCatalogService.js';
 import {
   AQUABEST_PRODUCTS,
-  INITIAL_ORDERS,
-  INITIAL_STOCK,
   formatMoney,
   formatOrderTitle,
   formatShortTimestamp,
@@ -51,6 +49,7 @@ import BottleIdTracker from './BottleIdTracker.jsx';
 import CustomerDirectory from './CustomerDirectory.jsx';
 import AdminPaymentSettings from './AdminPaymentSettings.jsx';
 import OfflineStatusBanner from '../components/OfflineStatusBanner.jsx';
+import BottleHandoverPanel from '../components/BottleHandoverPanel.jsx';
 import OrderLocationMapModal from '../components/OrderLocationMapModal.jsx';
 import DigitalReceiptModal from '../components/DigitalReceiptModal.jsx';
 import ProfileAvatar from '../components/ProfileAvatar.jsx';
@@ -337,9 +336,9 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
   const sidebar = useSidebarLayout('aquabest-mgmt-sidebar-v1');
   const toggleSidebarGroup = (groupId) =>
     setOpenGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
-  const [orders, setOrders] = useState(() => (initialDemo ? initialDemo.orders : INITIAL_ORDERS));
+  const [orders, setOrders] = useState(() => (initialDemo ? initialDemo.orders : []));
   const [trips, setTripsState] = useState(() => (initialDemo ? initialDemo.trips : []));
-  const [stock, setStock] = useState(() => (initialDemo ? initialDemo.stock : INITIAL_STOCK));
+  const [stock, setStock] = useState(() => (initialDemo ? initialDemo.stock : []));
   const [lentAssets, setLentAssets] = useState(() => (initialDemo?.lentAssets || []).filter((asset) => !isDispenserAsset(asset)));
   const [supplies, setSupplies] = useState(() => (initialDemo ? initialDemo.supplies : []));
   const [expenses, setExpenses] = useState(() => (initialDemo ? initialDemo.expenses : []));
@@ -348,6 +347,10 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
   const [employees, setEmployees] = useState(() => (initialDemo ? initialDemo.employees : []));
   const [customers, setCustomers] = useState([]);
   const [cashRemittances, setCashRemittances] = useState([]);
+  const [cashHandoverBatches, setCashHandoverBatches] = useState([]);
+  const [bottleHandoverBatches, setBottleHandoverBatches] = useState([]);
+  const [bottleHandoverUnsupported, setBottleHandoverUnsupported] = useState(false);
+  const [eodRunning, setEodRunning] = useState(false);
   const [stockError, setStockError] = useState('');
   const [sale, setSale] = useState(initialSale);
   const [posWaterFilter, setPosWaterFilter] = useState('All');
@@ -467,7 +470,8 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
   const applyWorkspace = (ws) => {
     setOrders(ws.orders || []);
     setExpenses(ws.expenses || []);
-    if (Array.isArray(ws.stock) && ws.stock.length) setStock(ws.stock);
+    // Phase H: Never retain stale or fake demo stock when a live backend returns an empty inventory list.
+    if (Array.isArray(ws.stock)) setStock(ws.stock);
     if (Array.isArray(ws.lentAssets)) setLentAssets(ws.lentAssets.filter((asset) => !isDispenserAsset(asset)));
     setStockLog(ws.stockLog || []);
     setContainerMovements(ws.containerMovements || []);
@@ -477,24 +481,38 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
     if (Array.isArray(ws.supplies)) setSupplies(ws.supplies);
   };
 
+  const refreshHandoverData = async (dateStr = '') => {
+    if (isDemo) return;
+    const opts = dateStr ? { dateFrom: dateStr, dateTo: dateStr, limit: 500 } : { limit: 500 };
+    await Promise.all([
+      managementDataAdapter.loadCashRemittances?.(opts).then((rows) => {
+        if (Array.isArray(rows)) setCashRemittances(rows);
+      }).catch(() => {}),
+      managementDataAdapter.loadCashHandoverBatches?.(opts).then((res) => {
+        if (res && Array.isArray(res.batches)) setCashHandoverBatches(res.batches);
+      }).catch(() => {}),
+      managementDataAdapter.loadBottleHandoverBatches?.(opts).then((res) => {
+        if (res) {
+          setBottleHandoverBatches(Array.isArray(res.batches) ? res.batches : []);
+          setBottleHandoverUnsupported(Boolean(res.unsupported));
+        }
+      }).catch(() => {})
+    ]);
+  };
+
   const syncFromBackend = async () => {
     if (isDemo) {
       const ws = await managementDataAdapter.loadWorkspace();
       applyWorkspace(ws);
-      managementDataAdapter.loadCashRemittances?.().then((rows) => {
-        if (Array.isArray(rows)) setCashRemittances(rows);
-      }).catch(() => {});
       setBackendStatus('demo');
       setBackendError('');
       return true;
     }
     try {
-      await managementDataAdapter.autoCancelOverdueOrdersPast8pm?.().catch(() => {});
+      // Phase C2: Browser polling is strictly read-only — never triggers global EOD mutations automatically.
       const ws = await managementDataAdapter.loadWorkspace();
       applyWorkspace(ws);
-      managementDataAdapter.loadCashRemittances?.().then((rows) => {
-        if (Array.isArray(rows)) setCashRemittances(rows);
-      }).catch(() => {});
+      refreshHandoverData();
       const nextStatus = ws.backendStatus || 'online';
       setBackendStatus(nextStatus);
       setBackendError(ws.backendError || '');
@@ -503,6 +521,30 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
       setBackendStatus('offline');
       setBackendError(formatUserFacingSupabaseError(err, 'management-workspace-load'));
       return false;
+    }
+  };
+
+  const handleManualEodRecovery = async () => {
+    if (eodRunning) return;
+    setEodRunning(true);
+    try {
+      const res = await managementDataAdapter.autoCancelOverdueOrdersPast8pm?.();
+      if (!res?.ok) {
+        setNotification(res?.error || 'Could not run End-of-Day rollover recovery.');
+      } else {
+        const count = Array.isArray(res.cancelledIds) ? res.cancelledIds.length : 0;
+        setNotification(
+          count > 0
+            ? `End-of-Day check completed: ${count} unclaimed overdue order${count === 1 ? '' : 's'} auto-expired. Claimed and paid orders were preserved.`
+            : 'End-of-Day check completed: no unclaimed unpaid orders eligible for expiration.'
+        );
+        await syncFromBackend();
+        fetchRolloverAlerts().then((rows) => setRolloverAlerts(rows)).catch(() => {});
+      }
+    } catch (err) {
+      setNotification(formatUserFacingSupabaseError(err, 'eod-recovery'));
+    } finally {
+      setEodRunning(false);
     }
   };
 
@@ -1111,12 +1153,14 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
           reportDiscrepancy
         });
       } else {
-        // Backward-compatible fallback for legacy unbatched order-level cash_remittances rows
-        const linkedRemits = group.orders.map((entry) => entry.remit).filter((r) => r?.id);
-        for (const r of linkedRemits) {
-          const shareCents = reportDiscrepancy ? Math.min(countedCents, r.expected_cash_cents) : r.expected_cash_cents;
-          await managementDataAdapter.reviewCashRemittance(r.id, shareCents, reason, reportDiscrepancy);
-        }
+        // Phase D3: Atomic group verification for legacy unbatched remittances — NEVER double-counts countedCents across orders!
+        const remittanceIds = group.orders.map((entry) => entry.remit?.id).filter(Boolean);
+        await managementDataAdapter.verifyLegacyCashHandoverGroup({
+          remittanceIds,
+          countedCents,
+          note: reason,
+          reportDiscrepancy
+        });
       }
       await syncFromBackend();
       return;
@@ -1124,7 +1168,14 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
     const nextStatus = reportDiscrepancy || countedCents !== group.expectedCents ? 'Discrepancy' : 'Verified';
     const orderIds = new Set(group.orders.map((entry) => entry.order.id));
     setOrders((prev) =>
-      prev.map((o) => (orderIds.has(o.id) ? { ...o, remittance: nextStatus, remittanceReviewNote: reason } : o))
+      prev.map((o) => (orderIds.has(o.id) ? {
+        ...o,
+        remittance: nextStatus,
+        remittanceCountedCents: countedCents,
+        remittanceVerifiedBy: displayName || 'Manager',
+        remittanceVerifiedAt: new Date().toISOString(),
+        remittanceReviewNote: reason
+      } : o))
     );
     managementDataAdapter.recordAuditEvent?.({
       category: 'Cash',
@@ -1503,6 +1554,18 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
               <button type="button" role="tab" aria-selected={page === 'orders' && ordersBucket === 'carried_over'} className={page === 'orders' && ordersBucket === 'carried_over' ? 'active' : ''} onClick={() => { setOrdersBucket('carried_over'); setFilter('All'); go('orders'); }}>Carried Over</button>
               <button type="button" role="tab" aria-selected={page === 'orders' && ordersBucket === 'issues'} className={page === 'orders' && ordersBucket === 'issues' ? 'active' : ''} onClick={() => { setOrdersBucket('issues'); setFilter('All'); go('orders'); }}>Issues</button>
               <button type="button" role="tab" aria-selected={page === 'orders' && (ordersBucket === 'history' || ordersBucket === 'all')} className={page === 'orders' && (ordersBucket === 'history' || ordersBucket === 'all') ? 'active' : ''} onClick={() => { setOrdersBucket('history'); setFilter('All'); go('orders'); }}>History</button>
+              {!isDemo && (
+                <button
+                  type="button"
+                  className="mgmt-btn secondary"
+                  style={{ marginLeft: 'auto' }}
+                  disabled={eodRunning}
+                  onClick={handleManualEodRecovery}
+                  title="Run authorized End-of-Day rollover check (Asia/Manila 8 PM cutoff)"
+                >
+                  <FiClock aria-hidden="true" /> {eodRunning ? 'Checking EOD…' : 'Run EOD Recovery'}
+                </button>
+              )}
             </div>
           )}
 
@@ -1566,8 +1629,10 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
               <CashHandoverPanel
                 orders={orders}
                 remittances={cashRemittances}
+                batches={cashHandoverBatches}
                 isOwner={isOwner}
                 onVerifyGroup={handleVerifyCashHandoverGroup}
+                onDateFilterChange={(d) => refreshHandoverData(d)}
               />
             </>
           )}
@@ -1596,12 +1661,32 @@ export default function ManagementWeb({ role = 'manager', session, onSessionUpda
           )}
 
           {isManager && page === 'verification' && (
-            <ManagerDeliveryVerification managerOrders={orders} onNotice={setNotification} />
+            <ManagerDeliveryVerification
+              managerOrders={orders}
+              bottleHandoverBatches={bottleHandoverBatches}
+              bottleHandoverUnsupported={bottleHandoverUnsupported}
+              onVerifyBottleHandover={async (payload) => {
+                await managementDataAdapter.verifyBottleHandover(payload);
+                await refreshHandoverData();
+                await syncFromBackend();
+              }}
+              onRefreshBottleHandovers={() => refreshHandoverData()}
+              onNotice={setNotification}
+            />
+          )}
+
+          {isOwner && page === 'collections' && (
+            <BottleHandoverPanel
+              batches={bottleHandoverBatches}
+              unsupported={bottleHandoverUnsupported}
+              role="owner"
+              onRefresh={() => refreshHandoverData()}
+            />
           )}
 
           {page === 'approvals' && (
             <PaymentVerification
-              orders={orders} verifyPayment={applyPayment} openRemittance={() => go('remittance')} isDemo={isDemo} isOwner={isOwner}
+              orders={orders} customers={customers} verifyPayment={applyPayment} openRemittance={() => go('remittance')} isDemo={isDemo} isOwner={isOwner}
               reviewReference={!isOwner ? async (order, decision, reason) => {
                 const saved = await managementDataAdapter.reviewPaymentReference(order.id, order.reference || order.paymentReference, decision, reason);
                 setOrders((previous) => previous.map((item) => item.id === saved.id ? { ...item, ...saved } : item));

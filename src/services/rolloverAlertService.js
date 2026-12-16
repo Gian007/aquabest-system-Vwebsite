@@ -64,39 +64,49 @@ export async function fetchRolloverAlerts({ storage } = {}) {
     const { data, error } = await supabase
       .from('audit_logs')
       .select('id, action, entity_id, actor_name, details, created_at')
-      .in('action', ['admin_notify_manager_rollover', 'manager_queued_rollover'])
+      .in('action', [
+        'admin_notify_manager_rollover',
+        'manager_queued_rollover',
+        'task_carried_over',
+        'eod_financial_review_hold',
+        'order_auto_cancelled_8pm'
+      ])
       .order('created_at', { ascending: false })
-      .limit(120);
+      .limit(200);
     if (error || !Array.isArray(data) || !data.length) return local;
 
     const byRef = new Map();
     for (const item of local) {
-      const k = String(item.orderRef || item.orderId || '').trim().toLowerCase();
-      if (k) byRef.set(k, item);
+      const k = `${String(item.orderRef || item.orderId || '').trim().toLowerCase()}::${String(item.businessDate || item.orderDate || '')}`;
+      if (item.orderRef || item.orderId) byRef.set(k, item);
     }
 
-    // Apply audit events oldest-to-newest so latest state wins
+    // Apply audit events oldest-to-newest so latest state wins and deduplicates per (orderRef, businessDate)
     const chronological = [...data].reverse();
     for (const row of chronological) {
       const meta = row.details && typeof row.details === 'object' ? row.details : {};
-      const ref = String(meta.orderRef || row.entity_id || '').trim();
+      const ref = String(meta.orderRef || meta.order_ref || meta.order_id || row.entity_id || '').trim();
       if (!ref) continue;
-      const key = ref.toLowerCase();
+      const bDate = String(meta.business_date || meta.orderDate || String(row.created_at || '').slice(0, 10)).slice(0, 10);
+      const key = `${ref.toLowerCase()}::${bDate}`;
+      const existing = byRef.get(key);
+      const existingTs = Date.parse(existing?.notifiedAt || 0) || 0;
+      const rowTs = Date.parse(row.created_at || 0) || 0;
 
       if (row.action === 'admin_notify_manager_rollover') {
-        const existing = byRef.get(key);
-        const existingTs = Date.parse(existing?.notifiedAt || 0) || 0;
-        const rowTs = Date.parse(row.created_at || 0) || 0;
         if (!existing || rowTs >= existingTs) {
           byRef.set(key, {
-            id: existing?.id || `ROLL-${ref}`,
+            id: existing?.id || `ROLL-${ref}-${bDate}`,
             orderId: meta.orderId || ref,
             orderRef: ref,
+            businessDate: bDate,
+            alertKind: 'admin_flagged',
             customer: meta.customer || existing?.customer || 'Station Customer',
+            assignedStaff: meta.assignedStaff || existing?.assignedStaff || '',
             gallonLabel: meta.gallonLabel || existing?.gallonLabel || '',
             service: meta.service || existing?.service || 'Delivery',
             status: meta.status || existing?.status || 'Unfinished',
-            orderDate: meta.orderDate || existing?.orderDate || '',
+            orderDate: meta.orderDate || existing?.orderDate || bDate,
             daysOverdue: Number(meta.daysOverdue) || 0,
             note: meta.note || meta.description || '',
             actorName: row.actor_name || 'Owner / Admin',
@@ -110,8 +120,53 @@ export async function fetchRolloverAlerts({ storage } = {}) {
             queuedAt: existing?.queuedAt || null
           });
         }
+      } else if (row.action === 'task_carried_over' || row.action === 'eod_financial_review_hold' || row.action === 'order_auto_cancelled_8pm') {
+        const alertKind =
+          row.action === 'task_carried_over'
+            ? 'carried_over'
+            : row.action === 'eod_financial_review_hold'
+              ? 'financial_review_hold'
+              : 'auto_cancelled';
+        const staffName = String(meta.assigned_staff || existing?.assignedStaff || '').trim();
+        const days = Math.max(1, Number(meta.days_carried_over || meta.daysOverdue || 1));
+        const defaultNote =
+          alertKind === 'carried_over'
+            ? `Carried over (${days}d)${staffName ? ` · Assigned to ${staffName}` : ''}${meta.financial_hold_active ? ' · Financial hold active' : ''}`
+            : alertKind === 'financial_review_hold'
+              ? `Financial review hold (${meta.payment_status || 'Protected payment'}) · Never auto-cancelled`
+              : `Auto-cancelled after 8:00 PM station cutoff (${meta.scheduled_date || bDate})`;
+
+        if (!existing || rowTs >= existingTs) {
+          byRef.set(key, {
+            id: existing?.id || `EOD-${alertKind}-${ref}-${bDate}`,
+            orderId: meta.order_id || ref,
+            orderRef: ref,
+            businessDate: bDate,
+            alertKind,
+            customer: meta.customer_name || meta.customer || existing?.customer || 'Station Customer',
+            assignedStaff: staffName,
+            gallonLabel: meta.gallon_label || existing?.gallonLabel || '',
+            service: meta.service || existing?.service || 'Delivery',
+            status: meta.status || (alertKind === 'auto_cancelled' ? 'Cancelled' : 'Carried Over'),
+            paymentStatus: meta.payment_status || existing?.paymentStatus || '',
+            orderDate: meta.scheduled_date || existing?.orderDate || bDate,
+            daysOverdue: alertKind === 'auto_cancelled' ? 0 : days,
+            note: defaultNote,
+            actorName: row.actor_name || 'System EOD Rollover',
+            targetRole: 'manager',
+            alertStatus:
+              alertKind === 'auto_cancelled'
+                ? 'acknowledged'
+                : existing?.alertStatus === 'queued' && (Date.parse(existing?.queuedAt || 0) || 0) >= rowTs
+                  ? 'queued'
+                  : 'notified_pending_queue',
+            notifiedAt: row.created_at || new Date().toISOString(),
+            acknowledgedAt: existing?.acknowledgedAt || null,
+            acknowledgedBy: existing?.acknowledgedBy || '',
+            queuedAt: existing?.queuedAt || null
+          });
+        }
       } else if (row.action === 'manager_queued_rollover') {
-        const existing = byRef.get(key);
         if (existing) {
           byRef.set(key, {
             ...existing,

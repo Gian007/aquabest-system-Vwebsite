@@ -89,10 +89,34 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
             throw new Error('Payment reference changed. Refresh and review it again.');
           }
           const isFinalDelivery = ['Delivered', 'Picked Up', 'Completed'].includes(changes.status);
-          const autoPaidPatch = isFinalDelivery && o.paymentStatus !== 'Paid' && changes.paymentStatus !== 'Refunded'
+          const methodKey = String(o.paymentMethod || 'Cash').trim().toLowerCase();
+          const isDigital = ['gcash', 'bpi', 'bdo'].includes(methodKey);
+          if (
+            isFinalDelivery &&
+            isDigital &&
+            o.paymentStatus !== 'Paid' &&
+            o.paymentStatus !== 'Partially Paid' &&
+            changes.paymentStatus !== 'Paid' &&
+            changes.paymentStatus !== 'Refunded'
+          ) {
+            throw new Error('Electronic payment must be verified before marking this order Delivered or Completed.');
+          }
+          // Never fabricate payment for unverified electronic orders. Only settle legitimate COD or remaining balance
+          // when explicit cash collection (or Cash COD delivery settlement) occurs.
+          const settleableOnDelivery =
+            isFinalDelivery &&
+            o.paymentStatus !== 'Paid' &&
+            changes.paymentStatus !== 'Refunded' &&
+            (!isDigital || o.paymentStatus === 'Partially Paid');
+          const remainingBalance = Math.max(0, (Number(o.amount) || 0) - (Number(o.amountPaid) || 0));
+          const autoPaidPatch = settleableOnDelivery
             ? {
                 paymentStatus: 'Paid',
-                actualCashCollected: changes.actualCashCollected ?? (String(o.paymentMethod || 'Cash').toLowerCase() === 'cash' ? Number(o.amount) || 0 : o.actualCashCollected)
+                amountPaid: Number(o.amount) || 0,
+                remainingBalance: 0,
+                actualCashCollected:
+                  changes.actualCashCollected ??
+                  (o.paymentStatus === 'Partially Paid' ? remainingBalance : (Number(o.amount) || 0))
               }
             : {};
           updated = { ...o, ...changes, ...autoPaidPatch };
@@ -270,7 +294,21 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
         return fresh;
       },
       completeMyTaskWithOfflineSupport: async () => ({ synced: true, queued: false, error: '' }),
-      autoCancelOverdueOrdersPast8pm: async () => ({ cancelledIds: [] }),
+      autoCancelOverdueOrdersPast8pm: async () => ({ ok: true, cancelledIds: [], error: '' }),
+      loadCashHandoverBatches: async () => ({ batches: [], unsupported: false }),
+      loadBottleHandoverBatches: async () => ({ batches: [], unsupported: false }),
+      submitBottleHandover: async (payload) => ({
+        id: `BH-${Date.now()}`,
+        ...payload,
+        status: 'Pending',
+        created_at: new Date().toISOString()
+      }),
+      verifyBottleHandover: async (payload) => ({
+        id: payload.batchId,
+        ...payload,
+        status: payload.reportDiscrepancy ? 'Discrepancy' : 'Verified',
+        verified_at: new Date().toISOString()
+      }),
       flushOutbox: async () => ({ synced: 0, remaining: 0 }),
       loadAuditLogs: (context) => loadAuditHistory(context),
       recordAuditEvent: (payload) => recordAuditEvent(payload),
@@ -297,7 +335,12 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
     reviewPaymentReference: (id, reference, decision, reason) => supabaseDataAdapter.reviewPaymentReference(id, reference, decision, reason),
     submitPaymentReference: (id, reference) => supabaseDataAdapter.submitPaymentReference(id, reference),
     claimOrderTasks: (ids, kind) => supabaseDataAdapter.claimOrderTasks(ids, kind),
-    loadCashRemittances: () => supabaseDataAdapter.loadCashRemittances(),
+    loadCashRemittances: (opts) => supabaseDataAdapter.loadCashRemittances(opts),
+    loadCashHandoverBatches: (opts) => supabaseDataAdapter.loadCashHandoverBatches(opts),
+    verifyLegacyCashHandoverGroup: (payload) => supabaseDataAdapter.verifyLegacyCashHandoverGroup(payload),
+    loadBottleHandoverBatches: (opts) => supabaseDataAdapter.loadBottleHandoverBatches(opts),
+    submitBottleHandover: (payload) => supabaseDataAdapter.submitBottleHandover(payload),
+    verifyBottleHandover: (payload) => supabaseDataAdapter.verifyBottleHandover(payload),
     submitCashRemittance: (id) => supabaseDataAdapter.submitCashRemittance(id),
     recordRemittanceFollowup: (id, status, action, reason) => supabaseDataAdapter.recordRemittanceFollowup(id, status, action, reason),
     reviewCashRemittance: (id, counted, note, disputed) => supabaseDataAdapter.reviewCashRemittance(id, counted, note, disputed),
@@ -342,7 +385,7 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
       return { synced: false, queued: true, pendingCount: getPendingOutboxCount(), error: '' };
     },
 
-    flushOutbox() {
+    flushOutbox(ownerContext = {}) {
       return flushOfflineOutbox(async (event) => {
         try {
           return await supabaseDataAdapter.syncOfflineTaskCompletion(event);
@@ -350,7 +393,7 @@ export function createManagementDataAdapter({ mode = 'supabase', storage } = {})
           formatUserFacingSupabaseError(error, 'staff-offline-task-sync');
           throw error;
         }
-      });
+      }, ownerContext);
     },
     loadAuditLogs: (context) => loadAuditHistory(context),
     recordAuditEvent: (payload) => recordAuditEvent(payload),

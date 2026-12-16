@@ -440,9 +440,6 @@ export default function CustomerWeb() {
     let cancelled = false;
     const syncStatuses = async () => {
       try {
-        if (!managementDataAdapter.isDemo) {
-          await managementDataAdapter.autoCancelOverdueOrdersPast8pm?.().catch(() => {});
-        }
         const serverOrders = await managementDataAdapter.loadCustomerOrders();
         if (cancelled) return;
         if (!Array.isArray(serverOrders)) return;

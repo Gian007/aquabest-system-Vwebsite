@@ -901,9 +901,23 @@ export const supabaseDataAdapter = {
       client_event_id: makeClientEventId('pay', id)
     };
 
+    const rpcItems = items.map((it) => ({
+      product_id: it.sizeId,
+      quantity: it.quantity,
+      ...(it.is_custom_refill
+        ? {
+            is_custom_refill: true,
+            custom_capacity_liters: it.custom_capacity_liters,
+            total_liters: it.total_liters,
+            price_per_liter_cents: it.price_per_liter_cents,
+            water_type_snapshot: it.water_type_snapshot
+          }
+        : {})
+    }));
+
     const { data, error } = await supabase.rpc('record_order_v2', {
       p_order: orderRow,
-      p_items: items.map(({ sizeId, quantity }) => ({ product_id: sizeId, quantity })),
+      p_items: rpcItems,
       p_payment: paymentRow
     });
     if (error) throw new Error(formatSupabaseError(error, 'record_order_v2'));
@@ -919,11 +933,67 @@ export const supabaseDataAdapter = {
     return { order: mapOrderRowToUi(data.order, new Map([[data.order.id, data.items]])) };
   },
 
-  async loadCashRemittances() {
+  async loadCashRemittances({ dateFrom = '', dateTo = '', limit = 500 } = {}) {
     if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
-    const { data, error } = await supabase.from('cash_remittances').select('*').not('order_id', 'is', null)
-      .order('created_at', { ascending: false }).limit(200);
+    const safeLimit = Math.min(1000, Math.max(1, Number(limit) || 500));
+    let query = supabase
+      .from('cash_remittances')
+      .select('*')
+      .not('order_id', 'is', null)
+      .order('business_date', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(safeLimit);
+    if (dateFrom) query = query.gte('business_date', dateFrom);
+    if (dateTo) query = query.lte('business_date', dateTo);
+    const { data, error } = await query;
     if (error) throw new Error(formatSupabaseError(error, 'cash_remittances'));
+    return Array.isArray(data) ? data : [];
+  },
+
+  async loadCashHandoverBatches({ dateFrom = '', dateTo = '', limit = 500 } = {}) {
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
+    const safeLimit = Math.min(1000, Math.max(1, Number(limit) || 500));
+    let query = supabase
+      .from('cash_handover_batches')
+      .select('*')
+      .order('business_date', { ascending: false })
+      .order('batch_sequence', { ascending: false })
+      .limit(safeLimit);
+    if (dateFrom) query = query.gte('business_date', dateFrom);
+    if (dateTo) query = query.lte('business_date', dateTo);
+    const { data, error } = await query;
+    if (error) {
+      if (error.code === '42P01' || error.code === 'PGRST205' || /cash_handover_batches/i.test(String(error.message || ''))) {
+        return { batches: [], unsupported: true };
+      }
+      throw new Error(formatSupabaseError(error, 'cash_handover_batches'));
+    }
+    return { batches: Array.isArray(data) ? data : [], unsupported: false };
+  },
+
+  async verifyLegacyCashHandoverGroup({ remittanceIds = [], countedCents, note = '', reportDiscrepancy = false }) {
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
+    const cleanIds = [...new Set((Array.isArray(remittanceIds) ? remittanceIds : []).filter(Boolean))];
+    if (!cleanIds.length) throw new Error('Select at least one cash remittance to verify.');
+    const { data, error } = await supabase.rpc('verify_legacy_cash_handover_group', {
+      p_remittance_ids: cleanIds,
+      p_counted_cents: countedCents,
+      p_note: String(note || '').trim(),
+      p_report_discrepancy: Boolean(reportDiscrepancy)
+    });
+    if (error) {
+      // Fallback ONLY when RPC migration 202612170002 is not yet applied AND there is a single remittance
+      // (never reuse group counted total across multiple individual orders!)
+      const missingRpc = error.code === 'PGRST202' || /verify_legacy_cash_handover_group/i.test(String(error.message || ''));
+      if (missingRpc && cleanIds.length === 1) {
+        return this.reviewCashRemittance(cleanIds[0], countedCents, String(note || '').trim(), Boolean(reportDiscrepancy));
+      }
+      if (missingRpc && cleanIds.length > 1) {
+        throw new Error('Grouped legacy cash verification requires applying database migration 202612170002 so multi-order totals are never double-counted. Verify individual remittances or apply the pending migration.');
+      }
+      throw new Error(formatSupabaseError(error, 'verify_legacy_cash_handover_group'));
+    }
+    if (!data?.id) throw new Error('The grouped cash handover confirmation was not saved.');
     return data;
   },
 
@@ -1027,45 +1097,79 @@ export const supabaseDataAdapter = {
     if (patch.redeliveryOfOrderId !== undefined) dbPatch.redelivery_of_order_id = String(patch.redeliveryOfOrderId || '').trim();
 
     if (shouldVerifyPayment) {
-      // Save operational fields first (e.g. status='Delivered', assigned_staff, empties) so verify_order_payment
-      // can atomically mark both public.payments and public.orders Paid even on direct supervisor transitions.
-      const hasOperationalChanges = Object.keys(dbPatch).length > 1;
-      let opRow = null;
+      // Phase B3: Read authoritative order state BEFORE mutating status so a failed payment verification
+      // can NEVER leave a Delivered/Completed order half-committed or fabricate cash from total_cents.
+      const currentRes = await supabase
+        .from('orders')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (currentRes.error) throw new Error(formatSupabaseError(currentRes.error, 'orders'));
+      const currentRow = currentRes.data;
+      if (!currentRow) {
+        throw new Error(`[orders] Order ${id} was not found or is restricted by permissions.`);
+      }
+
+      const methodKey = normalizePaymentMethodKey(currentRow.payment_method || 'cash');
+      const isDigitalOrder = isDigitalPaymentMethod(methodKey);
+      const alreadyPaid = currentRow.payment_status === 'Paid';
+
+      // Verify/settle payment FIRST (unless already Paid and caller is only advancing operational status)
+      let verifiedRow = currentRow;
+      if (!alreadyPaid || patch.paymentStatus === 'Paid') {
+        if (isFinalDelivery && isDigitalOrder && currentRow.payment_status !== 'Paid' && currentRow.payment_status !== 'Partially Paid' && patch.paymentStatus !== 'Paid') {
+          throw new Error('Electronic payment must be verified before marking this order Delivered or Completed.');
+        }
+
+        const remainingCents = Math.max(
+          0,
+          Number(currentRow.total_cents || 0) - Number(currentRow.amount_paid_cents || 0)
+        );
+
+        let cashCents;
+        if (!isDigitalOrder || currentRow.payment_status === 'Partially Paid') {
+          if (patch.actualCashCollected !== undefined && patch.actualCashCollected !== null) {
+            cashCents = Math.round(Number(patch.actualCashCollected) * 100);
+          } else if (patch.paymentStatus === 'Paid') {
+            cashCents = remainingCents;
+          } else {
+            throw new Error('Enter the exact cash amount collected before completing this order.');
+          }
+        }
+
+        const verifyPayload = Object.fromEntries(Object.entries({
+          notes: patch.notes,
+          proof_photo_path: patch.proofPhotoPath,
+          expected_reference: isDigitalOrder ? (patch.expectedReference ?? currentRow.payment_reference) : undefined,
+          actual_cash_collected_cents: cashCents,
+          actual_delivered_qty: patch.actualDeliveredQty,
+          actual_empties_collected: patch.actualEmptiesCollected
+        }).filter(([, value]) => value !== undefined));
+
+        const { data: vData, error: vError } = await supabase.rpc('verify_order_payment', {
+          p_order_id: id,
+          p_change: verifyPayload
+        });
+        if (vError) throw new Error(formatSupabaseError(vError, 'verify_order_payment'));
+        if (!vData?.id) throw new Error('The server did not acknowledge payment verification.');
+        verifiedRow = vData;
+      }
+
+      // Only AFTER payment is verified/settled, apply non-payment operational fields (e.g., status, assigned_staff)
+      const { actual_cash_collected_cents: _acc, ...safeOpPatch } = dbPatch;
+      const hasOperationalChanges = Object.keys(safeOpPatch).length > 1;
       if (hasOperationalChanges) {
         const opRes = await supabase
           .from('orders')
-          .update(dbPatch)
+          .update(safeOpPatch)
           .eq('id', id)
           .select()
           .maybeSingle();
         if (opRes.error) throw new Error(formatSupabaseError(opRes.error, 'orders'));
-        opRow = opRes.data;
+        if (opRes.data) verifiedRow = opRes.data;
       }
 
-      if (opRow && opRow.payment_status === 'Paid' && patch.paymentStatus !== 'Paid') {
-        return { order: mapOrderRowToUi(opRow) };
-      }
-
-      const cashCents = patch.actualCashCollected != null
-        ? Math.round(Number(patch.actualCashCollected) * 100)
-        : (opRow && opRow.payment_method === 'cash' ? Number(opRow.total_cents) : undefined);
-
-      const verifyPayload = Object.fromEntries(Object.entries({
-        notes: hasOperationalChanges ? undefined : patch.notes,
-        proof_photo_path: hasOperationalChanges ? undefined : patch.proofPhotoPath,
-        expected_reference: patch.expectedReference ?? (opRow && opRow.payment_method !== 'cash' ? opRow.payment_reference : undefined),
-        actual_cash_collected_cents: opRow && opRow.payment_method !== 'cash' ? undefined : cashCents,
-        actual_delivered_qty: hasOperationalChanges ? undefined : patch.actualDeliveredQty,
-        actual_empties_collected: hasOperationalChanges ? undefined : patch.actualEmptiesCollected
-      }).filter(([, value]) => value !== undefined));
-
-      const { data, error } = await supabase.rpc('verify_order_payment', {
-        p_order_id: id,
-        p_change: verifyPayload
-      });
-      if (error) throw new Error(formatSupabaseError(error, 'verify_order_payment'));
-      if (!data?.id) throw new Error('The server did not acknowledge payment verification.');
-      return { order: mapOrderRowToUi(data) };
+      return { order: mapOrderRowToUi(verifiedRow) };
     }
     if (patch.paymentMethod !== undefined || patch.reference !== undefined || patch.paymentStatus === 'Refunded') {
       throw new Error('Changing the recorded payment requires an authorized correction workflow.');
@@ -1130,14 +1234,28 @@ export const supabaseDataAdapter = {
   },
 
   async autoCancelOverdueOrdersPast8pm() {
-    if (!supabaseConfigured || !supabase) return { cancelledIds: [] };
+    if (!supabaseConfigured || !supabase) {
+      return { ok: false, cancelledIds: [], error: 'Shared station data is unavailable on this device.' };
+    }
     try {
       const { data, error } = await supabase.rpc('auto_cancel_overdue_orders_past_8pm');
-      if (error) return { cancelledIds: [] };
-      const ids = Array.isArray(data) ? data.map((row) => (typeof row === 'string' ? row : row?.id)).filter(Boolean) : [];
-      return { cancelledIds: ids };
-    } catch {
-      return { cancelledIds: [] };
+      if (error) {
+        return {
+          ok: false,
+          cancelledIds: [],
+          error: formatSupabaseError(error, 'auto_cancel_overdue_orders_past_8pm')
+        };
+      }
+      const ids = Array.isArray(data)
+        ? data.map((row) => (typeof row === 'string' ? row : row?.id)).filter(Boolean)
+        : [];
+      return { ok: true, cancelledIds: ids, error: '' };
+    } catch (err) {
+      return {
+        ok: false,
+        cancelledIds: [],
+        error: formatSupabaseError(err, 'auto_cancel_overdue_orders_past_8pm')
+      };
     }
   },
 
@@ -1308,7 +1426,135 @@ export const supabaseDataAdapter = {
       if (error.code === 'PGRST202' || /list_my_staff_activity_history/i.test(String(error.message || ''))) return [];
       throw new Error(formatSupabaseError(error, 'list_my_staff_activity_history'));
     }
-    return Array.isArray(data) ? data : [];
+    const rows = Array.isArray(data) ? data : [];
+    return rows.map((row) => {
+      const details = row?.details && typeof row.details === 'object' ? row.details : {};
+      const actionKey = String(row?.action || row?.event_type || 'activity');
+      const orderRef = String(
+        details.order_ref || details.order_id || (row?.entity_type === 'order' ? row?.entity_id : '') || ''
+      ).trim();
+      const customerName = String(details.customer_name || '').trim();
+      const occurredAt = row?.created_at || row?.occurred_at || '';
+      const eventId = String(row?.id || row?.event_id || `${actionKey}-${row?.entity_id || 'evt'}-${occurredAt}`);
+
+      let summary = String(details.reason || details.note || details.summary || '').trim();
+      if (!summary) {
+        if (actionKey === 'task_reassigned') {
+          summary = `Reassigned from ${details.previous_staff_name || 'previous staff'} to ${details.new_staff_name || 'new staff'}${details.reason ? ` (${details.reason})` : ''}`;
+        } else if (actionKey === 'task_carried_over') {
+          summary = `Carried over (${details.days_carried_over || 1}d · ${details.status || 'Active'})`;
+        } else if (actionKey === 'handover_auto_recorded') {
+          const php = Number(details.cash_cents || 0) / 100;
+          summary = php > 0 ? `Auto-recorded ₱${php.toFixed(2)} cash handover` : 'Cash handover recorded';
+        } else if (actionKey === 'cash_handover_verified' || actionKey === 'cash_handover_discrepancy') {
+          const counted = Number(details.counted_cash_cents ?? 0) / 100;
+          const expected = Number(details.expected_cash_cents ?? 0) / 100;
+          summary = `Counted ₱${counted.toFixed(2)} vs expected ₱${expected.toFixed(2)}`;
+        } else if (actionKey === 'bottle_handover_submitted' || actionKey === 'bottle_handover_verified' || actionKey === 'bottle_handover_discrepancy') {
+          summary = `${details.verified_qty ?? details.reported_qty ?? 0} bottle(s) (${String(details.bottle_ownership || 'station').replace(/_/g, ' ')})`;
+        } else if (actionKey === 'delivery_delivered') {
+          const php = Number(details.cash_cents || 0) / 100;
+          summary = php > 0 ? `Delivered · ₱${php.toFixed(2)} cash collected` : 'Delivered (prepaid)';
+        }
+      }
+
+      return {
+        id: eventId,
+        event_id: eventId,
+        created_at: occurredAt,
+        occurred_at: occurredAt,
+        action: actionKey,
+        event_type: actionKey,
+        category: row?.category || 'Operations',
+        entity_type: row?.entity_type || 'order',
+        entity_id: row?.entity_id || orderRef,
+        order_ref: orderRef,
+        customer_name: customerName,
+        actor_name: row?.actor_name || '',
+        actor_role: row?.actor_role || '',
+        summary,
+        details
+      };
+    });
+  },
+
+  async loadBottleHandoverBatches({ dateFrom = '', dateTo = '', limit = 300 } = {}) {
+    if (!supabaseConfigured || !supabase) {
+      return { batches: [], unsupported: true };
+    }
+    const safeLimit = Math.min(1000, Math.max(1, Number(limit) || 300));
+    let query = supabase
+      .from('bottle_handover_batches')
+      .select('*')
+      .order('business_date', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(safeLimit);
+    if (dateFrom) query = query.gte('business_date', dateFrom);
+    if (dateTo) query = query.lte('business_date', dateTo);
+    const { data, error } = await query;
+    if (error) {
+      if (error.code === '42P01' || error.code === 'PGRST205' || /bottle_handover_batches/i.test(String(error.message || ''))) {
+        return { batches: [], unsupported: true };
+      }
+      throw new Error(formatSupabaseError(error, 'bottle_handover_batches'));
+    }
+    return { batches: Array.isArray(data) ? data : [], unsupported: false };
+  },
+
+  async submitBottleHandover({
+    requestKey = crypto.randomUUID(),
+    bottleOwnership = 'station_loan_return',
+    bottleType = '5gal_round',
+    productId = 'purified_round5',
+    reportedQty = 1,
+    reportedDamagedQty = 0,
+    reportedBottleIds = [],
+    tripId = null,
+    orderId = null,
+    customerId = null,
+    note = ''
+  }) {
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
+    const { data, error } = await supabase.rpc('submit_bottle_handover', {
+      p_key: requestKey,
+      p_bottle_ownership: bottleOwnership,
+      p_bottle_type: bottleType,
+      p_product_id: productId || null,
+      p_reported_qty: Math.floor(Number(reportedQty) || 0),
+      p_reported_damaged_qty: Math.floor(Number(reportedDamagedQty) || 0),
+      p_reported_bottle_ids: Array.isArray(reportedBottleIds) ? reportedBottleIds : [],
+      p_trip_id: tripId || null,
+      p_order_id: orderId || null,
+      p_customer_id: customerId || null,
+      p_note: String(note || '').trim()
+    });
+    if (error) throw new Error(formatSupabaseError(error, 'submit_bottle_handover'));
+    if (!data?.id) throw new Error('The bottle handover submission was not acknowledged.');
+    return data;
+  },
+
+  async verifyBottleHandover({
+    requestKey = crypto.randomUUID(),
+    batchId,
+    verifiedQty,
+    verifiedDamagedQty = 0,
+    verifiedBottleIds = [],
+    note = '',
+    reportDiscrepancy = false
+  }) {
+    if (!supabaseConfigured || !supabase) throw new Error('Shared station data is unavailable on this device. Contact the system administrator.');
+    const { data, error } = await supabase.rpc('verify_bottle_handover', {
+      p_key: requestKey,
+      p_batch_id: batchId,
+      p_verified_qty: Math.floor(Number(verifiedQty) || 0),
+      p_verified_damaged_qty: Math.floor(Number(verifiedDamagedQty) || 0),
+      p_verified_bottle_ids: Array.isArray(verifiedBottleIds) ? verifiedBottleIds : [],
+      p_note: String(note || '').trim(),
+      p_report_discrepancy: Boolean(reportDiscrepancy)
+    });
+    if (error) throw new Error(formatSupabaseError(error, 'verify_bottle_handover'));
+    if (!data?.id) throw new Error('The bottle handover verification was not acknowledged.');
+    return data;
   },
 
   async reassignCarriedOverOrder(orderId, targetEmployeeId, reason) {
