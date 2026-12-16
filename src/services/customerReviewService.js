@@ -12,11 +12,21 @@ export const MAX_REVIEW_COMMENT_LENGTH = 1000;
 const ELIGIBLE_STATUSES = new Set(['Delivered', 'Picked Up', 'Completed']);
 const ELIGIBLE_STAGES = new Set(['delivered', 'picked', 'walkin_completed']);
 
+export function isCustomerPickupOrder(order) {
+  if (!order || typeof order !== 'object') return false;
+  const service = String(order.serviceLabel || order.service || '').trim().toLowerCase();
+  if (!service) return false;
+  if (service.includes('collect') || service.includes('return') || service === 'pickup-return') {
+    return false;
+  }
+  return service.includes('pickup') || service.includes('drop-off') || service.includes('dropoff') || service.includes('walk-in') || service.includes('walkin');
+}
+
 export function isOrderEligibleForCustomerReview(order) {
   if (!order || typeof order !== 'object') return false;
   const status = String(order.status || '').trim();
   const stage = String(order.stage || '').trim().toLowerCase();
-  if (status === 'Cancelled' || stage === 'cancelled' || stage === 'failed') return false;
+  if (status === 'Cancelled' || status === 'Failed' || stage === 'cancelled' || stage === 'failed') return false;
   return ELIGIBLE_STATUSES.has(status) || ELIGIBLE_STAGES.has(stage);
 }
 
@@ -24,18 +34,19 @@ export function validateCustomerReviewInput({
   deliveryRating,
   waterQualityRating,
   staffServiceRating,
-  comment = ''
+  comment = '',
+  serviceLabel = 'Delivery Service'
 } = {}) {
   const d = Number(deliveryRating);
   const w = Number(waterQualityRating);
   const s = Number(staffServiceRating);
   const cleanComment = String(comment ?? '').trim();
 
-  if (!Number.isInteger(d) || d < 1 || d > 5) {
-    return { valid: false, error: 'Rate Delivery Service from 1 to 5 stars.' };
-  }
   if (!Number.isInteger(w) || w < 1 || w > 5) {
     return { valid: false, error: 'Rate Water Quality from 1 to 5 stars.' };
+  }
+  if (!Number.isInteger(d) || d < 1 || d > 5) {
+    return { valid: false, error: `Rate ${serviceLabel} from 1 to 5 stars.` };
   }
   if (!Number.isInteger(s) || s < 1 || s > 5) {
     return { valid: false, error: 'Rate Staff Service from 1 to 5 stars.' };

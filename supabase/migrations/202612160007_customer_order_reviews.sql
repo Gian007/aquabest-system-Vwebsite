@@ -94,8 +94,8 @@ BEGIN
     RAISE EXCEPTION 'Select a 1 to 5 star rating for Delivery Service, Water Quality, and Staff Service.';
   END IF;
 
-  IF char_length(clean_comment) > 1000 OR clean_comment ~ '[[:cntrl:]&&[^\n\r\t]]' THEN
-    RAISE EXCEPTION 'Feedback comments must be 1,000 characters or fewer.';
+  IF char_length(clean_comment) > 1000 OR clean_comment ~ E'[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]' THEN
+    RAISE EXCEPTION 'Feedback comments must be 1,000 characters or fewer and must not contain invalid control characters.';
   END IF;
 
   SELECT * INTO ord

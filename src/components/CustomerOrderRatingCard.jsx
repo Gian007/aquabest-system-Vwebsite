@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { FiCheckCircle, FiStar } from 'react-icons/fi';
 import {
   MAX_REVIEW_COMMENT_LENGTH,
+  isCustomerPickupOrder,
   isOrderEligibleForCustomerReview,
   submitCustomerOrderReview,
   validateCustomerReviewInput
@@ -74,7 +75,9 @@ export default function CustomerOrderRatingCard({
   order,
   existingReview = null,
   isDemo = false,
-  onSubmitted
+  embeddedInModal = false,
+  onSubmitted,
+  onClose
 }) {
   const [deliveryRating, setDeliveryRating] = useState(0);
   const [waterQualityRating, setWaterQualityRating] = useState(0);
@@ -86,31 +89,42 @@ export default function CustomerOrderRatingCard({
 
   if (!isOrderEligibleForCustomerReview(order)) return null;
 
+  const isPickup = isCustomerPickupOrder(order);
+  const serviceRatingTitle = isPickup ? 'Pickup / Station Service' : 'Delivery Service';
+  const serviceRatingHeading = isPickup ? 'PICKUP / STATION SERVICE' : 'DELIVERY SERVICE';
+
   const activeReview = existingReview || submitted;
   if (activeReview) {
     return (
       <div
         role="status"
         style={{
-          marginTop: 12,
-          padding: '12px 14px',
+          marginTop: embeddedInModal ? 0 : 12,
+          padding: embeddedInModal ? '14px 16px' : '12px 14px',
           borderRadius: 12,
           border: '1px solid rgba(16, 185, 129, 0.35)',
           background: 'rgba(16, 185, 129, 0.06)',
           display: 'grid',
-          gap: 6
+          gap: 10
         }}
       >
-        <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13.5, color: '#047857' }}>
+        <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 14, color: '#047857' }}>
           <FiCheckCircle aria-hidden="true" /> Thank you for rating your AquaBest experience!
         </strong>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 12.5 }} className="tnum">
-          <span>Delivery Service: <strong>{activeReview.deliveryRating}/5 ★</strong></span>
+        <div style={{ display: 'grid', gap: 6, fontSize: 13 }} className="tnum">
           <span>Water Quality: <strong>{activeReview.waterQualityRating}/5 ★</strong></span>
+          <span>{serviceRatingTitle}: <strong>{activeReview.deliveryRating}/5 ★</strong></span>
           <span>Staff Service: <strong>{activeReview.staffServiceRating}/5 ★</strong></span>
         </div>
         {activeReview.comment && (
-          <p style={{ margin: 0, fontSize: 12.5, opacity: 0.88 }}>&ldquo;{activeReview.comment}&rdquo;</p>
+          <p style={{ margin: 0, fontSize: 13, opacity: 0.9, lineHeight: 1.5 }}>&ldquo;{activeReview.comment}&rdquo;</p>
+        )}
+        {onClose && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 4 }}>
+            <button type="button" className="ab-shopee-btn primary" onClick={onClose}>
+              Done
+            </button>
+          </div>
         )}
       </div>
     );
@@ -123,7 +137,8 @@ export default function CustomerOrderRatingCard({
       deliveryRating,
       waterQualityRating,
       staffServiceRating,
-      comment
+      comment,
+      serviceLabel: serviceRatingTitle
     });
     if (!check.valid) {
       setError(check.error);
@@ -156,42 +171,44 @@ export default function CustomerOrderRatingCard({
       onSubmit={handleSubmit}
       aria-label={`Rate AquaBest order ${order.id}`}
       style={{
-        marginTop: 12,
-        padding: '14px',
-        borderRadius: 12,
-        border: '1px solid var(--a-line, #d0dded)',
-        background: 'var(--a-surface-subtle, rgba(16, 42, 92, 0.025))',
+        marginTop: embeddedInModal ? 0 : 12,
+        padding: embeddedInModal ? 0 : '14px',
+        borderRadius: embeddedInModal ? 0 : 12,
+        border: embeddedInModal ? 'none' : '1px solid var(--a-line, #d0dded)',
+        background: embeddedInModal ? 'transparent' : 'var(--a-surface-subtle, rgba(16, 42, 92, 0.025))',
         display: 'grid',
-        gap: 12
+        gap: 14
       }}
     >
-      <div>
-        <strong style={{ fontSize: 13.5, letterSpacing: '0.03em' }}>
-          HOW WAS YOUR AQUABEST EXPERIENCE?
-        </strong>
-        <p className="panel-hint" style={{ margin: '2px 0 0', fontSize: 12 }}>
-          Optional — rate this completed order to help us keep delivery, water quality, and staff service at their best.
-        </p>
-      </div>
+      {!embeddedInModal && (
+        <div>
+          <strong style={{ fontSize: 13.5, letterSpacing: '0.03em' }}>
+            HOW WAS YOUR AQUABEST EXPERIENCE?
+          </strong>
+          <p className="panel-hint" style={{ margin: '2px 0 0', fontSize: 12 }}>
+            Optional — rate this completed order to help us keep water quality, {serviceRatingTitle.toLowerCase()}, and staff service at their best.
+          </p>
+        </div>
+      )}
 
-      <div style={{ display: 'grid', gap: 10 }}>
-        <StarRow label="DELIVERY SERVICE" value={deliveryRating} onChange={setDeliveryRating} disabled={saving} />
+      <div style={{ display: 'grid', gap: 12 }}>
         <StarRow label="WATER QUALITY" value={waterQualityRating} onChange={setWaterQualityRating} disabled={saving} />
+        <StarRow label={serviceRatingHeading} value={deliveryRating} onChange={setDeliveryRating} disabled={saving} />
         <StarRow label="STAFF SERVICE" value={staffServiceRating} onChange={setStaffServiceRating} disabled={saving} />
       </div>
 
-      <label style={{ display: 'grid', gap: 4 }}>
+      <label style={{ display: 'grid', gap: 5 }}>
         <span style={{ fontSize: 11.5, fontWeight: 800, letterSpacing: '0.05em', color: 'var(--a-muted, #475569)' }}>
-          ADDITIONAL COMMENTS (OPTIONAL)
+          WRITTEN FEEDBACK (OPTIONAL)
         </span>
         <textarea
           className="form-control"
-          rows={2}
+          rows={3}
           maxLength={MAX_REVIEW_COMMENT_LENGTH}
           value={comment}
           disabled={saving}
           onChange={(e) => setComment(e.target.value)}
-          placeholder="Share your experience..."
+          placeholder="Tell us what went well or how we can improve..."
         />
       </label>
 
@@ -201,7 +218,17 @@ export default function CustomerOrderRatingCard({
         </p>
       )}
 
-      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
+        {onClose && (
+          <button
+            type="button"
+            className="ab-shopee-btn secondary"
+            disabled={saving}
+            onClick={onClose}
+          >
+            Cancel
+          </button>
+        )}
         <button
           type="submit"
           className="ab-shopee-btn primary"

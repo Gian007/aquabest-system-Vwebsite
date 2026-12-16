@@ -3,7 +3,7 @@ import { formatUserFacingSupabaseError } from '../../services/supabaseClient.js'
 import { createPortal } from 'react-dom';
 import {
   FiAlertTriangle, FiArrowLeft, FiArrowRight, FiBookmark, FiCheckCircle, FiClock, FiFileText,
-  FiLock, FiMessageSquare, FiPackage, FiRefreshCcw, FiSearch, FiShoppingBag, FiTrash2, FiTruck, FiX, FiXCircle
+  FiLock, FiMessageSquare, FiPackage, FiRefreshCcw, FiSearch, FiShoppingBag, FiStar, FiTrash2, FiTruck, FiX, FiXCircle
 } from 'react-icons/fi';
 import { useModalFocusTrap } from '../../hooks/useModalFocusTrap.js';
 import { isAutoCancelledPastCutoff } from '../../utils/deliveryScheduleCutoffs.js';
@@ -38,7 +38,11 @@ import { RequestFinancialReview } from '../../components/FinancialReviewWorkspac
 import DigitalReceiptModal from '../../components/DigitalReceiptModal.jsx';
 import { describeCustomRefillItem, isCustomRefillItem } from '../../services/customRefillService.js';
 import CustomerOrderRatingCard from '../../components/CustomerOrderRatingCard.jsx';
-import { loadCustomerOrderReviews } from '../../services/customerReviewService.js';
+import {
+  isCustomerPickupOrder,
+  isOrderEligibleForCustomerReview,
+  loadCustomerOrderReviews
+} from '../../services/customerReviewService.js';
 import './customerCustody.css';
 
 function orderAmountOf(order) {
@@ -193,26 +197,43 @@ export default function MyOrders({
   const [cancelBusy, setCancelBusy] = useState(false);
   const [cancelError, setCancelError] = useState('');
   const [reviewsByOrder, setReviewsByOrder] = useState({});
+  const [reviewsError, setReviewsError] = useState('');
+  const [reviewsReloadTick, setReviewsReloadTick] = useState(0);
+  const [ratingModalOrder, setRatingModalOrder] = useState(null);
+
+  const isDemoMode = import.meta.env?.VITE_DATA_MODE === 'demo';
 
   useEffect(() => {
     let active = true;
-    const isDemoMode = import.meta.env?.VITE_DATA_MODE === 'demo';
-    loadCustomerOrderReviews({ isDemo: isDemoMode }).then((list) => {
-      if (!active) return;
-      const map = {};
-      list.forEach((rev) => {
-        if (rev?.orderId) map[rev.orderId] = rev;
+    setReviewsError('');
+    loadCustomerOrderReviews({ isDemo: isDemoMode, throwOnError: true })
+      .then((list) => {
+        if (!active) return;
+        const map = {};
+        list.forEach((rev) => {
+          if (rev?.orderId) map[rev.orderId] = rev;
+        });
+        setReviewsByOrder(map);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setReviewsError(err?.message || 'Could not load your submitted order ratings right now.');
       });
-      setReviewsByOrder(map);
-    });
     return () => { active = false; };
-  }, [orders.length]);
+  }, [orders.length, isDemoMode, reviewsReloadTick]);
   const cancelDialogRef = useRef(null);
   const cancelCloseBtnRef = useRef(null);
+  const ratingDialogRef = useRef(null);
+  const ratingCloseBtnRef = useRef(null);
 
   useModalFocusTrap(Boolean(cancelOrderTarget), cancelDialogRef, {
     onClose: () => { if (!cancelBusy) setCancelOrderTarget(null); },
     initialFocusRef: cancelCloseBtnRef
+  });
+
+  useModalFocusTrap(Boolean(ratingModalOrder), ratingDialogRef, {
+    onClose: () => setRatingModalOrder(null),
+    initialFocusRef: ratingCloseBtnRef
   });
 
   const consolidated = useMemo(() => consolidateOrderHistory(orders), [orders]);
@@ -322,6 +343,38 @@ export default function MyOrders({
         </div>
       )}
 
+      {tab === 'history' && reviewsError && (
+        <div
+          role="alert"
+          style={{
+            marginBottom: 12,
+            padding: '10px 14px',
+            borderRadius: 10,
+            border: '1px solid rgba(217, 119, 6, 0.35)',
+            background: 'rgba(245, 158, 11, 0.1)',
+            color: '#92400e',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexWrap: 'wrap',
+            fontSize: 13
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <FiAlertTriangle size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <span><strong>Could not load saved order ratings:</strong> {reviewsError}</span>
+          </span>
+          <button
+            type="button"
+            className="ab-shopee-btn secondary"
+            onClick={() => setReviewsReloadTick((n) => n + 1)}
+          >
+            <FiRefreshCcw size={13} aria-hidden="true" /> Retry
+          </button>
+        </div>
+      )}
+
       {/* SAVED DRAFTS TAB */}
       {tab === 'drafts' && (
         savedDrafts.length > 0 ? (
@@ -409,6 +462,8 @@ export default function MyOrders({
             ? order.assigned_bottle_ids
             : [];
         const isReviewOpen = reviewOpenId === order.id;
+        const canRateOrder = tab === 'history' && !cancelled && isOrderEligibleForCustomerReview(order);
+        const existingReview = reviewsByOrder[order.id] || null;
         const canFinancialReview = Boolean(onSaveReference && (order.paymentStatus === 'Paid' || order.paymentStatus === 'Refunded'));
         const showRefBar = Boolean(onSaveReference && !cancelled && order.paymentStatus === 'Pending Verification' && isDigitalPaymentMethod(order.paymentMethod));
 
@@ -535,17 +590,6 @@ export default function MyOrders({
               )}
 
               {showRefBar && <PaymentReferenceBar order={order} onSave={onSaveReference} />}
-
-              {tab === 'completed' && !cancelled && (
-                <CustomerOrderRatingCard
-                  order={order}
-                  existingReview={reviewsByOrder[order.id] || null}
-                  isDemo={import.meta.env?.VITE_DATA_MODE === 'demo'}
-                  onSubmitted={(saved) =>
-                    setReviewsByOrder((prev) => ({ ...prev, [saved.orderId]: saved }))
-                  }
-                />
-              )}
             </div>
 
             {/* BOTTOM TINTED FOOTER — Order Total + Horizontal Action Buttons */}
@@ -606,6 +650,27 @@ export default function MyOrders({
 
                   {tab === 'history' && (
                     <>
+                      {canRateOrder && (
+                        existingReview ? (
+                          <button
+                            type="button"
+                            className="ab-shopee-btn secondary"
+                            style={{ borderColor: 'rgba(16, 185, 129, 0.45)', color: '#047857' }}
+                            onClick={() => setRatingModalOrder(order)}
+                          >
+                            <FiCheckCircle size={14} aria-hidden="true" /> Rated · View Rating
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="ab-shopee-btn secondary"
+                            style={{ borderColor: 'rgba(245, 158, 11, 0.55)', color: '#b45309' }}
+                            onClick={() => setRatingModalOrder(order)}
+                          >
+                            <FiStar size={14} aria-hidden="true" /> Rate Order
+                          </button>
+                        )
+                      )}
                       <button type="button" className="ab-shopee-btn primary" onClick={() => onReorder(order)}>
                         <FiRefreshCcw size={14} aria-hidden="true" /> {cancelled ? 'Order Again' : 'Order Again'}
                       </button>
@@ -750,6 +815,64 @@ export default function MyOrders({
                   <FiXCircle size={14} aria-hidden="true" /> {cancelBusy ? 'Cancelling…' : 'Confirm Cancel'}
                 </button>
               </div>
+            </div>
+          </section>
+        </div>,
+        document.body
+      )}
+
+      {ratingModalOrder && isOrderEligibleForCustomerReview(ratingModalOrder) && typeof document !== 'undefined' && createPortal(
+        <div
+          className="ab-custody-backdrop"
+          role="presentation"
+          onClick={() => setRatingModalOrder(null)}
+        >
+          <section
+            ref={ratingDialogRef}
+            className="ab-custody-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="rate-order-modal-title"
+            tabIndex={-1}
+            style={{ maxWidth: 490 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <header className="ab-custody-modal-head">
+              <div>
+                <span className="ab-custody-modal-kicker">AQUABEST CUSTOMER FEEDBACK</span>
+                <h2 id="rate-order-modal-title">
+                  <FiStar size={19} aria-hidden="true" style={{ color: '#f59e0b' }} />{' '}
+                  {reviewsByOrder[ratingModalOrder.id] ? 'Your Order Rating' : 'Rate Your Order'}
+                </h2>
+                <p>
+                  Order #{getOrderRef(ratingModalOrder) || ratingModalOrder.id} ·{' '}
+                  {isCustomerPickupOrder(ratingModalOrder) ? 'Station Pickup' : 'Delivery Service'}
+                </p>
+              </div>
+              <button
+                ref={ratingCloseBtnRef}
+                type="button"
+                className="ab-custody-close"
+                aria-label="Close order rating dialog"
+                onClick={() => setRatingModalOrder(null)}
+              >
+                <FiX size={18} aria-hidden="true" />
+              </button>
+            </header>
+
+            <div className="ab-custody-modal-body" style={{ gap: 12 }}>
+              <CustomerOrderRatingCard
+                key={ratingModalOrder.id}
+                order={ratingModalOrder}
+                existingReview={reviewsByOrder[ratingModalOrder.id] || null}
+                isDemo={isDemoMode}
+                embeddedInModal
+                onClose={() => setRatingModalOrder(null)}
+                onSubmitted={(saved) => {
+                  setReviewsByOrder((prev) => ({ ...prev, [saved.orderId]: saved }));
+                  setReviewsError('');
+                }}
+              />
             </div>
           </section>
         </div>,

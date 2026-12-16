@@ -64,3 +64,10 @@ In your GitHub repository → **Settings → Secrets and variables → Actions �
 - Add `VITE_SUPABASE_ANON_KEY`
 
 When pushed to `main`, both `Build AquaBest Dual Android APKs` and `Build AquaBest Dual iOS IPAs` will bundle your live Supabase BaaS credentials automatically.
+
+---
+
+## Step 6: Incremental Database Migrations & Verification
+
+For all forward migrations (`202612140001` through `202612170004`), live schema verification status, safe execution sequence, verification SQL queries, and rollback guidance, see:
+- [`docs/SUPABASE_DATABASE_UPDATE_GUIDE.md`](./SUPABASE_DATABASE_UPDATE_GUIDE.md)
